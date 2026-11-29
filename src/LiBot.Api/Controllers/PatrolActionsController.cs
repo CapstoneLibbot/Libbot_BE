@@ -6,10 +6,13 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 [ApiController]
+[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
 [Route("api/workflow-data/patrol/actions")]
 public sealed class PatrolActionsController(
     IWorkflowDataService dataService,

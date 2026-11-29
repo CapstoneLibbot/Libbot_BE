@@ -1,0 +1,57 @@
+# Authentication and Authorization
+
+LiBot uses JWT bearer authentication. Every API endpoint requires an authenticated user by default. `GET /api/health` and `POST /api/auth/login` are anonymous endpoints.
+
+## Login APIs
+
+### Login
+
+```http
+POST /api/auth/login
+Content-Type: application/json
+
+{
+  "login": "librarian@example.com",
+  "password": "your-password"
+}
+```
+
+The login value can be the account email or username. The response contains a bearer token and the authenticated user role.
+
+### Current user
+
+```http
+GET /api/auth/me
+Authorization: Bearer <access-token>
+```
+
+### Account administration
+
+Admin users can manage accounts through `GET/POST /api/accounts`,
+`GET/PUT /api/accounts/{id}`, and `DELETE /api/accounts/{id}`. Account responses never include password hashes.
+
+## Roles
+
+- `Admin`: full access to every protected policy.
+- `Librarian`: library catalog, books, shelves, maps, workflows, jobs, loans, inventory and reader guidance.
+- `Reader`: book and facility search, book details, guidance and feedback.
+- `Robot`: robot telemetry, robot commands, inventory workflow callbacks and patrol workflow callbacks.
+
+The account must exist in the `ACCOUNT` table, have an active status, contain a supported role, and contain a password hash created by ASP.NET Core `PasswordHasher<User>`. No plain-text password is accepted.
+
+## Configuration
+
+Set these values in the external environment, never in source control:
+
+```dotenv
+Jwt__Key=at-least-32-byte-random-secret
+Jwt__Issuer=LiBot.Api
+Jwt__Audience=LiBot.Clients
+Jwt__ExpirationMinutes=60
+```
+
+The key must be at least 32 bytes. Changing it invalidates existing tokens. The production container should receive the values through `/var/www/libbot-api/.env`.
+
+## Protected API groups
+
+`LibraryManagement` protects catalog administration, books, physical book items, categories, floors, aisles, shelves, endpoints, maps, zones, workflows, schedules, jobs, and book loans. `LibraryRead` protects reader book/facility search, details, guidance, feedback, and the read side of the book API. `Robot` protects robot telemetry and direct robot commands. `RobotOrLibrarian` protects inventory, patrol, and workflow data callbacks.

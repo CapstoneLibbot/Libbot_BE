@@ -4,12 +4,15 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Infrastructure.Workflow;
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Dữ liệu hỗ trợ workflow, gồm fixture Gazebo, kiểm kê sách và báo cáo tuần tra.</summary>
 /// <remarks>Kết quả của runtime SIM được giữ tạm thời; dữ liệu runtime REAL được ghi vào database.</remarks>
 [ApiController]
+[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
 [Route("api/workflow-data")]
 public sealed class WorkflowDataController(
     IWorkflowDataService dataService,

@@ -3,12 +3,15 @@ using LiBot.Application.Robot;
 using LiBot.Infrastructure.Robot;
 using LiBot.Api.Services;
 using System.Text.Json;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Telemetry và lệnh điều khiển cho runtime robot thật hoặc Gazebo.</summary>
 /// <remarks>Bao gồm tốc độ mô phỏng, khóa điều khiển, map trực tiếp, manual drive, mapping và navigation.</remarks>
 [ApiController]
+[Authorize(Policy = AuthPolicies.Robot)]
 [Route("api/robot-runtimes")]
 public sealed class RobotTelemetryController(
     IRobotRuntimeService runtimes,

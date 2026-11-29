@@ -47,6 +47,7 @@ Use ASP.NET Core names such as ConnectionStrings__LiBot and VoiceTools__ApiToken
 - LiBot__BackendBaseUrl: the backend URL reachable by the robot.
 - ASPNETCORE_URLS: http://+:8080 on Azure; the deployment script also enforces this value.
 - Database__ApplyMigrations: false on Azure so the existing database schema and data are not changed by container startup.
+- Jwt__Key, Jwt__Issuer, Jwt__Audience, and Jwt__ExpirationMinutes: JWT signing settings. Keep the key in the external VM environment file.
 
 Store real values in /var/www/libbot-api/.env on the VM with mode 600. .env.example contains placeholders only.
 
@@ -91,6 +92,10 @@ The VM file must include real values. Its database entry must use the existing h
 
     ASPNETCORE_URLS=http://+:8080
     Database__ApplyMigrations=false
+    Jwt__Key=REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES
+    Jwt__Issuer=LiBot.Api
+    Jwt__Audience=LiBot.Clients
+    Jwt__ExpirationMinutes=60
     ConnectionStrings__LiBot=Server=host.docker.internal,1433;Database=LiBotDb;User Id=REPLACE_WITH_SQL_LOGIN;Password=REPLACE_WITH_PASSWORD;MultipleActiveResultSets=True;TrustServerCertificate=True
     VoiceTools__ApiToken=REPLACE_WITH_LONG_RANDOM_SECRET
     LiBot__Host=REPLACE_WITH_ROBOT_HOST

@@ -1,22 +1,68 @@
 using LiBot.Api.Hubs;
+using LiBot.Api.Authentication;
 using LiBot.Api.Filters;
 using LiBot.Api.Middleware;
 using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
+using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using ModelContextProtocol.AspNetCore;
 using System.Security.Cryptography;
+using System.Security.Claims;
 using System.Text;
 
 var dotEnvSettings = DotEnvLoader.Load();
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddInMemoryCollection(dotEnvSettings);
+
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+if (string.IsNullOrWhiteSpace(jwtOptions.Key) || Encoding.UTF8.GetByteCount(jwtOptions.Key) < 32)
+    throw new InvalidOperationException("Jwt:Key must be configured with at least 32 bytes.");
+if (jwtOptions.ExpirationMinutes <= 0)
+    throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
+
+var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = jwtSigningKey,
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1),
+            RoleClaimType = ClaimTypes.Role,
+            NameClaimType = ClaimTypes.Name
+        };
+    });
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+    options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
+        AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
+        AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+});
 
 builder.Services.AddControllers(options =>
 {
@@ -97,6 +143,7 @@ else if (app.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors("Frontend");
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();

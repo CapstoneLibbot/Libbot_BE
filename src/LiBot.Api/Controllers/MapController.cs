@@ -5,12 +5,15 @@ using LiBot.Application.Robot;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý bản đồ thư viện và bản đồ occupancy do robot lưu lại.</summary>
 /// <remarks>Dùng <c>/api/robot-runtimes/real/maps</c> để liệt kê và lưu snapshot occupancy của robot.</remarks>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/maps")]
 public class MapController(
     ILibraryMapService maps,

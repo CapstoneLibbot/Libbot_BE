@@ -7,11 +7,14 @@ using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using BookCategoryResourceDto = LiBot.Application.Models.BookCategoryDto;
 using BookItemResourceDto = LiBot.Application.Models.BookItemDto;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>CRUD sách, danh mục sách và các bản sách vật lý trong thư viện.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryRead)]
 [Route("api/books")]
 public class BookController : ControllerBase
 {
@@ -84,6 +87,7 @@ public class BookController : ControllerBase
         GetBooks(page, pageSize, search, categoryId, sortBy, sortOrder, expand, cancellationToken);
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<ActionResult<BaseResponse<BookResponse>>> CreateBook(
         [FromBody] BookWriteRequest request,
         CancellationToken cancellationToken)
@@ -99,6 +103,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<ActionResult<BaseResponse<BookResponse>>> UpdateBook(
         Guid id,
         [FromBody] BookWriteRequest request,
@@ -115,6 +120,7 @@ public class BookController : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> DeleteBook(Guid id, CancellationToken cancellationToken)
     {
         if (!await _bookService.DeleteAsync(id, cancellationToken)) return NotFound(Error("Book was not found."));
@@ -134,6 +140,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPost("categories")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> CreateCategory([FromBody] BookCategoryResourceDto dto, CancellationToken cancellationToken)
     {
         try
@@ -145,6 +152,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPut("categories/{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> UpdateCategory(Guid id, [FromBody] BookCategoryResourceDto dto, CancellationToken cancellationToken)
     {
         try
@@ -156,6 +164,7 @@ public class BookController : ControllerBase
     }
 
     [HttpDelete("categories/{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> DeleteCategory(Guid id, CancellationToken cancellationToken) =>
         await _categoryService.DeleteAsync(id, cancellationToken) ? Ok(BaseResponse<object>.SuccessMessage("Book category deleted successfully.")) : NotFound(Error("Book category was not found."));
 
@@ -216,6 +225,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPost("items")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> CreateBookItem([FromBody] BookItemResourceDto dto, CancellationToken cancellationToken)
     {
         try
@@ -227,6 +237,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPut("items/{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> UpdateBookItem(Guid id, [FromBody] BookItemResourceDto dto, CancellationToken cancellationToken)
     {
         var current = await _bookItemService.GetByIdAsync(id, cancellationToken);
@@ -244,6 +255,7 @@ public class BookController : ControllerBase
     }
 
     [HttpPatch("items/{id:guid}/status")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> UpdateBookItemStatus(
         Guid id, StatusUpdateRequest request, CancellationToken cancellationToken)
     {
@@ -259,6 +271,7 @@ public class BookController : ControllerBase
     }
 
     [HttpDelete("items/{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> DeleteBookItem(Guid id, CancellationToken cancellationToken) =>
         await _bookItemService.DeleteAsync(id, cancellationToken) ? Ok(BaseResponse<object>.SuccessMessage("Book item deleted successfully.")) : NotFound(Error("Book item was not found."));
 
