@@ -450,7 +450,12 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         InitialPoseRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetConnectedRuntime(runtimeId, out var runtime, out var error))
+        if (!TryGetReadyRuntime(
+                runtimeId,
+                request.ArmLeaseId,
+                requireLocalized: false,
+                out var runtime,
+                out var error))
             return CommandResult.Fail(error!);
 
         return await SendCommandAsync(runtime!, new
