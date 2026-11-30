@@ -16,6 +16,7 @@ public interface IRobotRuntimeService
     Task<CommandResult> SendManualVelocityAsync(string runtimeId, ManualVelocityRequest request, CancellationToken cancellationToken);
     Task<CommandResult> StopManualAsync(string runtimeId, bool resumeNavigation, CancellationToken cancellationToken);
     Task<CommandResult> SetMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken);
+    Task<CommandResult> SetAutonomousMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken);
     Task<CommandResult> SaveMapOnRobotAsync(string runtimeId, string fileStem, string? leaseId, CancellationToken cancellationToken);
     Task<CommandResult> StartNavigationModeAsync(
         string runtimeId,

@@ -17,4 +17,6 @@ public sealed record RobotTelemetryRequest(
     bool NavigationActive = false,
     bool NavigationReady = false,
     string NavigationModeState = "STOPPED",
-    string? ActiveMapId = null);
+    string? ActiveMapId = null,
+    string? AutonomousMappingState = null,
+    string? AutonomousMappingMessage = null);

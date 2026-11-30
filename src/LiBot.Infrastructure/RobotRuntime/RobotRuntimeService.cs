@@ -274,6 +274,65 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             lock (runtime.SyncRoot)
             {
                 runtime.MappingActive = enabled;
+                runtime.NavigationActive = false;
+                if (runtime.Telemetry is not null)
+                {
+                    runtime.Telemetry = runtime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = false,
+                        AutonomousMappingState = enabled ? "MANUAL_MAPPING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Manual SLAM mapping is active."
+                            : "Mapping stopped.",
+                    };
+                }
+            }
+        }
+        return result;
+    }
+
+    public async Task<CommandResult> SetAutonomousMappingAsync(
+        string runtimeId,
+        bool enabled,
+        string? leaseId,
+        CancellationToken cancellationToken)
+    {
+        if (!_runtimes.TryGetValue(runtimeId, out var runtime))
+            return CommandResult.Fail("Robot runtime was not found.");
+        if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+            return CommandResult.Fail("Autonomous SLAM mapping is only available for the physical robot.");
+        if (enabled)
+        {
+            if (!TryGetReadyRuntime(runtimeId, leaseId, requireLocalized: false, out runtime, out var error))
+                return CommandResult.Fail(error!);
+            if (runtime!.NavigationActive || runtime.MappingActive)
+                return CommandResult.Fail("Stop the current mapping or navigation mode before starting autonomous mapping.");
+        }
+
+        var targetRuntime = runtime!;
+        var result = await SendCommandAsync(
+            targetRuntime,
+            new { command = enabled ? "start_autonomous_mapping" : "stop_autonomous_mapping" },
+            cancellationToken);
+        if (result.Success)
+        {
+            lock (targetRuntime.SyncRoot)
+            {
+                targetRuntime.MappingActive = enabled;
+                targetRuntime.NavigationActive = enabled;
+                if (targetRuntime.Telemetry is not null)
+                {
+                    targetRuntime.Telemetry = targetRuntime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = enabled,
+                        AutonomousMappingState = enabled ? "STARTING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Starting SLAM and frontier exploration."
+                            : "Autonomous mapping stopped.",
+                    };
+                }
             }
         }
         return result;

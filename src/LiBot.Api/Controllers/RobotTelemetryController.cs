@@ -222,6 +222,17 @@ public sealed class RobotTelemetryController(
         return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
     }
 
+    [HttpPost("{runtimeId}/autonomous-mapping")]
+    public async Task<IActionResult> AutonomousMapping(
+        string runtimeId,
+        [FromQuery] bool enabled,
+        [FromQuery] string? armLeaseId,
+        CancellationToken cancellationToken)
+    {
+        var result = await runtimes.SetAutonomousMappingAsync(runtimeId, enabled, armLeaseId, cancellationToken);
+        return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
+    }
+
     /// <summary>Dừng chế độ navigation trên robot.</summary>
     [HttpDelete("{runtimeId}/navigation-mode")]
     public async Task<IActionResult> StopNavigationMode(string runtimeId, [FromQuery] string? armLeaseId, CancellationToken cancellationToken)
