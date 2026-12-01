@@ -162,7 +162,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return false;
         lock (runtime.SyncRoot)
         {
-            runtime.Telemetry = telemetry with { Timestamp = telemetry.Timestamp.ToUniversalTime() };
+            runtime.Telemetry = telemetry with
+            {
+                Timestamp = telemetry.Timestamp.ToUniversalTime(),
+                Battery = telemetry.BatteryUpdated ? telemetry.Battery : runtime.Telemetry?.Battery
+            };
             runtime.LastTelemetryAt = DateTimeOffset.UtcNow;
             runtime.MappingActive = telemetry.MappingActive;
             runtime.NavigationActive = telemetry.NavigationActive;
