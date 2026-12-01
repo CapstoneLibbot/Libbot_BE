@@ -296,6 +296,10 @@ public sealed class PatrolActionsController(
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "Path coverage status must be COVERED after a successful MOVE.");
         var jobEventId = RequiredGuid(request.Payload, "job_event_id");
         var executionId = ReadString(request.Payload, "execution_id");
+        var fromEndpointId = OptionalGuid(request.Payload, "from_endpoint_id");
+        var fromEndpointName = ReadString(request.Payload, "from_endpoint_name");
+        var toEndpointId = OptionalGuid(request.Payload, "to_endpoint_id");
+        var toEndpointName = ReadString(request.Payload, "to_endpoint_name");
         var actualDistance = OptionalFiniteNumber(request.Payload, "actual_distance_m") ?? 0d;
         if (actualDistance < 0)
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "actual_distance_m cannot be negative.");
@@ -318,6 +322,10 @@ public sealed class PatrolActionsController(
             execution_id = executionId,
             job_event_id = jobEventId,
             path_id = pathId,
+            from_endpoint_id = fromEndpointId,
+            from_endpoint_name = fromEndpointName,
+            to_endpoint_id = toEndpointId,
+            to_endpoint_name = toEndpointName,
             status,
             actual_distance_m = actualDistance,
             covered_at = coveredAt,
@@ -341,6 +349,8 @@ public sealed class PatrolActionsController(
                 coverage_event_id = coverageEventId,
                 job_event_id = jobEventId,
                 path_id = pathId,
+                from_endpoint_name = fromEndpointName,
+                to_endpoint_name = toEndpointName,
                 status,
                 covered_paths = covered,
                 total_paths = planned,
@@ -371,9 +381,34 @@ public sealed class PatrolActionsController(
                 .Where(data => MatchesExecution(data, executionId)).Where(data => !string.IsNullOrWhiteSpace(data))
                 .Select(data => ParseElement(data!)).ToArray();
 
+        var pathEndpoints = await LoadPatrolPathEndpointsAsync(
+            request.JobId, executionId, runtimeId, coverageData, cancellationToken);
+        var endpointIds = new HashSet<Guid>();
+        foreach (var observation in observationData)
+            if (ReadObservationEndpointId(observation) is Guid endpointId) endpointIds.Add(endpointId);
+        foreach (var path in pathEndpoints.Values)
+        {
+            if (path.FromEndpointId is Guid fromId) endpointIds.Add(fromId);
+            if (path.ToEndpointId is Guid toId) endpointIds.Add(toId);
+        }
+        var endpointNames = (await dataService.GetPatrolEndpointsAsync(endpointIds, cancellationToken))
+            .ToDictionary(endpoint => endpoint.Id, endpoint => endpoint.Name);
+        var reportCoverage = coverageData
+            .Select(item => AddPathEndpointNames(item, pathEndpoints, endpointNames))
+            .ToArray();
+        var namedObservations = observationData
+            .Select(item => AddObservationLocationNames(item, pathEndpoints, endpointNames))
+            .ToArray();
+        var reportObservations = namedObservations.Select(RemoveImagePayload).ToArray();
+        var visitedShelves = BuildVisitedShelfSummary(
+            coverageData,
+            namedObservations,
+            pathEndpoints,
+            endpointNames);
+
         var categories = observationData.Select(item => ReadString(item, "category") ?? "OTHER_WARNING").ToArray();
-        var fallenBooks = categories.Count(item => item == "FALLEN_BOOK");
-        var obstacles = categories.Count(item => item == "OBSTACLE");
+        var fallenBooks = categories.Count(item => item is "FALLEN_BOOK" or "BOOK_FALLEN");
+        var obstacles = categories.Count(item => item is "OBSTACLE" or "UNKNOWN_OBSTACLE");
         var warnings = categories.Count(item => item is "WARNING" or "OTHER_WARNING");
         var leaningBooks = categories.Count(item => item is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX");
         var coveredCount = coverageData.Count(item => ReadString(item, "status") == "COVERED");
@@ -388,6 +423,7 @@ public sealed class PatrolActionsController(
             execution_id = executionId,
             duration_seconds = durationSeconds,
             observation_count = observationData.Length,
+            visited_shelf_count = visitedShelves.Count,
             fallen_book_count = fallenBooks,
             obstacle_count = obstacles,
             warning_count = warnings,
@@ -397,23 +433,24 @@ public sealed class PatrolActionsController(
                 covered_paths = coveredCount,
                 total_paths = totalPaths,
                 coverage_percent = totalPaths == 0 ? 0 : Math.Min(100d, 100d * coveredCount / totalPaths),
-                paths = coverageData
+                paths = reportCoverage
             },
-            observations = observationData
+            visited_shelves = visitedShelves,
+            observations = reportObservations
         };
 
         Guid reportId;
         if (runtimeId == "sim")
         {
             reportId = Guid.NewGuid();
-            var simulationReport = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.observations };
+            var simulationReport = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.visited_shelf_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.visited_shelves, reportData.observations };
             SimulationWorkflowDataStore.SetPatrolReport(request.JobId, simulationReport);
             return new ActionResult(simulationReport, 1);
         }
 
         reportId = await dataService.SavePatrolReportAsync(request.JobId, durationSeconds,
             observationData.Length, warnings + obstacles + leaningBooks, JsonSerializer.Serialize(reportData), cancellationToken);
-        var result = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.observations };
+        var result = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.visited_shelf_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.visited_shelves, reportData.observations };
         return new ActionResult(result, 1);
     }
 
@@ -476,6 +513,268 @@ public sealed class PatrolActionsController(
         return string.Equals(ReadString(element, "execution_id"), executionId, StringComparison.Ordinal);
     }
 
+    private static IReadOnlyList<object> BuildVisitedShelfSummary(
+        IReadOnlyCollection<JsonElement> coverageData,
+        IReadOnlyCollection<JsonElement> observations,
+        IReadOnlyDictionary<string, PatrolPathEndpoints> pathEndpoints,
+        IReadOnlyDictionary<Guid, string> endpointNames)
+    {
+        var shelves = new Dictionary<string, PatrolShelfSummaryBuilder>(StringComparer.OrdinalIgnoreCase);
+        var nextOrder = 0;
+
+        PatrolShelfSummaryBuilder GetOrCreate(Guid? endpointId, string? name, string? fallbackKey)
+        {
+            var shelfName = string.IsNullOrWhiteSpace(name) ? "Chưa xác định" : name.Trim();
+            var key = endpointId is Guid id
+                ? $"endpoint:{id:N}"
+                : !string.IsNullOrWhiteSpace(name)
+                    ? $"name:{shelfName.ToUpperInvariant()}"
+                    : $"path:{fallbackKey ?? nextOrder.ToString()}";
+            if (!shelves.TryGetValue(key, out var shelf))
+            {
+                shelf = new PatrolShelfSummaryBuilder(shelfName, nextOrder++);
+                shelves[key] = shelf;
+            }
+            else if (shelf.ShelfName == "Chưa xác định" && shelfName != "Chưa xác định")
+            {
+                shelf.ShelfName = shelfName;
+            }
+            return shelf;
+        }
+
+        foreach (var coverage in coverageData)
+        {
+            if (!string.Equals(ReadString(coverage, "status"), "COVERED", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var pathId = ReadString(coverage, "path_id");
+            PatrolPathEndpoints? path = null;
+            if (!string.IsNullOrWhiteSpace(pathId) && pathEndpoints.TryGetValue(pathId, out var plannedPath))
+                path = plannedPath;
+
+            var endpointId = path?.ToEndpointId ?? OptionalGuid(coverage, "to_endpoint_id");
+            var shelfName = ReadString(coverage, "to_endpoint_name");
+            if (string.IsNullOrWhiteSpace(shelfName)) shelfName = path?.ToEndpointName;
+            if (string.IsNullOrWhiteSpace(shelfName) && endpointId is Guid id)
+                endpointNames.TryGetValue(id, out shelfName);
+            var shelf = GetOrCreate(endpointId, shelfName, pathId);
+            shelf.VisitCount++;
+        }
+
+        foreach (var observation in observations)
+        {
+            var category = ReadString(observation, "category")?.Trim()
+                .Replace(' ', '_').Replace('-', '_').ToUpperInvariant();
+            var isLeaning = category is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX";
+            var isFallen = category is "FALLEN_BOOK" or "BOOK_FALLEN";
+            if (!isLeaning && !isFallen) continue;
+
+            var pathId = ReadString(observation, "path_id");
+            PatrolPathEndpoints? path = null;
+            if (!string.IsNullOrWhiteSpace(pathId) && pathEndpoints.TryGetValue(pathId, out var plannedPath))
+                path = plannedPath;
+            var endpointId = ReadObservationEndpointId(observation) ?? path?.ToEndpointId;
+            var shelfName = ReadString(observation, "shelf_name");
+            if (string.IsNullOrWhiteSpace(shelfName)) shelfName = path?.ToEndpointName;
+            if (string.IsNullOrWhiteSpace(shelfName) && endpointId is Guid id)
+                endpointNames.TryGetValue(id, out shelfName);
+
+            var shelf = GetOrCreate(endpointId, shelfName, pathId);
+            if (isLeaning) shelf.LeaningBookCount++;
+            if (isFallen) shelf.FallenBookCount++;
+        }
+
+        return shelves.Values.OrderBy(shelf => shelf.VisitOrder)
+            .Select(shelf => (object)new
+            {
+                shelf_name = shelf.ShelfName,
+                visit_count = shelf.VisitCount,
+                leaning_book_count = shelf.LeaningBookCount,
+                fallen_book_count = shelf.FallenBookCount
+            })
+            .ToArray();
+    }
+
+    private async Task<Dictionary<string, PatrolPathEndpoints>> LoadPatrolPathEndpointsAsync(
+        Guid jobId,
+        string? executionId,
+        string runtimeId,
+        IReadOnlyCollection<JsonElement> coverageData,
+        CancellationToken cancellationToken)
+    {
+        var paths = new Dictionary<string, PatrolPathEndpoints>(StringComparer.OrdinalIgnoreCase);
+        if (runtimeId != "sim")
+        {
+            var actionMarker = string.IsNullOrWhiteSpace(executionId)
+                ? ":BUILD_PATROL_COVERAGE_PLAN:"
+                : $":{executionId}:BUILD_PATROL_COVERAGE_PLAN:";
+            var actionEvents = await dataService.GetJobEventDataAsync(
+                jobId, "PATROL_ACTION_IDEMPOTENCY", cancellationToken);
+            foreach (var data in actionEvents.Where(item => !string.IsNullOrWhiteSpace(item)))
+            {
+                var root = ParseElement(data!);
+                var key = ReadString(root, "key");
+                if (key is null || !key.Contains(actionMarker, StringComparison.Ordinal)) continue;
+                if (!TryGet(root, "response", out var response)
+                    || !TryGet(response, "data", out var plan)
+                    || plan.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                if (TryGet(plan, "current_path", out var currentPath))
+                    AddPathEndpoints(paths, currentPath);
+                if (TryGet(plan, "remaining_paths", out var remainingPaths)
+                    && remainingPaths.ValueKind == JsonValueKind.Array)
+                    foreach (var path in remainingPaths.EnumerateArray())
+                        AddPathEndpoints(paths, path);
+            }
+        }
+
+        foreach (var coverage in coverageData)
+        {
+            var pathId = ReadString(coverage, "path_id");
+            if (string.IsNullOrWhiteSpace(pathId)) continue;
+            var current = ReadPathEndpoints(coverage);
+            paths[pathId] = paths.TryGetValue(pathId, out var planned)
+                ? MergePathEndpoints(current, planned)
+                : current;
+        }
+        return paths;
+    }
+
+    private static void AddPathEndpoints(
+        IDictionary<string, PatrolPathEndpoints> paths,
+        JsonElement path)
+    {
+        var pathId = ReadString(path, "path_id");
+        if (string.IsNullOrWhiteSpace(pathId)) return;
+        var current = ReadPathEndpoints(path);
+        paths[pathId] = paths.TryGetValue(pathId, out var existing)
+            ? MergePathEndpoints(current, existing)
+            : current;
+    }
+
+    private static PatrolPathEndpoints ReadPathEndpoints(JsonElement path)
+    {
+        var fromEndpoint = TryGet(path, "from_endpoint", out var fromValue) ? fromValue : default;
+        var toEndpoint = TryGet(path, "target", out var targetValue) ? targetValue : default;
+        var fromEndpointName = ReadString(path, "from_endpoint_name") ?? ReadString(fromEndpoint, "name");
+        if (string.Equals(fromEndpointName, "Current robot pose", StringComparison.OrdinalIgnoreCase))
+            fromEndpointName = "Vị trí bắt đầu";
+        return new PatrolPathEndpoints(
+            OptionalGuid(path, "from_endpoint_id") ?? OptionalGuid(fromEndpoint, "endpoint_id"),
+            fromEndpointName,
+            OptionalGuid(path, "to_endpoint_id") ?? OptionalGuid(toEndpoint, "endpoint_id"),
+            ReadString(path, "to_endpoint_name") ?? ReadString(toEndpoint, "name"));
+    }
+
+    private static PatrolPathEndpoints MergePathEndpoints(
+        PatrolPathEndpoints preferred,
+        PatrolPathEndpoints fallback) => new(
+            preferred.FromEndpointId ?? fallback.FromEndpointId,
+            string.IsNullOrWhiteSpace(preferred.FromEndpointName) ? fallback.FromEndpointName : preferred.FromEndpointName,
+            preferred.ToEndpointId ?? fallback.ToEndpointId,
+            string.IsNullOrWhiteSpace(preferred.ToEndpointName) ? fallback.ToEndpointName : preferred.ToEndpointName);
+
+    private static Guid? ReadObservationEndpointId(JsonElement observation)
+    {
+        if (OptionalGuid(observation, "endpoint_id") is Guid directId) return directId;
+        if (TryGet(observation, "waypoint", out var waypoint)
+            && OptionalGuid(waypoint, "endpoint_id") is Guid waypointId)
+            return waypointId;
+        if (TryGet(observation, "location", out var location)
+            && OptionalGuid(location, "endpoint_id") is Guid locationId)
+            return locationId;
+        if (TryGet(observation, "observation", out var nestedObservation))
+            return ReadObservationEndpointId(nestedObservation);
+        return null;
+    }
+
+    private static JsonElement AddPathEndpointNames(
+        JsonElement path,
+        IReadOnlyDictionary<string, PatrolPathEndpoints> pathEndpoints,
+        IReadOnlyDictionary<Guid, string> endpointNames)
+    {
+        var pathId = ReadString(path, "path_id");
+        if (string.IsNullOrWhiteSpace(pathId) || !pathEndpoints.TryGetValue(pathId, out var endpoints))
+            return path.Clone();
+
+        var fromName = endpoints.FromEndpointName;
+        if (string.IsNullOrWhiteSpace(fromName) && endpoints.FromEndpointId is Guid fromId
+            && endpointNames.TryGetValue(fromId, out var resolvedFromName))
+            fromName = resolvedFromName;
+        if (string.IsNullOrWhiteSpace(fromName) && endpoints.FromEndpointId is null)
+            fromName = "Vị trí bắt đầu";
+
+        var toName = endpoints.ToEndpointName;
+        if (string.IsNullOrWhiteSpace(toName) && endpoints.ToEndpointId is Guid toId
+            && endpointNames.TryGetValue(toId, out var resolvedToName))
+            toName = resolvedToName;
+
+        var additions = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(fromName))
+            additions["from_endpoint_name"] = JsonSerializer.SerializeToElement(fromName);
+        if (!string.IsNullOrWhiteSpace(toName))
+            additions["to_endpoint_name"] = JsonSerializer.SerializeToElement(toName);
+        return AddJsonProperties(path, additions);
+    }
+
+    private static JsonElement AddObservationLocationNames(
+        JsonElement observation,
+        IReadOnlyDictionary<string, PatrolPathEndpoints> pathEndpoints,
+        IReadOnlyDictionary<Guid, string> endpointNames)
+    {
+        var pathId = ReadString(observation, "path_id");
+        PatrolPathEndpoints? path = null;
+        if (!string.IsNullOrWhiteSpace(pathId) && pathEndpoints.TryGetValue(pathId, out var matchedPath))
+            path = matchedPath;
+        var endpointId = ReadObservationEndpointId(observation);
+        string? shelfName = null;
+        if (TryGet(observation, "waypoint", out var waypoint))
+            shelfName = ReadString(waypoint, "name");
+        if (string.IsNullOrWhiteSpace(shelfName) && endpointId is Guid id)
+        {
+            if (endpointNames.TryGetValue(id, out var resolvedShelfName))
+                shelfName = resolvedShelfName;
+        }
+        if (string.IsNullOrWhiteSpace(shelfName) && path is not null)
+            shelfName = path.ToEndpointName;
+
+        var additions = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(shelfName))
+            additions["shelf_name"] = JsonSerializer.SerializeToElement(shelfName);
+        if (path is not null)
+        {
+            var fromName = path.FromEndpointName;
+            if (string.IsNullOrWhiteSpace(fromName) && path.FromEndpointId is Guid fromId
+                && endpointNames.TryGetValue(fromId, out var resolvedFromName))
+                fromName = resolvedFromName;
+            if (string.IsNullOrWhiteSpace(fromName) && path.FromEndpointId is null)
+                fromName = "Vị trí bắt đầu";
+
+            var toName = path.ToEndpointName;
+            if (string.IsNullOrWhiteSpace(toName) && path.ToEndpointId is Guid toId
+                && endpointNames.TryGetValue(toId, out var resolvedToName))
+                toName = resolvedToName;
+            if (!string.IsNullOrWhiteSpace(fromName))
+                additions["from_endpoint_name"] = JsonSerializer.SerializeToElement(fromName);
+            if (!string.IsNullOrWhiteSpace(toName))
+                additions["to_endpoint_name"] = JsonSerializer.SerializeToElement(toName);
+        }
+        return AddJsonProperties(observation, additions);
+    }
+
+    private static JsonElement AddJsonProperties(
+        JsonElement value,
+        IReadOnlyDictionary<string, JsonElement> additions)
+    {
+        var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        if (value.ValueKind == JsonValueKind.Object)
+            foreach (var property in value.EnumerateObject())
+                properties[property.Name] = property.Value.Clone();
+        foreach (var (name, propertyValue) in additions)
+            properties[name] = propertyValue;
+        return JsonSerializer.SerializeToElement(properties);
+    }
+
     private static JsonElement ParseElement(string data)
     {
         using var document = JsonDocument.Parse(data);
@@ -494,10 +793,30 @@ public sealed class PatrolActionsController(
         return normalized switch
         {
             "FALLEN_BOOK" or "BOOK_FALLEN" => "FALLEN_BOOK",
+            "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX" => "LEANING_BOOK_PRESENT",
             "OBSTACLE" or "UNKNOWN_OBSTACLE" => "OBSTACLE",
             "WARNING" => "WARNING",
             _ => "OTHER_WARNING"
         };
+    }
+
+    private static JsonElement RemoveImagePayload(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.Object)
+        {
+            var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var property in value.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "image_base64", StringComparison.OrdinalIgnoreCase)) continue;
+                properties[property.Name] = RemoveImagePayload(property.Value);
+            }
+            return JsonSerializer.SerializeToElement(properties);
+        }
+
+        if (value.ValueKind == JsonValueKind.Array)
+            return JsonSerializer.SerializeToElement(value.EnumerateArray().Select(RemoveImagePayload).ToArray());
+
+        return value.Clone();
     }
 
     private static List<Guid> ReadGuidArray(JsonElement element, string name)
@@ -560,6 +879,19 @@ public sealed class PatrolActionsController(
 
     private sealed record ActionResult(object Data, int AffectedRecords);
     private sealed record CachedAction(string Fingerprint, JsonElement Response);
+    private sealed record PatrolPathEndpoints(
+        Guid? FromEndpointId,
+        string? FromEndpointName,
+        Guid? ToEndpointId,
+        string? ToEndpointName);
+    private sealed class PatrolShelfSummaryBuilder(string shelfName, int visitOrder)
+    {
+        public string ShelfName { get; set; } = shelfName;
+        public int VisitOrder { get; } = visitOrder;
+        public int VisitCount { get; set; }
+        public int LeaningBookCount { get; set; }
+        public int FallenBookCount { get; set; }
+    }
     private sealed class PatrolActionException(int statusCode, string message) : Exception(message)
     {
         public int StatusCode { get; } = statusCode;

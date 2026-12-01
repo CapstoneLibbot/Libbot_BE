@@ -10,6 +10,8 @@ namespace LiBot.Infrastructure.Workflow;
 public sealed class InventoryWorkflowService(IInventoryWorkflowRepository repository) : IInventoryWorkflowService
 {
     private const string ScanEventType = "INVENTORY_SCAN";
+    private const string VisualCheckEventType = "INVENTORY_VISUAL_CHECK";
+    private const string TiltObservationEventType = "INVENTORY_TILT_OBSERVATION";
     private const string IdempotencyEventType = "INVENTORY_ACTION_IDEMPOTENCY";
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ActionLocks = new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -72,9 +74,11 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var root = document.RootElement;
         var details = TryGet(root, "details", out var value) ? value.Clone() : JsonDocument.Parse("{}").RootElement.Clone();
         var unknown = TryGet(root, "totalUnknown", out value) && value.TryGetInt32(out var count) ? count : 0;
+        var visualStatus = ReadOptionalString(root, "visualCheckStatus") ?? "UNAVAILABLE";
+        var leaningCount = TryGet(root, "totalLeaningBookDetections", out value) && value.TryGetInt32(out count) ? count : 0;
         return new InventoryWorkflowReportResponse(record.ReportId, jobId, "INVENTORY", "real",
             record.TotalShelves, record.TotalBooksScanned, record.TotalAvailable, record.TotalMisplaced,
-            record.TotalMissing, unknown, details, record.CreatedAtUtc);
+            record.TotalMissing, unknown, visualStatus, leaningCount, details, record.CreatedAtUtc);
     }
 
     private async Task<(object Data, int AffectedRecords)> ResolveScopeAsync(
@@ -221,7 +225,29 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var shelfIds = ReadGuidArray(payload, "target_shelves", "targetShelves");
         var shelves = await repository.ResolveScopeAsync(floorId, mapId, shelfIds, cancellationToken);
         var scans = await GetScansAsync(request.JobId, simulation, cancellationToken);
+        IReadOnlyList<string?> visualCheckEvents = simulation
+            ? Array.Empty<string?>()
+            : await repository.GetJobEventDataAsync(request.JobId, VisualCheckEventType, cancellationToken);
+        IReadOnlyList<string?> tiltObservationEvents = simulation
+            ? Array.Empty<string?>()
+            : await repository.GetJobEventDataAsync(request.JobId, TiltObservationEventType, cancellationToken);
         var flattenedScans = FlattenScans(scans, shelves);
+        var shelfIdsInScope = shelves.Select(item => item.ShelfId).ToHashSet();
+        var visualChecks = ReadVisualChecks(visualCheckEvents, request.ExecutionId, shelfIdsInScope);
+        var leaningObservations = ReadTiltObservations(tiltObservationEvents, request.ExecutionId, shelfIdsInScope);
+        var visualStatusByShelf = shelves.ToDictionary(
+            shelf => shelf.ShelfId,
+            shelf => simulation
+                ? "NOT_RUN"
+                : visualChecks.GetValueOrDefault(shelf.ShelfId,
+                    leaningObservations.Any(item => item.ShelfId == shelf.ShelfId) ? "PARTIAL" : "UNAVAILABLE"));
+        var visualCheckStatus = simulation
+            ? "NOT_RUN"
+            : visualStatusByShelf.Values.All(status => status == "COMPLETED")
+                ? "COMPLETED"
+                : visualStatusByShelf.Values.All(status => status == "UNAVAILABLE")
+                    ? "UNAVAILABLE"
+                    : "PARTIAL";
         var shelfLevelIds = shelves.SelectMany(item => item.Levels).Select(item => item.Id).Distinct().ToArray();
         var codes = flattenedScans.Select(item => item.QrCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var books = await repository.GetBookItemsAsync(shelfLevelIds, codes, cancellationToken);
@@ -270,10 +296,13 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
         var details = new
         {
+            visual_check_status = visualCheckStatus,
             shelves = shelves.Select(shelf => new
             {
                 shelf_id = shelf.ShelfId,
                 shelf_code = shelf.ShelfCode,
+                visual_check_status = visualStatusByShelf[shelf.ShelfId],
+                leaning_book_count = leaningObservations.Count(item => item.ShelfId == shelf.ShelfId),
                 levels = shelf.Levels.Select(level => new
                 {
                     shelf_level_id = level.Id,
@@ -289,12 +318,23 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 .Select(item => item.Key).ToArray(),
             missing_qr_codes = missingCodes,
             unknown_qr_codes = unknownCodes,
-            ambiguous_qr_codes = ambiguous.ToArray()
+            ambiguous_qr_codes = ambiguous.ToArray(),
+            leaning_book_observations = leaningObservations.Select(item => new
+            {
+                observation_id = item.ObservationId,
+                shelf_id = item.ShelfId,
+                shelf_code = item.ShelfCode,
+                confidence = item.Confidence,
+                tilt_degrees = item.TiltDegrees,
+                observed_at_utc = item.ObservedAtUtc
+            }).ToArray()
         };
         var createdAt = DateTime.UtcNow;
         var reportData = JsonSerializer.Serialize(new
         {
             totalUnknown = unknownCodes.Length,
+            visualCheckStatus,
+            totalLeaningBookDetections = leaningObservations.Count,
             details
         });
         var reportId = simulation
@@ -307,6 +347,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var report = new InventoryWorkflowReportResponse(reportId, request.JobId,
             simulation ? "SIMULATION_INVENTORY" : "INVENTORY", request.RuntimeId,
             shelves.Count, totalScanned, available, misplaced, missingCodes.Length, unknownCodes.Length,
+            visualCheckStatus, leaningObservations.Count,
             details, createdAt);
         if (simulation) InventoryWorkflowRuntimeStore.SetReport(request.JobId, report);
         return (report, shelves.Count);
@@ -347,6 +388,70 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             }
         }
 
+        return output;
+    }
+
+    private static Dictionary<Guid, string> ReadVisualChecks(
+        IReadOnlyList<string?> eventData,
+        string executionId,
+        IReadOnlySet<Guid> shelfIds)
+    {
+        var output = new Dictionary<Guid, string>();
+        foreach (var json in eventData.Where(item => !string.IsNullOrWhiteSpace(item)))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(json!);
+                var root = document.RootElement;
+                if (!string.Equals(ReadOptionalString(root, "execution_id", "executionId"), executionId, StringComparison.Ordinal)
+                    || !TryGet(root, new[] { "shelf_id", "shelfId" }, out var shelfValue)
+                    || !Guid.TryParse(shelfValue.GetString(), out var shelfId)
+                    || !shelfIds.Contains(shelfId))
+                    continue;
+                var status = ReadOptionalString(root, "status")?.ToUpperInvariant();
+                if (status is "COMPLETED" or "PARTIAL" or "UNAVAILABLE")
+                    output[shelfId] = status;
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            { /* Ignore malformed historical check events. */ }
+        }
+        return output;
+    }
+
+    private static IReadOnlyList<TiltObservation> ReadTiltObservations(
+        IReadOnlyList<string?> eventData,
+        string executionId,
+        IReadOnlySet<Guid> shelfIds)
+    {
+        var output = new List<TiltObservation>();
+        var seen = new HashSet<Guid>();
+        foreach (var json in eventData.Where(item => !string.IsNullOrWhiteSpace(item)))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(json!);
+                var root = document.RootElement;
+                if (!string.Equals(ReadOptionalString(root, "execution_id", "executionId"), executionId, StringComparison.Ordinal)
+                    || !TryGet(root, new[] { "shelf_id", "shelfId" }, out var shelfValue)
+                    || !Guid.TryParse(shelfValue.GetString(), out var shelfId)
+                    || !shelfIds.Contains(shelfId)
+                    || !TryGet(root, new[] { "observation_id", "observationId" }, out var observationValue)
+                    || !Guid.TryParse(observationValue.GetString(), out var observationId)
+                    || !seen.Add(observationId)
+                    || !TryGet(root, "confidence", out var confidenceValue)
+                    || !confidenceValue.TryGetDouble(out var confidence) || !double.IsFinite(confidence)
+                    || !TryGet(root, new[] { "tilt_degrees", "tiltDegrees" }, out var tiltValue)
+                    || !tiltValue.TryGetDouble(out var tiltDegrees) || !double.IsFinite(tiltDegrees)
+                    || !TryGet(root, new[] { "observed_at_utc", "observedAtUtc" }, out var observedAtValue)
+                    || !observedAtValue.TryGetDateTimeOffset(out var observedAtUtc))
+                    continue;
+
+                var shelfCode = ReadOptionalString(root, "shelf_code", "shelfCode") ?? string.Empty;
+                output.Add(new TiltObservation(observationId, shelfId, shelfCode, confidence, tiltDegrees, observedAtUtc));
+            }
+            catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+            { /* Ignore malformed historical observation events. */ }
+        }
         return output;
     }
 
@@ -489,4 +594,11 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private sealed record CachedResponse(string Fingerprint, InventoryWorkflowActionResponse Response);
     private sealed record FlatScan(Guid ShelfId, string QrCode, Guid ActualShelfLevelId);
+    private sealed record TiltObservation(
+        Guid ObservationId,
+        Guid ShelfId,
+        string ShelfCode,
+        double Confidence,
+        double TiltDegrees,
+        DateTimeOffset ObservedAtUtc);
 }

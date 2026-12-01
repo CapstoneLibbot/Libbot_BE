@@ -150,7 +150,7 @@ public static class WorkflowTemplates
                 new Dictionary<string, string> { ["data.events"] = "classified_events", ["data.job_event_id"] = "job_event_id" },
                 new { on_success = "P50", on_error = "P85" }),
             MakeEnvelopeStep(5, "P50", "PROCESS_DATA", "UPDATE_PATH_COVERAGE",
-                new() { ["action"] = "UPDATE_PATH_COVERAGE", ["payload"] = new { job_id = "${job_id}", runtime_id = "${runtime_id}", execution_id = "${execution_id}", job_event_id = "${job_event_id}", planned_path_count = "${total_paths}", path_id = "${current_path.path_id}", status = "COVERED", actual_distance_m = "${actual_distance_m}", remaining_paths = "${remaining_paths}" } },
+                new() { ["action"] = "UPDATE_PATH_COVERAGE", ["payload"] = new { job_id = "${job_id}", runtime_id = "${runtime_id}", execution_id = "${execution_id}", job_event_id = "${job_event_id}", planned_path_count = "${total_paths}", path_id = "${current_path.path_id}", from_endpoint_id = "${current_path.from_endpoint.endpoint_id}", from_endpoint_name = "${current_path.from_endpoint.name}", to_endpoint_id = "${current_path.target.endpoint_id}", to_endpoint_name = "${current_path.target.name}", status = "COVERED", actual_distance_m = "${actual_distance_m}", remaining_paths = "${remaining_paths}" } },
                 new Dictionary<string, string> { ["data.coverage"] = "patrol_coverage", ["data.remaining_paths"] = "remaining_paths", ["data.remaining_paths_count"] = "remaining_paths_count" },
                 new { on_success = "P60", on_error = "P85" }),
             MakeEnvelopeStep(6, "P60", "EVALUATE", "CHECK_REMAINING_PATROL_PATHS",

@@ -14,9 +14,12 @@ namespace LiBot.Api.Controllers;
 public sealed class WorkflowDataController(
     IWorkflowDataService dataService,
     IBookGuidanceService bookGuidance,
-    IPatrolNotificationPublisher patrolNotifications) : ControllerBase
+    IPatrolNotificationPublisher patrolNotifications,
+    IInventoryWorkflowRepository inventoryRepository) : ControllerBase
 {
     private static readonly SemaphoreSlim PatrolEvidenceLock = new(1, 1);
+    private static readonly SemaphoreSlim InventoryEvidenceLock = new(1, 1);
+    private static readonly SemaphoreSlim InventoryVisualCheckLock = new(1, 1);
     private static readonly Guid SimulationBookId = Guid.Parse("26000000-0000-0000-0000-000000000001");
     private static readonly Guid SimulationBookItemId = Guid.Parse("26000000-0000-0000-0000-000000000002");
     private static readonly Guid SimulationFacilityId = Guid.Parse("26000000-0000-0000-0000-000000000003");
@@ -532,6 +535,132 @@ public sealed class WorkflowDataController(
             totalBooksScanned = scannedBarcodes.Count, totalMisplaced = misplacedCount, totalMissing = missingCount });
     }
 
+    /// <summary>Lưu trạng thái kiểm tra hình ảnh cho một kệ trong nhiệm vụ kiểm kê.</summary>
+    [HttpPost("inventory/visual-checks")]
+    public async Task<IActionResult> RecordInventoryVisualCheck(
+        InventoryVisualCheckRequest request,
+        CancellationToken cancellationToken)
+    {
+        var status = request.Status?.Trim().ToUpperInvariant();
+        if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty
+            || string.IsNullOrWhiteSpace(request.ExecutionId)
+            || string.IsNullOrWhiteSpace(request.ShelfCode)
+            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || status is not ("COMPLETED" or "PARTIAL" or "UNAVAILABLE"))
+            return BadRequest(new { message = "Invalid inventory visual-check status." });
+
+        var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
+        if (job is null) return NotFound(new { message = "Job task not found." });
+        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+            return Conflict(new { message = "Runtime does not match the job." });
+        if (await inventoryRepository.GetShelfScopeAsync(request.ShelfId, cancellationToken) is null)
+            return NotFound(new { message = "Inventory shelf was not found or is inactive." });
+
+        await InventoryVisualCheckLock.WaitAsync(cancellationToken);
+        try
+        {
+            var existing = await dataService.GetJobEventDataAsync(request.JobId, "INVENTORY_VISUAL_CHECK", cancellationToken);
+            foreach (var item in existing.Where(item => !string.IsNullOrWhiteSpace(item)))
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(item!);
+                    var root = document.RootElement;
+                    if (root.ValueKind != JsonValueKind.Object
+                        || !TryGetProperty(root, "execution_id", out var execution)
+                        || !TryGetProperty(root, "shelf_id", out var shelf)
+                        || !TryGetProperty(root, "status", out var storedStatus)
+                        || !string.Equals(execution.GetString(), request.ExecutionId, StringComparison.Ordinal)
+                        || !Guid.TryParse(shelf.GetString(), out var shelfId) || shelfId != request.ShelfId)
+                        continue;
+                    if (string.Equals(storedStatus.GetString(), status, StringComparison.OrdinalIgnoreCase))
+                        return Ok(new { shelfId = request.ShelfId, status });
+                }
+                catch (JsonException) { /* Ignore malformed historical event data. */ }
+            }
+
+            var data = JsonSerializer.Serialize(new
+            {
+                execution_id = request.ExecutionId,
+                shelf_id = request.ShelfId,
+                shelf_code = request.ShelfCode.Trim(),
+                status,
+                message = string.IsNullOrWhiteSpace(request.Message) ? null : request.Message.Trim(),
+                checked_at_utc = DateTime.UtcNow
+            });
+            await dataService.AddJobEventAsync(request.JobId, "INVENTORY_VISUAL_CHECK", data, cancellationToken);
+            return Ok(new { shelfId = request.ShelfId, status });
+        }
+        finally { InventoryVisualCheckLock.Release(); }
+    }
+
+    /// <summary>Lưu ảnh và kết quả phát hiện sách nghiêng trong nhiệm vụ kiểm kê.</summary>
+    [HttpPost("inventory/evidence")]
+    [RequestSizeLimit(8 * 1024 * 1024)]
+    public async Task<IActionResult> RecordInventoryEvidence(
+        InventoryEvidenceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty || request.ObservationId == Guid.Empty
+            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.ShelfCode)
+            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || !double.IsFinite(request.Confidence) || request.Confidence < 0 || request.Confidence > 1
+            || !double.IsFinite(request.TiltDegrees) || request.TiltDegrees < 15 || request.TiltDegrees > 90
+            || request.ObservedAtUtc == default
+            || string.IsNullOrWhiteSpace(request.ImageBase64) || request.ImageBase64.Length > 6_000_000)
+            return BadRequest(new { message = "Invalid inventory visual evidence." });
+        try
+        {
+            var image = Convert.FromBase64String(request.ImageBase64);
+            if (image.Length < 3 || image[0] != 0xff || image[1] != 0xd8 || image[2] != 0xff)
+                return BadRequest(new { message = "Evidence must be a JPEG image." });
+        }
+        catch (FormatException) { return BadRequest(new { message = "Invalid evidence image." }); }
+
+        var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
+        if (job is null) return NotFound(new { message = "Job task not found." });
+        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+            return Conflict(new { message = "Runtime does not match the job." });
+        if (await inventoryRepository.GetShelfScopeAsync(request.ShelfId, cancellationToken) is null)
+            return NotFound(new { message = "Inventory shelf was not found or is inactive." });
+
+        await InventoryEvidenceLock.WaitAsync(cancellationToken);
+        try
+        {
+            var existing = await dataService.GetJobEventDataAsync(request.JobId, "INVENTORY_TILT_OBSERVATION", cancellationToken);
+            foreach (var item in existing.Where(item => !string.IsNullOrWhiteSpace(item)))
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(item!);
+                    var root = document.RootElement;
+                    if (root.ValueKind == JsonValueKind.Object
+                        && TryGetProperty(root, "observation_id", out var id)
+                        && id.ValueKind == JsonValueKind.String
+                        && id.GetString() == request.ObservationId.ToString())
+                        return Ok(new { observationId = request.ObservationId });
+                }
+                catch (JsonException) { /* Ignore malformed historical event data. */ }
+            }
+
+            var data = JsonSerializer.Serialize(new
+            {
+                observation_id = request.ObservationId,
+                execution_id = request.ExecutionId,
+                shelf_id = request.ShelfId,
+                shelf_code = request.ShelfCode.Trim(),
+                category = "LEANING_BOOK_PRESENT",
+                confidence = request.Confidence,
+                tilt_degrees = request.TiltDegrees,
+                observed_at_utc = request.ObservedAtUtc,
+                image_base64 = request.ImageBase64
+            });
+            await dataService.AddJobEventAsync(request.JobId, "INVENTORY_TILT_OBSERVATION", data, cancellationToken);
+            return Ok(new { observationId = request.ObservationId });
+        }
+        finally { InventoryEvidenceLock.Release(); }
+    }
+
     /// <summary>Ghi nhận một quan sát trong nhiệm vụ tuần tra.</summary>
     [HttpPost("patrol/evidence")]
     [RequestSizeLimit(8 * 1024 * 1024)]
@@ -628,6 +757,7 @@ public sealed class WorkflowDataController(
             var simulationFallen = simulationCategories.Count(item => item == "FALLEN_BOOK");
             var simulationObstacles = simulationCategories.Count(item => item == "OBSTACLE");
             var simulationWarnings = simulationCategories.Count(item => item is "WARNING" or "OTHER_WARNING");
+            var simulationLeaningBooks = simulationCategories.Count(item => item is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX");
             var simulationReportId = Guid.NewGuid();
             var simulationReport = new
             {
@@ -637,7 +767,8 @@ public sealed class WorkflowDataController(
                 observationCount = simulationCategories.Count,
                 fallenBookCount = simulationFallen,
                 unknownObstacleCount = simulationObstacles,
-                otherWarningCount = simulationWarnings
+                otherWarningCount = simulationWarnings,
+                leaningBookCount = simulationLeaningBooks
             };
             await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
                 request.JobId, simulationReportId, simulationReport.reportType, runtimeId,
@@ -647,9 +778,10 @@ public sealed class WorkflowDataController(
         }
         var observationData = await dataService.GetJobEventDataAsync(request.JobId, "PATROL_OBSERVATION", cancellationToken);
         var categories = observationData.Select(ReadStoredObservationCategory).Where(item => item is not null).ToList();
-        var fallen = categories.Count(item => item == "FALLEN_BOOK");
-        var obstacles = categories.Count(item => item == "OBSTACLE");
+        var fallen = categories.Count(item => item is "FALLEN_BOOK" or "BOOK_FALLEN");
+        var obstacles = categories.Count(item => item is "OBSTACLE" or "UNKNOWN_OBSTACLE");
         var warnings = categories.Count(item => item is "WARNING" or "OTHER_WARNING");
+        var leaningBooks = categories.Count(item => item is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX");
         var storedType = "PATROL";
         var duration = task?.StartedAtUtc is DateTime startedAtUtc
             ? Math.Max(0, (int)(DateTime.UtcNow - startedAtUtc).TotalSeconds)
@@ -660,15 +792,17 @@ public sealed class WorkflowDataController(
             observationCount = categories.Count,
             fallenBookCount = fallen,
             unknownObstacleCount = obstacles,
-            otherWarningCount = warnings
+            otherWarningCount = warnings,
+            leaningBookCount = leaningBooks
         });
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, duration, categories.Count,
-            warnings, eventData, cancellationToken);
+            warnings + obstacles + leaningBooks, eventData, cancellationToken);
         await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
             request.JobId, reportId, storedType, runtimeId, categories.Count, fallen, obstacles, warnings,
             DateTime.UtcNow), cancellationToken);
         return Ok(new { reportId, reportType = storedType, runtimeId,
-            observationCount = categories.Count, fallenBookCount = fallen, obstacleCount = obstacles, warningCount = warnings });
+            observationCount = categories.Count, fallenBookCount = fallen, obstacleCount = obstacles,
+            warningCount = warnings, leaningBookCount = leaningBooks });
     }
 
     private static bool MatchesRuntime(string assignedRuntime, string requestedRuntime) =>
@@ -691,6 +825,7 @@ public sealed class WorkflowDataController(
         return normalized switch
         {
             "FALLEN_BOOK" or "BOOK_FALLEN" => "FALLEN_BOOK",
+            "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX" => "LEANING_BOOK_PRESENT",
             "OBSTACLE" or "UNKNOWN_OBSTACLE" => "OBSTACLE",
             "WARNING" => "WARNING",
             _ => "OTHER_WARNING"
@@ -712,3 +847,10 @@ public sealed class WorkflowDataController(
 public sealed record PatrolEvidenceRequest(Guid JobId, string RuntimeId, string ExecutionId, string PathId,
     Guid ObservationId, double Confidence, double TiltDegrees, DateTimeOffset ObservedAtUtc,
     JsonElement Waypoint, string ImageBase64);
+
+public sealed record InventoryVisualCheckRequest(Guid JobId, string RuntimeId, string ExecutionId,
+    Guid ShelfId, string ShelfCode, string Status, string? Message);
+
+public sealed record InventoryEvidenceRequest(Guid JobId, string RuntimeId, string ExecutionId,
+    Guid ShelfId, string ShelfCode, Guid ObservationId, double Confidence, double TiltDegrees,
+    DateTimeOffset ObservedAtUtc, string ImageBase64);
