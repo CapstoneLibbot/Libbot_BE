@@ -628,6 +628,7 @@ public sealed class WorkflowDataController(
             var simulationFallen = simulationCategories.Count(item => item == "FALLEN_BOOK");
             var simulationObstacles = simulationCategories.Count(item => item == "OBSTACLE");
             var simulationWarnings = simulationCategories.Count(item => item is "WARNING" or "OTHER_WARNING");
+            var simulationLeaningBooks = simulationCategories.Count(item => item is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX");
             var simulationReportId = Guid.NewGuid();
             var simulationReport = new
             {
@@ -637,7 +638,8 @@ public sealed class WorkflowDataController(
                 observationCount = simulationCategories.Count,
                 fallenBookCount = simulationFallen,
                 unknownObstacleCount = simulationObstacles,
-                otherWarningCount = simulationWarnings
+                otherWarningCount = simulationWarnings,
+                leaningBookCount = simulationLeaningBooks
             };
             await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
                 request.JobId, simulationReportId, simulationReport.reportType, runtimeId,
@@ -647,9 +649,10 @@ public sealed class WorkflowDataController(
         }
         var observationData = await dataService.GetJobEventDataAsync(request.JobId, "PATROL_OBSERVATION", cancellationToken);
         var categories = observationData.Select(ReadStoredObservationCategory).Where(item => item is not null).ToList();
-        var fallen = categories.Count(item => item == "FALLEN_BOOK");
-        var obstacles = categories.Count(item => item == "OBSTACLE");
+        var fallen = categories.Count(item => item is "FALLEN_BOOK" or "BOOK_FALLEN");
+        var obstacles = categories.Count(item => item is "OBSTACLE" or "UNKNOWN_OBSTACLE");
         var warnings = categories.Count(item => item is "WARNING" or "OTHER_WARNING");
+        var leaningBooks = categories.Count(item => item is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX");
         var storedType = "PATROL";
         var duration = task?.StartedAtUtc is DateTime startedAtUtc
             ? Math.Max(0, (int)(DateTime.UtcNow - startedAtUtc).TotalSeconds)
@@ -660,15 +663,17 @@ public sealed class WorkflowDataController(
             observationCount = categories.Count,
             fallenBookCount = fallen,
             unknownObstacleCount = obstacles,
-            otherWarningCount = warnings
+            otherWarningCount = warnings,
+            leaningBookCount = leaningBooks
         });
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, duration, categories.Count,
-            warnings, eventData, cancellationToken);
+            warnings + obstacles + leaningBooks, eventData, cancellationToken);
         await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
             request.JobId, reportId, storedType, runtimeId, categories.Count, fallen, obstacles, warnings,
             DateTime.UtcNow), cancellationToken);
         return Ok(new { reportId, reportType = storedType, runtimeId,
-            observationCount = categories.Count, fallenBookCount = fallen, obstacleCount = obstacles, warningCount = warnings });
+            observationCount = categories.Count, fallenBookCount = fallen, obstacleCount = obstacles,
+            warningCount = warnings, leaningBookCount = leaningBooks });
     }
 
     private static bool MatchesRuntime(string assignedRuntime, string requestedRuntime) =>
@@ -691,6 +696,7 @@ public sealed class WorkflowDataController(
         return normalized switch
         {
             "FALLEN_BOOK" or "BOOK_FALLEN" => "FALLEN_BOOK",
+            "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX" => "LEANING_BOOK_PRESENT",
             "OBSTACLE" or "UNKNOWN_OBSTACLE" => "OBSTACLE",
             "WARNING" => "WARNING",
             _ => "OTHER_WARNING"

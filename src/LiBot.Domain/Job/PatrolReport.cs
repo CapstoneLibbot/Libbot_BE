@@ -7,7 +7,6 @@ public class PatrolReport : Entity
     public Guid JobId { get; private set; }
     public DateTime? StartedAt { get; private set; }
     public DateTime? CompletedAt { get; private set; }
-    [System.ComponentModel.DataAnnotations.Schema.Column("DurationSec")]
     public int DurationSeconds { get; private set; }
     public int ObservationCount { get; private set; }
     public int WarningCount { get; private set; }
