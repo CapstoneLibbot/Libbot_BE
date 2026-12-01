@@ -396,10 +396,15 @@ public sealed class PatrolActionsController(
         var reportCoverage = coverageData
             .Select(item => AddPathEndpointNames(item, pathEndpoints, endpointNames))
             .ToArray();
-        var reportObservations = observationData
+        var namedObservations = observationData
             .Select(item => AddObservationLocationNames(item, pathEndpoints, endpointNames))
-            .Select(RemoveImagePayload)
             .ToArray();
+        var reportObservations = namedObservations.Select(RemoveImagePayload).ToArray();
+        var visitedShelves = BuildVisitedShelfSummary(
+            coverageData,
+            namedObservations,
+            pathEndpoints,
+            endpointNames);
 
         var categories = observationData.Select(item => ReadString(item, "category") ?? "OTHER_WARNING").ToArray();
         var fallenBooks = categories.Count(item => item is "FALLEN_BOOK" or "BOOK_FALLEN");
@@ -418,6 +423,7 @@ public sealed class PatrolActionsController(
             execution_id = executionId,
             duration_seconds = durationSeconds,
             observation_count = observationData.Length,
+            visited_shelf_count = visitedShelves.Count,
             fallen_book_count = fallenBooks,
             obstacle_count = obstacles,
             warning_count = warnings,
@@ -429,6 +435,7 @@ public sealed class PatrolActionsController(
                 coverage_percent = totalPaths == 0 ? 0 : Math.Min(100d, 100d * coveredCount / totalPaths),
                 paths = reportCoverage
             },
+            visited_shelves = visitedShelves,
             observations = reportObservations
         };
 
@@ -436,14 +443,14 @@ public sealed class PatrolActionsController(
         if (runtimeId == "sim")
         {
             reportId = Guid.NewGuid();
-            var simulationReport = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.observations };
+            var simulationReport = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.visited_shelf_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.visited_shelves, reportData.observations };
             SimulationWorkflowDataStore.SetPatrolReport(request.JobId, simulationReport);
             return new ActionResult(simulationReport, 1);
         }
 
         reportId = await dataService.SavePatrolReportAsync(request.JobId, durationSeconds,
             observationData.Length, warnings + obstacles + leaningBooks, JsonSerializer.Serialize(reportData), cancellationToken);
-        var result = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.observations };
+        var result = new { report_id = reportId, reportData.report_type, reportData.job_id, reportData.runtime_id, reportData.execution_id, reportData.duration_seconds, reportData.observation_count, reportData.visited_shelf_count, reportData.fallen_book_count, reportData.obstacle_count, reportData.warning_count, reportData.leaning_book_count, reportData.path_coverage, reportData.visited_shelves, reportData.observations };
         return new ActionResult(result, 1);
     }
 
@@ -504,6 +511,87 @@ public sealed class PatrolActionsController(
         if (string.IsNullOrWhiteSpace(data)) return false;
         var element = ParseElement(data);
         return string.Equals(ReadString(element, "execution_id"), executionId, StringComparison.Ordinal);
+    }
+
+    private static IReadOnlyList<object> BuildVisitedShelfSummary(
+        IReadOnlyCollection<JsonElement> coverageData,
+        IReadOnlyCollection<JsonElement> observations,
+        IReadOnlyDictionary<string, PatrolPathEndpoints> pathEndpoints,
+        IReadOnlyDictionary<Guid, string> endpointNames)
+    {
+        var shelves = new Dictionary<string, PatrolShelfSummaryBuilder>(StringComparer.OrdinalIgnoreCase);
+        var nextOrder = 0;
+
+        PatrolShelfSummaryBuilder GetOrCreate(Guid? endpointId, string? name, string? fallbackKey)
+        {
+            var shelfName = string.IsNullOrWhiteSpace(name) ? "Chưa xác định" : name.Trim();
+            var key = endpointId is Guid id
+                ? $"endpoint:{id:N}"
+                : !string.IsNullOrWhiteSpace(name)
+                    ? $"name:{shelfName.ToUpperInvariant()}"
+                    : $"path:{fallbackKey ?? nextOrder.ToString()}";
+            if (!shelves.TryGetValue(key, out var shelf))
+            {
+                shelf = new PatrolShelfSummaryBuilder(shelfName, nextOrder++);
+                shelves[key] = shelf;
+            }
+            else if (shelf.ShelfName == "Chưa xác định" && shelfName != "Chưa xác định")
+            {
+                shelf.ShelfName = shelfName;
+            }
+            return shelf;
+        }
+
+        foreach (var coverage in coverageData)
+        {
+            if (!string.Equals(ReadString(coverage, "status"), "COVERED", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var pathId = ReadString(coverage, "path_id");
+            PatrolPathEndpoints? path = null;
+            if (!string.IsNullOrWhiteSpace(pathId) && pathEndpoints.TryGetValue(pathId, out var plannedPath))
+                path = plannedPath;
+
+            var endpointId = path?.ToEndpointId ?? OptionalGuid(coverage, "to_endpoint_id");
+            var shelfName = ReadString(coverage, "to_endpoint_name");
+            if (string.IsNullOrWhiteSpace(shelfName)) shelfName = path?.ToEndpointName;
+            if (string.IsNullOrWhiteSpace(shelfName) && endpointId is Guid id)
+                endpointNames.TryGetValue(id, out shelfName);
+            var shelf = GetOrCreate(endpointId, shelfName, pathId);
+            shelf.VisitCount++;
+        }
+
+        foreach (var observation in observations)
+        {
+            var category = ReadString(observation, "category")?.Trim()
+                .Replace(' ', '_').Replace('-', '_').ToUpperInvariant();
+            var isLeaning = category is "LEANING_BOOK_PRESENT" or "TILTED_CARDBOARD_BOX";
+            var isFallen = category is "FALLEN_BOOK" or "BOOK_FALLEN";
+            if (!isLeaning && !isFallen) continue;
+
+            var pathId = ReadString(observation, "path_id");
+            PatrolPathEndpoints? path = null;
+            if (!string.IsNullOrWhiteSpace(pathId) && pathEndpoints.TryGetValue(pathId, out var plannedPath))
+                path = plannedPath;
+            var endpointId = ReadObservationEndpointId(observation) ?? path?.ToEndpointId;
+            var shelfName = ReadString(observation, "shelf_name");
+            if (string.IsNullOrWhiteSpace(shelfName)) shelfName = path?.ToEndpointName;
+            if (string.IsNullOrWhiteSpace(shelfName) && endpointId is Guid id)
+                endpointNames.TryGetValue(id, out shelfName);
+
+            var shelf = GetOrCreate(endpointId, shelfName, pathId);
+            if (isLeaning) shelf.LeaningBookCount++;
+            if (isFallen) shelf.FallenBookCount++;
+        }
+
+        return shelves.Values.OrderBy(shelf => shelf.VisitOrder)
+            .Select(shelf => (object)new
+            {
+                shelf_name = shelf.ShelfName,
+                visit_count = shelf.VisitCount,
+                leaning_book_count = shelf.LeaningBookCount,
+                fallen_book_count = shelf.FallenBookCount
+            })
+            .ToArray();
     }
 
     private async Task<Dictionary<string, PatrolPathEndpoints>> LoadPatrolPathEndpointsAsync(
@@ -796,6 +884,14 @@ public sealed class PatrolActionsController(
         string? FromEndpointName,
         Guid? ToEndpointId,
         string? ToEndpointName);
+    private sealed class PatrolShelfSummaryBuilder(string shelfName, int visitOrder)
+    {
+        public string ShelfName { get; set; } = shelfName;
+        public int VisitOrder { get; } = visitOrder;
+        public int VisitCount { get; set; }
+        public int LeaningBookCount { get; set; }
+        public int FallenBookCount { get; set; }
+    }
     private sealed class PatrolActionException(int statusCode, string message) : Exception(message)
     {
         public int StatusCode { get; } = statusCode;

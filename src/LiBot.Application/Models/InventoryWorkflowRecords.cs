@@ -123,6 +123,10 @@ public sealed record InventoryWorkflowReportResponse(
     int TotalMissing,
     [property: JsonPropertyName("totalUnknown")]
     int TotalUnknown,
+    [property: JsonPropertyName("visualCheckStatus")]
+    string VisualCheckStatus,
+    [property: JsonPropertyName("totalLeaningBookDetections")]
+    int TotalLeaningBookDetections,
     [property: JsonPropertyName("details")]
     object Details,
     [property: JsonPropertyName("createdAtUtc")]
