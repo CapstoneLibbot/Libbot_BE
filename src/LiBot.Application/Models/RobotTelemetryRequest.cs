@@ -20,3 +20,4 @@ public sealed record RobotTelemetryRequest(
     string? ActiveMapId = null,
     string? AutonomousMappingState = null,
     string? AutonomousMappingMessage = null);
+    bool BatteryUpdated = true);
