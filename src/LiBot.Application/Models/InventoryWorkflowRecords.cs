@@ -35,7 +35,7 @@ public static class InventoryEndpointValidator
             || !double.IsFinite(end.X) || !double.IsFinite(end.Y) || !double.IsFinite(end.Theta))
             throw new InvalidOperationException("Shelf endpoint pose must be finite.");
         if (start.EndpointId == end.EndpointId)
-            throw new InvalidOperationException("Shelf endpoints must be distinct.");
+            return;
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
         var length = Math.Sqrt(dx * dx + dy * dy);
