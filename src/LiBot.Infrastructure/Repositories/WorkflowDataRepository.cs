@@ -26,8 +26,6 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
     {
         var task = await db.JobTasks.AsNoTracking().Where(item => item.JobId == jobId)
             .OrderBy(item => item.SequenceNo).FirstOrDefaultAsync(cancellationToken);
-        if (task is not null)
-            await JobEventPersistence.HydrateJobTaskAsync(db, task, cancellationToken);
         return task is null ? null : new WorkflowJobRecord(task.RuntimeId, task.StartedAtUtc);
     }
 
@@ -81,13 +79,11 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<Guid> AddJobEventAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken)
+    public async Task<Guid> AppendJobStepDataAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken)
     {
-        var jobEvent = await JobEventPersistence.CreateForJobAsync(
-            db, jobId, eventType, data, cancellationToken);
-        await db.JobEvents.AddAsync(jobEvent, cancellationToken);
+        var id = await JobEventPersistence.AppendJobStepDataAsync(db, jobId, eventType, data, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return jobEvent.Id;
+        return id;
     }
 
     public async Task<IReadOnlyList<string?>> GetJobEventDataAsync(
@@ -111,8 +107,6 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         var report = new InventoryReport(jobId, scopeType, 1,
             totalBooksScanned, correctlyPlaced, misplaced, missing, data);
         await db.InventoryReports.AddAsync(report, cancellationToken);
-        await db.JobEvents.AddAsync(await JobEventPersistence.CreateForJobAsync(
-            db, jobId, "INVENTORY_REPORT", data, cancellationToken), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return report.Id;
     }
@@ -122,8 +116,6 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
     {
         var report = new PatrolReport(jobId, reportData.Status, reportData.Data);
         await db.PatrolReports.AddAsync(report, cancellationToken);
-        await db.JobEvents.AddAsync(await JobEventPersistence.CreateForJobAsync(
-            db, jobId, "PATROL_REPORT", reportData.Data, cancellationToken), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return report.Id;
     }

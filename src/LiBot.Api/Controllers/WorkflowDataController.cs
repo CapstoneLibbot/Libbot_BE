@@ -234,7 +234,7 @@ public sealed class WorkflowDataController(
             SimulationWorkflowDataStore.AddInventoryScan(request.JobId, scan);
             return Ok(scan);
         }
-        await dataService.AddJobEventAsync(request.JobId, "INVENTORY_SCAN", JsonSerializer.Serialize(scan), cancellationToken);
+        await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_SCAN", JsonSerializer.Serialize(scan), cancellationToken);
         return Ok(scan);
     }
 
@@ -457,7 +457,7 @@ public sealed class WorkflowDataController(
         if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
             SimulationWorkflowDataStore.AddInventoryIssue(request.JobId, issueRecord);
         else
-            await dataService.AddJobEventAsync(request.JobId, "INVENTORY_ISSUE", JsonSerializer.Serialize(issueRecord), cancellationToken);
+            await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_ISSUE", JsonSerializer.Serialize(issueRecord), cancellationToken);
 
         return StatusCode(StatusCodes.Status201Created, issueRecord);
     }
@@ -590,7 +590,7 @@ public sealed class WorkflowDataController(
                 message = string.IsNullOrWhiteSpace(request.Message) ? null : request.Message.Trim(),
                 checked_at_utc = DateTime.UtcNow
             });
-            await dataService.AddJobEventAsync(request.JobId, "INVENTORY_VISUAL_CHECK", data, cancellationToken);
+            await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_VISUAL_CHECK", data, cancellationToken);
             return Ok(new { shelfId = request.ShelfId, status });
         }
         finally { InventoryVisualCheckLock.Release(); }
@@ -657,7 +657,7 @@ public sealed class WorkflowDataController(
                 observed_at_utc = request.ObservedAtUtc,
                 image_base64 = request.ImageBase64
             });
-            await dataService.AddJobEventAsync(request.JobId, "INVENTORY_TILT_OBSERVATION", data, cancellationToken);
+            await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_TILT_OBSERVATION", data, cancellationToken);
             return Ok(new { observationId = request.ObservationId });
         }
         finally { InventoryEvidenceLock.Release(); }
@@ -727,6 +727,15 @@ public sealed class WorkflowDataController(
         if (uploadStatus is not ("UPLOADED" or "FAILED"))
             return BadRequest(new { message = "uploadStatus must be UPLOADED or FAILED." });
         long? imageSize = null;
+        byte[]? imageBytes = null;
+        if (uploadStatus == "UPLOADED" && !string.IsNullOrWhiteSpace(request.ImageBase64))
+        {
+            try { imageBytes = Convert.FromBase64String(request.ImageBase64); }
+            catch (FormatException) { return BadRequest(new { message = "Invalid evidence image." }); }
+            if (!IsJpeg(imageBytes) || imageBytes.Length > 6 * 1024 * 1024)
+                return BadRequest(new { message = "Evidence must be a JPEG image no larger than 6 MB." });
+            imageSize = imageBytes.Length;
+        }
         if (uploadStatus == "UPLOADED" && !patrolEvidenceStorage.IsConfigured)
         {
             uploadStatus = "FAILED";
@@ -734,17 +743,11 @@ public sealed class WorkflowDataController(
         }
         if (uploadStatus == "UPLOADED")
         {
-            if (!string.IsNullOrWhiteSpace(request.ImageBase64))
+            if (imageBytes is not null)
             {
-                byte[] image;
-                try { image = Convert.FromBase64String(request.ImageBase64); }
-                catch (FormatException) { return BadRequest(new { message = "Invalid evidence image." }); }
-                if (!IsJpeg(image) || image.Length > 6 * 1024 * 1024)
-                    return BadRequest(new { message = "Evidence must be a JPEG image no larger than 6 MB." });
                 try
                 {
-                    await patrolEvidenceStorage.UploadAsync(objectKey, "image/jpeg", image, cancellationToken);
-                    imageSize = image.Length;
+                    await patrolEvidenceStorage.UploadAsync(objectKey, "image/jpeg", imageBytes, cancellationToken);
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
@@ -784,11 +787,12 @@ public sealed class WorkflowDataController(
                 category,
                 observed_at = observedAt,
                 upload_status = uploadStatus,
+                failure_message = uploadStatus == "FAILED" ? message : null,
                 object_key = uploadStatus == "UPLOADED" ? objectKey : null,
                 content_type = uploadStatus == "UPLOADED" ? "image/jpeg" : null,
                 size_bytes = imageSize
             });
-            await dataService.AddJobEventAsync(request.JobId, eventType, data, cancellationToken);
+            await dataService.AppendJobStepDataAsync(request.JobId, eventType, data, cancellationToken);
 
             if (request.NotifyLibrarian && category is not null)
                 await patrolNotifications.PublishPatrolObservationAsync(new PatrolObservationNotification(
@@ -797,7 +801,13 @@ public sealed class WorkflowDataController(
                     request.ExecutionId, request.PathId, request.EndpointId, request.EndpointName,
                     observedAt.UtcDateTime), cancellationToken);
 
-            return Ok(new { evidenceId, objectKey = uploadStatus == "UPLOADED" ? objectKey : null, uploadStatus });
+            return Ok(new
+            {
+                evidenceId,
+                objectKey = uploadStatus == "UPLOADED" ? objectKey : null,
+                uploadStatus,
+                message = uploadStatus == "FAILED" ? message : null
+            });
         }
         finally { PatrolEvidenceLock.Release(); }
     }
@@ -871,7 +881,7 @@ public sealed class WorkflowDataController(
             SimulationWorkflowDataStore.AddPatrolCategory(request.JobId, category);
             return Ok(new { category, runtimeId });
         }
-        await dataService.AddJobEventAsync(request.JobId, "PATROL_OBSERVATION", data, cancellationToken);
+        await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_OBSERVATION", data, cancellationToken);
         return Ok(new { category, runtimeId });
     }
 

@@ -31,8 +31,8 @@ public sealed class WorkflowDataService(IWorkflowDataRepository repository) : IW
     public Task RecordInventoryAsync(string barcode, Guid? shelfLevelId, CancellationToken cancellationToken) =>
         repository.RecordInventoryAsync(barcode, shelfLevelId, cancellationToken);
 
-    public Task<Guid> AddJobEventAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken) =>
-        repository.AddJobEventAsync(jobId, eventType, data, cancellationToken);
+    public Task<Guid> AppendJobStepDataAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken) =>
+        repository.AppendJobStepDataAsync(jobId, eventType, data, cancellationToken);
 
     public Task<IReadOnlyList<string?>> GetJobEventDataAsync(Guid jobId, string eventType, CancellationToken cancellationToken) =>
         repository.GetJobEventDataAsync(jobId, eventType, cancellationToken);

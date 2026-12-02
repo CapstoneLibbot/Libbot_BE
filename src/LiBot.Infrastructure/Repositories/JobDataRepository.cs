@@ -23,11 +23,8 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
     public async Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken)
     {
         var query = tracking ? db.JobTasks : db.JobTasks.AsNoTracking();
-        var task = await query.Where(item => item.JobId == jobId).OrderBy(item => item.SequenceNo)
+        return await query.Where(item => item.JobId == jobId).OrderBy(item => item.SequenceNo)
             .FirstOrDefaultAsync(cancellationToken);
-        if (task is not null)
-            await JobEventPersistence.HydrateJobTaskAsync(db, task, cancellationToken);
-        return task;
     }
 
     public Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken)
@@ -96,16 +93,14 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         {
             var jobTask = new JobTask(job.Id, taskDocument.WorkflowTaskId, taskDocument.Sequence,
                 taskDocument.Name, runtimeId);
+            if (!string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
+                && taskDocument.Sequence == workflowDocument.Tasks.Min(item => item.Sequence))
+                jobTask.SetInitialContext(initialContext);
             await db.JobTasks.AddAsync(jobTask, cancellationToken);
             foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
                 await db.JobSteps.AddAsync(new JobStep(jobTask.Id, step.TaskStepId, step.Sequence, step.Type,
                     step.Configuration.GetRawText()), cancellationToken);
         }
-        await db.SaveChangesAsync(cancellationToken);
-        if (!string.IsNullOrWhiteSpace(initialContext)
-            && !string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
-            await db.JobEvents.AddAsync(await JobEventPersistence.CreateForJobAsync(
-                db, job.Id, "WORKFLOW_INITIAL_CONTEXT", initialContext, cancellationToken), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -170,8 +165,9 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
     }
 
     public async Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken) =>
-        (await JobEventPersistence.GetEventDataAsync(db, jobId, "WORKFLOW_INITIAL_CONTEXT", cancellationToken))
-            .LastOrDefault();
+        await db.JobTasks.AsNoTracking().Where(item => item.JobId == jobId)
+            .OrderBy(item => item.SequenceNo).Select(item => item.InitialContext)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string runtimeId,
         CancellationToken cancellationToken)
@@ -215,7 +211,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
 
     public async Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(Guid jobId,
         CancellationToken cancellationToken) =>
-        await JobEventPersistence.GetEventDataAsync(db, jobId, "WORKFLOW_STEP", cancellationToken);
+        await JobEventPersistence.GetWorkflowStepEventDataAsync(db, jobId, cancellationToken);
 
     public async Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,
         CancellationToken cancellationToken)
@@ -238,7 +234,18 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         if (taskSteps.Any(item => item.Status == "Failed")) task.UpdateStatus("Failed");
         else if (taskSteps.All(item => item.Status == "Completed")) task.UpdateStatus("Completed");
         else task.UpdateStatus("Running");
-        db.JobEvents.Add(JobEventPersistence.CreateForJobStep(jobStep.Id, "WORKFLOW_STEP", data));
+        var stepRunId = ReadStepRunId(data);
+        var existingStepEvent = string.IsNullOrWhiteSpace(stepRunId)
+            ? null
+            : (await db.JobEvents.Where(item => item.JobStepId == jobStep.Id)
+                    .OrderByDescending(item => item.EventTimeUtc).ThenByDescending(item => item.Id)
+                    .ToListAsync(cancellationToken))
+                .FirstOrDefault(item => string.Equals(item.EventType, jobStep.StepType, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(ReadStepRunId(JobEventDataEnvelope.Read(item.Data).Data), stepRunId, StringComparison.Ordinal));
+        if (existingStepEvent is null)
+            db.JobEvents.Add(new JobEvent(jobStep.Id, jobStep.StepType.ToUpperInvariant(), data));
+        else
+            existingStepEvent.ReplaceData(jobStep.StepType.ToUpperInvariant(), data);
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -325,6 +332,21 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         {
             return null;
         }
+    }
+
+    private static string? ReadStepRunId(string? data)
+    {
+        if (string.IsNullOrWhiteSpace(data)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(data);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("stepRunId", out var id)
+                && id.ValueKind == JsonValueKind.String
+                    ? id.GetString()
+                    : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static string CompleteLegacyConfiguration(string? configuration, string taskName, string stepType, Guid stepId)

@@ -21,7 +21,7 @@ public interface IInventoryWorkflowRepository
         IReadOnlyCollection<InventoryBookItemUpdate> updates,
         CancellationToken cancellationToken);
 
-    Task<Guid> AddJobEventAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken);
+    Task<Guid> AppendJobStepDataAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<string?>> GetJobEventDataAsync(
         Guid jobId,

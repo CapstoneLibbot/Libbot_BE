@@ -183,7 +183,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         if (simulation)
             InventoryWorkflowRuntimeStore.AddScan(request.JobId, scanEvent);
         else
-            await repository.AddJobEventAsync(request.JobId, ScanEventType,
+            await repository.AppendJobStepDataAsync(request.JobId, ScanEventType,
                 JsonSerializer.Serialize(scanEvent), cancellationToken);
 
         return (new
@@ -497,7 +497,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             return;
         }
 
-        await repository.AddJobEventAsync(request.JobId, IdempotencyEventType,
+        await repository.AppendJobStepDataAsync(request.JobId, IdempotencyEventType,
             JsonSerializer.Serialize(new
             {
                 key = request.IdempotencyKey.Trim(),

@@ -129,17 +129,15 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         return items.Count;
     }
 
-    public async Task<Guid> AddJobEventAsync(
+    public async Task<Guid> AppendJobStepDataAsync(
         Guid jobId,
         string eventType,
         string? data,
         CancellationToken cancellationToken)
     {
-        var jobEvent = await JobEventPersistence.CreateForJobAsync(
-            db, jobId, eventType, data, cancellationToken);
-        await db.JobEvents.AddAsync(jobEvent, cancellationToken);
+        var id = await JobEventPersistence.AppendJobStepDataAsync(db, jobId, eventType, data, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return jobEvent.Id;
+        return id;
     }
 
     public async Task<IReadOnlyList<string?>> GetJobEventDataAsync(
@@ -162,8 +160,6 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         var report = new InventoryReport(jobId, scopeType, totalShelves,
             totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
         await db.InventoryReports.AddAsync(report, cancellationToken);
-        await db.JobEvents.AddAsync(await JobEventPersistence.CreateForJobAsync(
-            db, jobId, "INVENTORY_REPORT", data, cancellationToken), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return report.Id;
     }

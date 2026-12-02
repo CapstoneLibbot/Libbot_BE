@@ -28,6 +28,14 @@ public class JobEvent : Entity
         Data = JobEventDataEnvelope.Write(eventType.Trim(), data);
         EventTimeUtc = eventTimeUtc == default ? DateTime.UtcNow : eventTimeUtc;
     }
+
+    public void ReplaceData(string eventType, string? data)
+    {
+        if (string.IsNullOrWhiteSpace(eventType))
+            throw new ArgumentException("Event type is required.", nameof(eventType));
+        Data = JobEventDataEnvelope.Write(eventType.Trim(), data);
+        EventTimeUtc = DateTime.UtcNow;
+    }
 }
 
 public static class JobEventDataEnvelope

@@ -93,7 +93,7 @@ public sealed class PatrolActionsController(
             if (runtimeId == "sim")
                 SimulationWorkflowDataStore.AddPatrolAction(request.JobId, request.IdempotencyKey.Trim(), fingerprint, response);
             else
-                await dataService.AddJobEventAsync(request.JobId, "PATROL_ACTION_IDEMPOTENCY", idempotencyRecord, cancellationToken);
+                await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_ACTION_IDEMPOTENCY", idempotencyRecord, cancellationToken);
             return Ok(response);
         }
         finally
@@ -289,14 +289,14 @@ public sealed class PatrolActionsController(
             }
             else
             {
-                await dataService.AddJobEventAsync(request.JobId, "PATROL_OBSERVATION", JsonSerializer.Serialize(item), cancellationToken);
+                await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_OBSERVATION", JsonSerializer.Serialize(item), cancellationToken);
             }
         }
 
         var classificationData = JsonSerializer.Serialize(new { job_id = request.JobId, runtime_id = runtimeId, execution_id = executionId, path_id = pathId, events });
         var jobEventId = runtimeId == "sim"
             ? Guid.NewGuid()
-            : await dataService.AddJobEventAsync(request.JobId, "PATROL_OBSERVATIONS_CLASSIFIED", classificationData, cancellationToken);
+            : await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_OBSERVATIONS_CLASSIFIED", classificationData, cancellationToken);
         if (runtimeId == "sim")
             SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, new { event_type = "PATROL_OBSERVATIONS_CLASSIFIED", job_event_id = jobEventId, execution_id = executionId, path_id = pathId, events });
         return new ActionResult(new { events, job_event_id = jobEventId }, events.Count);
@@ -361,7 +361,7 @@ public sealed class PatrolActionsController(
         }
         else
         {
-            coverageEventId = await dataService.AddJobEventAsync(request.JobId, "PATROL_PATH_COVERAGE", JsonSerializer.Serialize(coverageEvent), cancellationToken);
+            coverageEventId = await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_PATH_COVERAGE", JsonSerializer.Serialize(coverageEvent), cancellationToken);
         }
         var covered = priorCount + (status == "COVERED" ? 1 : 0);
         return new ActionResult(new
