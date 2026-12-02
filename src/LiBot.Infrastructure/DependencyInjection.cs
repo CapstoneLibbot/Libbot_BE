@@ -75,6 +75,7 @@ public static class DependencyInjection
         services.AddScoped<IJobDataService, JobDataService>();
         services.AddScoped<IRobotTaskRepository, RobotTaskRepository>();
         services.AddScoped<IWorkflowDataRepository, WorkflowDataRepository>();
+        services.AddSingleton<IPatrolEvidenceStorage, S3CompatiblePatrolEvidenceStorage>();
         services.AddScoped<IInventoryWorkflowRepository, InventoryWorkflowRepository>();
         services.AddScoped<IInventoryWorkflowService, InventoryWorkflowService>();
         services.AddScoped<IWorkflowDataService, WorkflowDataService>();

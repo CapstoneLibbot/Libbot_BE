@@ -47,7 +47,7 @@ public sealed class WorkflowDataService(IWorkflowDataRepository repository) : IW
         repository.SaveInventoryReportAsync(jobId, scopeType, totalBooksScanned,
             correctlyPlaced, misplaced, missing, data, cancellationToken);
 
-    public Task<Guid> SavePatrolReportAsync(Guid jobId, int durationSeconds, int observationCount,
-        int warnings, string data, CancellationToken cancellationToken) =>
-        repository.SavePatrolReportAsync(jobId, durationSeconds, observationCount, warnings, data, cancellationToken);
+    public Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData report,
+        CancellationToken cancellationToken) =>
+        repository.SavePatrolReportAsync(jobId, report, cancellationToken);
 }

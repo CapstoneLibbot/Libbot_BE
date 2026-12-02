@@ -368,6 +368,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("PATROL_REPORT");
             entity.HasKey(x => x.Id);
             entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
+            entity.Property(x => x.Status).HasMaxLength(16);
         });
 
         modelBuilder.Entity<WorkflowDefinition>(entity =>
@@ -450,7 +451,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<TaskStep>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<InventoryReport>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<PatrolReport>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
-        modelBuilder.Entity<PatrolReport>().Property(x => x.DurationSeconds).HasColumnName("duration_sec");
         modelBuilder.Entity<Schedule>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Schedule>().Property(x => x.UpdatedAtUtc).HasColumnName("updated_at");
         modelBuilder.Entity<Schedule>().Property(x => x.LastRunAtUtc).HasColumnName("last_run_at");

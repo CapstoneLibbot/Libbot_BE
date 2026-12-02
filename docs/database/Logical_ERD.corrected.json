@@ -3112,55 +3112,7 @@
           "id": "cnorsldpYDoXqRPihZOJ-19",
           "type": "node",
           "parent": "cnorsldpYDoXqRPihZOJ-17",
-          "label": "started_at"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-20",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-7"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-21",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-20"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-22",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-20",
-          "label": "completed_at"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-23",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-7"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-24",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-23"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-25",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-23",
-          "label": "duration_sec"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-26",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-7"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-27",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-26"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-28",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-26",
-          "label": "observation_count"
+          "label": "status"
         },
         {
           "id": "MyCRwgE-zez4iz_nkaGG-4",
@@ -3177,22 +3129,6 @@
           "type": "node",
           "parent": "MyCRwgE-zez4iz_nkaGG-4",
           "label": "data"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-29",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-7"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-30",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-29"
-        },
-        {
-          "id": "cnorsldpYDoXqRPihZOJ-31",
-          "type": "node",
-          "parent": "cnorsldpYDoXqRPihZOJ-29",
-          "label": "warning_count"
         },
         {
           "id": "cnorsldpYDoXqRPihZOJ-35",

@@ -19,6 +19,6 @@ public interface IWorkflowDataRepository
         CancellationToken cancellationToken);
     Task<Guid> SaveInventoryReportAsync(Guid jobId, string scopeType, int totalBooksScanned,
         int correctlyPlaced, int misplaced, int missing, string data, CancellationToken cancellationToken);
-    Task<Guid> SavePatrolReportAsync(Guid jobId, int durationSeconds, int observationCount,
-        int warnings, string data, CancellationToken cancellationToken);
+    Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData report,
+        CancellationToken cancellationToken);
 }

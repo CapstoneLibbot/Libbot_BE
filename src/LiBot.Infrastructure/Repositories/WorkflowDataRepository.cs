@@ -117,13 +117,13 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         return report.Id;
     }
 
-    public async Task<Guid> SavePatrolReportAsync(Guid jobId, int durationSeconds, int observationCount,
-        int warnings, string data, CancellationToken cancellationToken)
+    public async Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData reportData,
+        CancellationToken cancellationToken)
     {
-        var report = new PatrolReport(jobId, durationSeconds, observationCount, warnings, data);
+        var report = new PatrolReport(jobId, reportData.Status, reportData.Data);
         await db.PatrolReports.AddAsync(report, cancellationToken);
         await db.JobEvents.AddAsync(await JobEventPersistence.CreateForJobAsync(
-            db, jobId, "PATROL_REPORT", data, cancellationToken), cancellationToken);
+            db, jobId, "PATROL_REPORT", reportData.Data, cancellationToken), cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return report.Id;
     }
