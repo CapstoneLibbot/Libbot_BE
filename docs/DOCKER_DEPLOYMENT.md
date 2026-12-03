@@ -10,6 +10,8 @@ The API can run LiBotDatabaseInitializer during startup. Local development keeps
 
 The `20261203120000_MoveRuntimeDataToJobEvents` migration transfers each `JOB_STEP.runtime_data` item to `JOB_EVENT` and drops the column. Before applying it, back up the database and stop all API instances and other writers that use the old schema. Apply the migration once, then start only the updated application; the old application cannot safely run against the new schema. With `Database__ApplyMigrations=false`, migrations must be applied separately before the updated API starts. Invalid runtime data aborts the migration; investigate and preserve that data before retrying. Migrated event times represent the migration time and array order, not the original observation times. Rolling back the schema requires restoring the backup.
 
+New patrol and inventory evidence images share the configured `PatrolEvidenceStorage` R2 bucket. Their keys are `evidence/YYYY-MM-DD/{jobId}_{evidenceId}.jpg`, using the observation date in UTC+7. Keep this storage configured for inventory as well as patrol; an inventory detection is retried if its image cannot be uploaded. Existing patrol keys and inline Base64 inventory images remain readable. Clients requesting a patrol presigned upload URL can include `observedAtUtc`; clients omitting it continue using the legacy key format. This change does not move historical images.
+
 The existing health endpoint is GET /api/health. It is a liveness endpoint and does not query SQL Server. Startup failures are visible in docker logs.
 
 ## Local Docker build

@@ -612,9 +612,10 @@ public sealed class WorkflowDataController(
             || request.ObservedAtUtc == default
             || string.IsNullOrWhiteSpace(request.ImageBase64) || request.ImageBase64.Length > 6_000_000)
             return BadRequest(new { message = "Invalid inventory visual evidence." });
+        byte[] image;
         try
         {
-            var image = Convert.FromBase64String(request.ImageBase64);
+            image = Convert.FromBase64String(request.ImageBase64);
             if (image.Length < 3 || image[0] != 0xff || image[1] != 0xd8 || image[2] != 0xff)
                 return BadRequest(new { message = "Evidence must be a JPEG image." });
         }
@@ -640,10 +641,23 @@ public sealed class WorkflowDataController(
                     if (root.ValueKind == JsonValueKind.Object
                         && TryGetProperty(root, "observation_id", out var id)
                         && id.ValueKind == JsonValueKind.String
-                        && id.GetString() == request.ObservationId.ToString())
+                        && Guid.TryParse(id.GetString(), out var storedId) && storedId == request.ObservationId)
                         return Ok(new { observationId = request.ObservationId });
                 }
                 catch (JsonException) { /* Ignore malformed historical event data. */ }
+            }
+
+            if (!patrolEvidenceStorage.IsConfigured)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Evidence image storage is not configured." });
+            var objectKey = EvidenceObjectKey.ForDate(request.JobId, request.ObservationId, request.ObservedAtUtc);
+            try
+            {
+                await patrolEvidenceStorage.UploadAsync(objectKey, "image/jpeg", image, cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogError(exception, "Inventory evidence upload failed for {ObservationId}.", request.ObservationId);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Inventory evidence upload failed." });
             }
 
             var data = JsonSerializer.Serialize(new
@@ -656,12 +670,49 @@ public sealed class WorkflowDataController(
                 confidence = request.Confidence,
                 tilt_degrees = request.TiltDegrees,
                 observed_at_utc = request.ObservedAtUtc,
-                image_base64 = request.ImageBase64
+                object_key = objectKey
             });
             await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_TILT_OBSERVATION", data, cancellationToken);
             return Ok(new { observationId = request.ObservationId });
         }
         finally { InventoryEvidenceLock.Release(); }
+    }
+
+    /// <summary>Returns a short-lived image URL or a legacy inline image for an inventory observation.</summary>
+    [HttpGet("inventory/evidence/{observationId:guid}/download-url")]
+    public async Task<IActionResult> GetInventoryEvidenceDownloadUrl(
+        Guid observationId, [FromQuery] Guid jobId, CancellationToken cancellationToken)
+    {
+        if (jobId == Guid.Empty || observationId == Guid.Empty)
+            return BadRequest(new { message = "jobId and observationId are required." });
+        if (await dataService.GetJobAsync(jobId, cancellationToken) is null)
+            return NotFound(new { message = "Job task not found." });
+
+        var events = await dataService.GetJobEventDataAsync(jobId, "INVENTORY_TILT_OBSERVATION", cancellationToken);
+        var match = events.FirstOrDefault(item => HasEvidenceId(item, observationId));
+        if (match is null) return NotFound(new { message = "Inventory evidence was not found." });
+        var objectKey = ReadObjectKey(match);
+        if (objectKey is not null)
+        {
+            if (!IsValidEvidenceObjectKey(match, objectKey, jobId, observationId, allowLegacyPatrol: false))
+                return NotFound(new { message = "Inventory evidence was not found." });
+            if (!patrolEvidenceStorage.IsConfigured)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Evidence image storage is not configured." });
+            var lifetime = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15));
+            return Ok(new { observationId, downloadUrl = patrolEvidenceStorage.CreateDownloadUrl(objectKey, lifetime), expiresAtUtc = DateTimeOffset.UtcNow.Add(lifetime) });
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(match);
+            if (document.RootElement.TryGetProperty("image_base64", out var image) && image.ValueKind == JsonValueKind.String)
+            {
+                var encoded = image.GetString();
+                if (!string.IsNullOrWhiteSpace(encoded) && IsJpeg(Convert.FromBase64String(encoded)))
+                    return Ok(new { observationId, imageBase64 = encoded, contentType = "image/jpeg" });
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or FormatException) { }
+        return NotFound(new { message = "Inventory evidence image was not found." });
     }
 
     /// <summary>Creates a short-lived R2 upload URL for one patrol image.</summary>
@@ -683,7 +734,9 @@ public sealed class WorkflowDataController(
             return Conflict(new { message = "Runtime does not match the job." });
 
         var lifetimeMinutes = Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15);
-        var objectKey = GetPatrolEvidenceObjectKey(request.JobId, request.EvidenceId);
+        var objectKey = request.ObservedAtUtc is { } observed && observed != default
+            ? EvidenceObjectKey.ForDate(request.JobId, request.EvidenceId, observed)
+            : EvidenceObjectKey.LegacyPatrol(request.JobId, request.EvidenceId);
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(lifetimeMinutes);
         return Ok(new
         {
@@ -721,64 +774,67 @@ public sealed class WorkflowDataController(
         if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
             return Conflict(new { message = "Runtime does not match the job." });
 
-        var objectKey = GetPatrolEvidenceObjectKey(request.JobId, evidenceId);
-        var uploadStatus = string.IsNullOrWhiteSpace(request.UploadStatus)
-            ? "UPLOADED"
-            : request.UploadStatus.Trim().ToUpperInvariant();
-        if (uploadStatus is not ("UPLOADED" or "FAILED"))
-            return BadRequest(new { message = "uploadStatus must be UPLOADED or FAILED." });
-        long? imageSize = null;
-        byte[]? imageBytes = null;
-        if (uploadStatus == "UPLOADED" && !string.IsNullOrWhiteSpace(request.ImageBase64))
-        {
-            try { imageBytes = Convert.FromBase64String(request.ImageBase64); }
-            catch (FormatException) { return BadRequest(new { message = "Invalid evidence image." }); }
-            if (!IsJpeg(imageBytes) || imageBytes.Length > 6 * 1024 * 1024)
-                return BadRequest(new { message = "Evidence must be a JPEG image no larger than 6 MB." });
-            imageSize = imageBytes.Length;
-        }
-        if (uploadStatus == "UPLOADED" && !patrolEvidenceStorage.IsConfigured)
-        {
-            uploadStatus = "FAILED";
-            message = "Patrol image storage is not configured.";
-        }
-        if (uploadStatus == "UPLOADED")
-        {
-            if (imageBytes is not null)
-            {
-                try
-                {
-                    await patrolEvidenceStorage.UploadAsync(objectKey, "image/jpeg", imageBytes, cancellationToken);
-                }
-                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-                {
-                    logger.LogError(exception, "Patrol image upload failed for evidence {EvidenceId}.", evidenceId);
-                    uploadStatus = "FAILED";
-                    message = $"Patrol image upload failed ({exception.GetType().Name}).";
-                }
-            }
-            else
-            {
-                if (!string.Equals(request.ObjectKey, objectKey, StringComparison.Ordinal))
-                    return BadRequest(new { message = "objectKey does not match the upload ticket." });
-                imageSize = await patrolEvidenceStorage.GetObjectSizeAsync(objectKey, cancellationToken);
-                if (imageSize is null)
-                    return Conflict(new { message = "The patrol image has not been uploaded to R2." });
-                if (imageSize is <= 0 or > 6 * 1024 * 1024)
-                    return BadRequest(new { message = "Patrol images must be no larger than 6 MB." });
-            }
-        }
-
         await PatrolEvidenceLock.WaitAsync(cancellationToken);
         try
         {
             var eventType = evidenceType == "ENDPOINT_CAPTURE" ? "PATROL_ENDPOINT_CAPTURE" : "PATROL_OBSERVATION";
             var existing = await dataService.GetJobEventDataAsync(request.JobId, eventType, cancellationToken);
             var existingForEvidence = existing.Where(item => HasEvidenceId(item, evidenceId)).ToArray();
-            if (existingForEvidence.Any(item => ReadObjectKey(item) is not null))
-                return Ok(new { evidenceId, objectKey, uploadStatus = "UPLOADED" });
+            var existingKey = existingForEvidence.Select(ReadObjectKey).FirstOrDefault(key => key is not null);
+            if (existingKey is not null)
+                return Ok(new { evidenceId, objectKey = existingKey, uploadStatus = "UPLOADED" });
+
+            var legacyKey = EvidenceObjectKey.LegacyPatrol(request.JobId, evidenceId);
+            var objectKey = string.IsNullOrWhiteSpace(request.ImageBase64) && request.ObjectKey == legacyKey
+                ? legacyKey : EvidenceObjectKey.ForDate(request.JobId, evidenceId, request.ObservedAtUtc);
+            var uploadStatus = string.IsNullOrWhiteSpace(request.UploadStatus)
+                ? "UPLOADED"
+                : request.UploadStatus.Trim().ToUpperInvariant();
+            if (uploadStatus is not ("UPLOADED" or "FAILED"))
+                return BadRequest(new { message = "uploadStatus must be UPLOADED or FAILED." });
             if (existingForEvidence.Length > 0 && uploadStatus == "FAILED")
                 return Ok(new { evidenceId, objectKey = (string?)null, uploadStatus, message });
+            long? imageSize = null;
+            byte[]? imageBytes = null;
+            if (uploadStatus == "UPLOADED" && !string.IsNullOrWhiteSpace(request.ImageBase64))
+            {
+                try { imageBytes = Convert.FromBase64String(request.ImageBase64); }
+                catch (FormatException) { return BadRequest(new { message = "Invalid evidence image." }); }
+                if (!IsJpeg(imageBytes) || imageBytes.Length > 6 * 1024 * 1024)
+                    return BadRequest(new { message = "Evidence must be a JPEG image no larger than 6 MB." });
+                imageSize = imageBytes.Length;
+            }
+            if (uploadStatus == "UPLOADED" && !patrolEvidenceStorage.IsConfigured)
+            {
+                uploadStatus = "FAILED";
+                message = "Patrol image storage is not configured.";
+            }
+            if (uploadStatus == "UPLOADED")
+            {
+                if (imageBytes is not null)
+                {
+                    try
+                    {
+                        await patrolEvidenceStorage.UploadAsync(objectKey, "image/jpeg", imageBytes, cancellationToken);
+                    }
+                    catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        logger.LogError(exception, "Patrol image upload failed for evidence {EvidenceId}.", evidenceId);
+                        uploadStatus = "FAILED";
+                        message = $"Patrol image upload failed ({exception.GetType().Name}).";
+                    }
+                }
+                else
+                {
+                    if (!string.Equals(request.ObjectKey, objectKey, StringComparison.Ordinal))
+                        return BadRequest(new { message = "objectKey does not match the upload ticket." });
+                    imageSize = await patrolEvidenceStorage.GetObjectSizeAsync(objectKey, cancellationToken);
+                    if (imageSize is null)
+                        return Conflict(new { message = "The patrol image has not been uploaded to R2." });
+                    if (imageSize is <= 0 or > 6 * 1024 * 1024)
+                        return BadRequest(new { message = "Patrol images must be no larger than 6 MB." });
+                }
+            }
 
             var observedAt = request.ObservedAtUtc.ToUniversalTime();
             var data = JsonSerializer.Serialize(new
@@ -837,7 +893,7 @@ public sealed class WorkflowDataController(
             var matching = data.FirstOrDefault(item => HasEvidenceId(item, evidenceId) && ReadObjectKey(item) is not null);
             var objectKey = ReadObjectKey(matching);
             if (objectKey is null) continue;
-            if (!string.Equals(objectKey, GetPatrolEvidenceObjectKey(jobId, evidenceId), StringComparison.Ordinal))
+            if (!IsValidEvidenceObjectKey(matching, objectKey, jobId, evidenceId, allowLegacyPatrol: true))
                 return NotFound(new { message = "Patrol evidence was not found." });
             var lifetime = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15));
             return Ok(new { evidenceId, downloadUrl = patrolEvidenceStorage.CreateDownloadUrl(objectKey, lifetime), expiresAtUtc = DateTimeOffset.UtcNow.Add(lifetime) });
@@ -961,8 +1017,21 @@ public sealed class WorkflowDataController(
     private static bool MatchesRuntime(string assignedRuntime, string requestedRuntime) =>
         string.Equals(assignedRuntime, requestedRuntime, StringComparison.OrdinalIgnoreCase);
 
-    private static string GetPatrolEvidenceObjectKey(Guid jobId, Guid evidenceId) =>
-        $"patrol/{jobId:N}/{evidenceId:N}.jpg";
+    private static bool IsValidEvidenceObjectKey(string? data, string objectKey, Guid jobId, Guid evidenceId, bool allowLegacyPatrol)
+    {
+        if (allowLegacyPatrol && objectKey == EvidenceObjectKey.LegacyPatrol(jobId, evidenceId)) return true;
+        if (string.IsNullOrWhiteSpace(data)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(data);
+            var root = document.RootElement;
+            var timestamp = root.TryGetProperty("observed_at", out var observed) ? observed
+                : root.TryGetProperty("observed_at_utc", out var utc) ? utc : default;
+            return timestamp.ValueKind == JsonValueKind.String && timestamp.TryGetDateTimeOffset(out var time)
+                && objectKey == EvidenceObjectKey.ForDate(jobId, evidenceId, time);
+        }
+        catch (JsonException) { return false; }
+    }
 
     private static string? NormalizeEvidenceType(string? value) => value?.Trim().ToUpperInvariant() switch
     {
@@ -1054,6 +1123,7 @@ public sealed class PatrolEvidenceUploadUrlRequest
     public string ExecutionId { get; init; } = string.Empty;
     public Guid EvidenceId { get; init; }
     public string ContentType { get; init; } = "image/jpeg";
+    public DateTimeOffset? ObservedAtUtc { get; init; }
 }
 
 public sealed class PatrolEvidenceRequest

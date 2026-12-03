@@ -21,5 +21,6 @@
     <ProjectReference Include="..\..\src\LiBot.Application\LiBot.Application.csproj" />
     <ProjectReference Include="..\..\src\LiBot.Domain\LiBot.Domain.csproj" />
     <ProjectReference Include="..\..\src\LiBot.Infrastructure\LiBot.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\LiBot.Api\LiBot.Api.csproj" />
   </ItemGroup>
 </Project>

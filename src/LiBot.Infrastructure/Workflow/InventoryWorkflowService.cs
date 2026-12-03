@@ -326,7 +326,9 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 shelf_code = item.ShelfCode,
                 confidence = item.Confidence,
                 tilt_degrees = item.TiltDegrees,
-                observed_at_utc = item.ObservedAtUtc
+                observed_at_utc = item.ObservedAtUtc,
+                object_key = item.ObjectKey,
+                image_available = item.ImageAvailable
             }).ToArray()
         };
         var createdAt = DateTime.UtcNow;
@@ -447,7 +449,10 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                     continue;
 
                 var shelfCode = ReadOptionalString(root, "shelf_code", "shelfCode") ?? string.Empty;
-                output.Add(new TiltObservation(observationId, shelfId, shelfCode, confidence, tiltDegrees, observedAtUtc));
+                var objectKey = ReadOptionalString(root, "object_key", "objectKey");
+                var legacyImage = ReadOptionalString(root, "image_base64", "imageBase64");
+                output.Add(new TiltObservation(observationId, shelfId, shelfCode, confidence, tiltDegrees, observedAtUtc,
+                    objectKey, !string.IsNullOrWhiteSpace(objectKey) || !string.IsNullOrWhiteSpace(legacyImage)));
             }
             catch (Exception exception) when (exception is JsonException or InvalidOperationException)
             { /* Ignore malformed historical observation events. */ }
@@ -600,5 +605,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         string ShelfCode,
         double Confidence,
         double TiltDegrees,
-        DateTimeOffset ObservedAtUtc);
+        DateTimeOffset ObservedAtUtc,
+        string? ObjectKey,
+        bool ImageAvailable);
 }
