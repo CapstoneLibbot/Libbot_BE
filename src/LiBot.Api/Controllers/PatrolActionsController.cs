@@ -448,13 +448,26 @@ public sealed class PatrolActionsController(
             .Where(item => !string.IsNullOrWhiteSpace(item.evidence_id) && !string.IsNullOrWhiteSpace(item.object_key))
             .DistinctBy(item => item.evidence_id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var reportData = JsonSerializer.Serialize(new { images });
+        var observations = observationData.Select(item => new
+        {
+            evidence_id = ReadString(item, "evidence_id"),
+            object_key = ReadString(item, "object_key"),
+            category = ReadString(item, "category"),
+            object_label = ReadString(item, "object_label"),
+            confidence = OptionalFiniteNumber(item, "confidence"),
+            sensor_sources = TryGet(item, "sensor_sources", out var sources) ? sources.Clone() : (JsonElement?)null,
+            robot_pose = TryGet(item, "robot_pose", out var pose) ? pose.Clone() : (JsonElement?)null,
+            classification_error = ReadString(item, "classification_error"),
+            upload_status = ReadString(item, "upload_status"),
+            observed_at = ReadString(item, "observed_at") ?? ReadString(item, "observed_at_utc")
+        }).ToArray();
+        var reportData = JsonSerializer.Serialize(new { images, observations });
 
         Guid reportId;
         if (runtimeId == "sim")
         {
             reportId = Guid.NewGuid();
-            var simulationReport = new { report_id = reportId, status = reportStatus, images };
+            var simulationReport = new { report_id = reportId, status = reportStatus, images, observations };
             SimulationWorkflowDataStore.SetPatrolReport(request.JobId, simulationReport);
             await PublishReportNotificationAsync(new PatrolCompletedNotification(
                 request.JobId, reportId, "SIMULATION_PATROL", runtimeId, observationData.Length,
@@ -465,7 +478,7 @@ public sealed class PatrolActionsController(
 
         reportId = await dataService.SavePatrolReportAsync(request.JobId,
             new PatrolReportWriteData(reportStatus, reportData), cancellationToken);
-        var result = new { report_id = reportId, status = reportStatus, images };
+        var result = new { report_id = reportId, status = reportStatus, images, observations };
         await PublishReportNotificationAsync(new PatrolCompletedNotification(
             request.JobId, reportId, "PATROL", runtimeId, observationData.Length,
             0, 0, 0, completedAt, reportStatus, plannedEndpointCount, visitedEndpointCount, skippedEndpointCount,

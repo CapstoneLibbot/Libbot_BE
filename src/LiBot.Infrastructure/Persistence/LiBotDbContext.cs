@@ -296,7 +296,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.HasOne<JobTask>().WithMany().HasForeignKey(x => x.JobTaskId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<TaskStep>().WithMany().HasForeignKey(x => x.TaskStepId).OnDelete(DeleteBehavior.NoAction);
             entity.Property(x => x.Configuration).IsRequired();
-            entity.Property(x => x.RuntimeData).HasColumnName("runtime_data");
         });
         modelBuilder.Entity<JobEvent>(entity =>
         {

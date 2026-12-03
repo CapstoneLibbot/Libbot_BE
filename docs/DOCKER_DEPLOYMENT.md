@@ -8,6 +8,8 @@ The flow is Windows development machine -> GitHub -> GitHub Actions -> GHCR -> A
 
 The API can run LiBotDatabaseInitializer during startup. Local development keeps this enabled by default so EF Core migrations and reference-data seeding continue to work. The Azure deployment script forces Database__ApplyMigrations=false, so it does not migrate or seed the existing LiBotDb database. The script does not delete the database or recreate SQL Server.
 
+The `20261203120000_MoveRuntimeDataToJobEvents` migration transfers each `JOB_STEP.runtime_data` item to `JOB_EVENT` and drops the column. Before applying it, back up the database and stop all API instances and other writers that use the old schema. Apply the migration once, then start only the updated application; the old application cannot safely run against the new schema. With `Database__ApplyMigrations=false`, migrations must be applied separately before the updated API starts. Invalid runtime data aborts the migration; investigate and preserve that data before retrying. Migrated event times represent the migration time and array order, not the original observation times. Rolling back the schema requires restoring the backup.
+
 The existing health endpoint is GET /api/health. It is a liveness endpoint and does not query SQL Server. Startup failures are visible in docker logs.
 
 ## Local Docker build

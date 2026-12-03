@@ -787,6 +787,11 @@ public sealed class WorkflowDataController(
                 execution_id = request.ExecutionId,
                 path_id = request.PathId,
                 category,
+                object_label = request.ObjectLabel,
+                confidence = request.Confidence,
+                sensor_sources = request.SensorSources,
+                robot_pose = request.RobotPose,
+                classification_error = request.ClassificationError,
                 observed_at = observedAt,
                 upload_status = uploadStatus,
                 failure_message = uploadStatus == "FAILED" ? message : null,
@@ -1064,6 +1069,11 @@ public sealed class PatrolEvidenceRequest
     public string? EndpointName { get; init; }
     public string? Category { get; init; }
     public string? Severity { get; init; }
+    public string? ObjectLabel { get; init; }
+    public double? Confidence { get; init; }
+    public string[]? SensorSources { get; init; }
+    public JsonElement? RobotPose { get; init; }
+    public string? ClassificationError { get; init; }
     public DateTimeOffset ObservedAtUtc { get; init; }
     public string? ObjectKey { get; init; }
     public string? ImageBase64 { get; init; }

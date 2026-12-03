@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using LiBot.Domain.Common;
 
 namespace LiBot.Domain.Job;
@@ -12,7 +10,6 @@ public class JobStep : Entity
     public string StepType { get; private set; }
     public string Status { get; private set; }
     public string Configuration { get; private set; }
-    public string? RuntimeData { get; private set; }
 
     public JobStep(Guid jobTaskId, Guid taskStepId, int sequence, string stepType, string configuration,
         string status = "Pending")
@@ -43,35 +40,6 @@ public class JobStep : Entity
         if (string.IsNullOrWhiteSpace(status))
             throw new ArgumentException("Job step status is required.", nameof(status));
         Status = status.Trim();
-    }
-
-    public void AppendRuntimeEventData(string eventType, string? data)
-    {
-        if (string.IsNullOrWhiteSpace(eventType))
-            throw new ArgumentException("Event type is required.", nameof(eventType));
-
-        JsonArray events;
-        try
-        {
-            events = string.IsNullOrWhiteSpace(RuntimeData)
-                ? []
-                : JsonNode.Parse(RuntimeData) as JsonArray ?? [];
-        }
-        catch (JsonException)
-        {
-            events = [];
-        }
-
-        JsonNode? payload;
-        try { payload = string.IsNullOrWhiteSpace(data) ? null : JsonNode.Parse(data); }
-        catch (JsonException) { payload = JsonValue.Create(data); }
-
-        events.Add(new JsonObject
-        {
-            ["event_type"] = eventType.Trim().ToUpperInvariant(),
-            ["data"] = payload
-        });
-        RuntimeData = events.ToJsonString();
     }
 
     public void PrepareForRetry() => Status = "Pending";

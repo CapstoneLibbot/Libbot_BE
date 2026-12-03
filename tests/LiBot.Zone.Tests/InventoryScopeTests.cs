@@ -91,7 +91,7 @@ public sealed class InventoryScopeTests
         public Task<InventoryShelfScopeRecord?> GetShelfScopeAsync(Guid shelfId, CancellationToken ct) => throw new NotImplementedException();
         public Task<IReadOnlyList<InventoryBookItemRecord>> GetBookItemsAsync(IReadOnlyCollection<Guid> levels, IReadOnlyCollection<string> codes, CancellationToken ct) => throw new NotImplementedException();
         public Task<int> UpdateBookItemsAsync(IReadOnlyCollection<InventoryBookItemUpdate> updates, CancellationToken ct) => throw new NotImplementedException();
-        public Task<Guid> AddJobEventAsync(Guid missionId, string eventType, string? data, CancellationToken ct) => throw new NotImplementedException();
+        public Task<Guid> AppendJobStepDataAsync(Guid missionId, string eventType, string? data, CancellationToken ct) => throw new NotImplementedException();
         public Task<IReadOnlyList<string?>> GetJobEventDataAsync(Guid missionId, string eventType, CancellationToken ct) => throw new NotImplementedException();
         public Task<Guid> SaveInventoryReportAsync(Guid missionId, string scopeType, int totalShelves, int totalBooksScanned, int totalAvailable, int totalMisplaced, int totalMissing, string data, CancellationToken ct) => throw new NotImplementedException();
         public Task<InventoryReportRecord?> GetInventoryReportAsync(Guid missionId, CancellationToken ct) => throw new NotImplementedException();

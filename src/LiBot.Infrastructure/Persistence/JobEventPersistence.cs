@@ -34,8 +34,9 @@ internal static class JobEventPersistence
         if (step is null)
             throw new InvalidOperationException($"Job '{jobId}' has no job step for its runtime data.");
 
-        step.AppendRuntimeEventData(eventType, data);
-        return Guid.NewGuid();
+        var jobEvent = new JobEvent(step.Id, eventType?.Trim().ToUpperInvariant()!, data);
+        db.JobEvents.Add(jobEvent);
+        return jobEvent.Id;
     }
 
     public static async Task<IReadOnlyList<string?>> GetEventDataAsync(
@@ -44,26 +45,15 @@ internal static class JobEventPersistence
         string eventType,
         CancellationToken cancellationToken)
     {
-        var buffered = await (from step in db.JobSteps.AsNoTracking()
-                              join task in db.JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
-                              where task.JobId == jobId && step.RuntimeData != null
-                              orderby task.SequenceNo, step.Sequence
-                              select step.RuntimeData).ToListAsync(cancellationToken);
-        var result = new List<string?>();
-        foreach (var payload in buffered)
-            result.AddRange(ReadRuntimeData(payload, eventType));
-
-        // Read legacy rows while older jobs remain in the database.
         var stored = await (from item in db.JobEvents.AsNoTracking()
                             join step in db.JobSteps.AsNoTracking() on item.JobStepId equals step.Id
                             join task in db.JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
                             where task.JobId == jobId
                             orderby item.EventTimeUtc, item.Id
                             select item.Data).ToListAsync(cancellationToken);
-        result.AddRange(stored.Select(JobEventDataEnvelope.Read)
+        return stored.Select(JobEventDataEnvelope.Read)
             .Where(item => string.Equals(item.EventType, eventType, StringComparison.OrdinalIgnoreCase))
-            .Select(item => item.Data));
-        return result;
+            .Select(item => item.Data).ToArray();
     }
 
     public static async Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(
@@ -83,34 +73,6 @@ internal static class JobEventPersistence
                 || string.Equals(item.Envelope.EventType, item.StepType, StringComparison.OrdinalIgnoreCase))
             .Select(item => item.Envelope.Data)
             .ToArray();
-    }
-
-    private static IEnumerable<string?> ReadRuntimeData(string? value, string eventType)
-    {
-        if (string.IsNullOrWhiteSpace(value)) yield break;
-        JsonDocument document;
-        try { document = JsonDocument.Parse(value); }
-        catch (JsonException) { yield break; }
-        using (document)
-        {
-            if (document.RootElement.ValueKind != JsonValueKind.Array) yield break;
-            foreach (var item in document.RootElement.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object
-                    || !item.TryGetProperty("event_type", out var type)
-                    || type.ValueKind != JsonValueKind.String
-                    || !string.Equals(type.GetString(), eventType, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (!item.TryGetProperty("data", out var payload) || payload.ValueKind == JsonValueKind.Null)
-                {
-                    yield return null;
-                    continue;
-                }
-                yield return payload.ValueKind == JsonValueKind.String
-                    ? payload.GetString()
-                    : payload.GetRawText();
-            }
-        }
     }
 
     private static string? ReadCurrentStepId(string? executionState)
