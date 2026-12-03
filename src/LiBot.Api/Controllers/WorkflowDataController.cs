@@ -17,7 +17,8 @@ public sealed class WorkflowDataController(
     IPatrolNotificationPublisher patrolNotifications,
     IInventoryWorkflowRepository inventoryRepository,
     IPatrolEvidenceStorage patrolEvidenceStorage,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration,
+    ILogger<WorkflowDataController> logger) : ControllerBase
 {
     private static readonly SemaphoreSlim PatrolEvidenceLock = new(1, 1);
     private static readonly SemaphoreSlim InventoryEvidenceLock = new(1, 1);
@@ -751,6 +752,7 @@ public sealed class WorkflowDataController(
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
+                    logger.LogError(exception, "Patrol image upload failed for evidence {EvidenceId}.", evidenceId);
                     uploadStatus = "FAILED";
                     message = $"Patrol image upload failed ({exception.GetType().Name}).";
                 }

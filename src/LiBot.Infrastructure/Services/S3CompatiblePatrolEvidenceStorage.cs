@@ -119,6 +119,8 @@ public sealed class S3CompatiblePatrolEvidenceStorage : IPatrolEvidenceStorage, 
             InputStream = stream,
             ContentType = contentType,
             AutoCloseStream = false,
+            DisablePayloadSigning = true,
+            DisableDefaultChecksumValidation = true,
         }, cancellationToken);
     }
 
