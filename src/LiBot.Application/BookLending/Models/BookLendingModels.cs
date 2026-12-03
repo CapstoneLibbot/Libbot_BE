@@ -1,4 +1,4 @@
-namespace LiBot.Application.Models;
+namespace LiBot.Application.BookLending.Models;
 
 public sealed record BorrowBooksRequest(
     IReadOnlyList<Guid> BookItemIds,
