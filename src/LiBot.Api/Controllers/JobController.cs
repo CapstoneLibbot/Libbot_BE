@@ -520,6 +520,7 @@ public class JobController(
         };
         if (string.IsNullOrWhiteSpace(request.Status) || !supportedStatuses.Contains(request.Status))
             return BadRequest(new { message = "Unsupported workflow execution status." });
+        var stepResult = request.Result;
 
         await AdoptSimulationExecutionIfNeededAsync(id, request.ExecutionId, cancellationToken);
         if (SimulationExecutionStore.TryGet(id, out var simulation))
@@ -540,7 +541,7 @@ public class JobController(
                 expectedEventType = request.ExpectedEventType,
                 allowedValues = request.AllowedValues ?? [],
                 expectedBookId = request.ExpectedBookId,
-                result = request.Result,
+                result = stepResult,
                 error = request.Error,
                 updatedAt = DateTime.UtcNow
             };
@@ -595,7 +596,7 @@ public class JobController(
             expectedEventType = request.ExpectedEventType,
             allowedValues = request.AllowedValues ?? [],
             expectedBookId = request.ExpectedBookId,
-            result = request.Result,
+            result = stepResult,
             error = request.Error,
             updatedAt = DateTime.UtcNow
         };
@@ -620,7 +621,7 @@ public class JobController(
         {
             await jobData.SaveChangesAsync(cancellationToken);
         }
-        await PublishLibrarianWorkflowNotificationAsync(id, task.RuntimeId, request, cancellationToken);
+        await PublishLibrarianWorkflowNotificationAsync(id, task.RuntimeId, request, stepResult, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
     }
@@ -742,11 +743,12 @@ public class JobController(
         Guid jobId,
         string runtimeId,
         JobExecutionStateRequest request,
+        JsonElement? stepResult,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(request.Status, "STEP_COMPLETED", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(request.StepType, "NOTIFY", StringComparison.OrdinalIgnoreCase)
-            || request.Result is not JsonElement result
+            || stepResult is not JsonElement result
             || result.ValueKind != JsonValueKind.Object
             || !result.TryGetProperty("channel", out var channel)
             || channel.ValueKind != JsonValueKind.String

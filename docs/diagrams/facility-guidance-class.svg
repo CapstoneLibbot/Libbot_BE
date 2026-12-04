@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1080" viewBox="0 0 1536 1080" role="img" aria-labelledby="title desc">
+  <title id="title">Facility Guidance Class Diagram</title>
+  <desc id="desc">Black and white UML class diagram for the facility guidance backend flow.</desc>
+  <rect width="1536" height="1080" fill="#fff"/>
+  <g font-family="Arial, Helvetica, sans-serif" fill="#000">
+    <text x="80" y="64" font-size="32" font-weight="700">Facility Guidance — Class Diagram</text>
+  </g>
+
+  <!-- UML dependencies and realizations -->
+  <g fill="none" stroke="#000" stroke-width="2">
+    <path d="M 280 205 L 700 270" stroke-dasharray="8 7"/>
+    <path d="M 1256 205 L 836 270" stroke-dasharray="8 7"/>
+    <path d="M 768 450 L 768 384"/>
+    <path d="M 946 491 L 1044 491" stroke-dasharray="8 7"/>
+
+    <path d="M 680 532 L 680 575 L 270 575 L 270 645" stroke-dasharray="8 7"/>
+    <path d="M 768 532 L 768 645" stroke-dasharray="8 7"/>
+    <path d="M 856 532 L 856 575 L 1255 575 L 1255 645" stroke-dasharray="8 7"/>
+
+    <path d="M 270 820 L 270 756"/>
+    <path d="M 768 820 L 768 756"/>
+    <path d="M 1255 820 L 1255 756"/>
+
+    <path d="M 270 900 L 270 936 L 592 936 L 592 975" stroke-dasharray="8 7"/>
+    <path d="M 768 900 L 768 936 L 700 936 L 700 975" stroke-dasharray="8 7"/>
+  </g>
+
+  <!-- Classes -->
+  <g font-family="Arial, Helvetica, sans-serif" fill="#000" stroke="#000" stroke-width="2">
+    <!-- Public entry points -->
+    <g>
+      <rect x="100" y="125" width="360" height="80" fill="#fff"/>
+      <line x1="100" y1="178" x2="460" y2="178"/>
+      <text x="280" y="162" text-anchor="middle" font-size="23" font-weight="700" stroke="none">FacilityGuidanceController</text>
+    </g>
+    <g>
+      <rect x="1076" y="125" width="360" height="80" fill="#fff"/>
+      <line x1="1076" y1="178" x2="1436" y2="178"/>
+      <text x="1256" y="162" text-anchor="middle" font-size="23" font-weight="700" stroke="none">LiBotVoiceTools</text>
+    </g>
+
+    <!-- Service port and implementation -->
+    <g>
+      <rect x="590" y="270" width="356" height="100" fill="#fff"/>
+      <line x1="590" y1="342" x2="946" y2="342"/>
+      <text x="768" y="301" text-anchor="middle" font-size="17" font-style="italic" stroke="none">«interface»</text>
+      <text x="768" y="329" text-anchor="middle" font-size="22" font-weight="700" stroke="none">IFacilityGuidanceService</text>
+    </g>
+    <g>
+      <rect x="590" y="450" width="356" height="82" fill="#fff"/>
+      <line x1="590" y1="506" x2="946" y2="506"/>
+      <text x="768" y="485" text-anchor="middle" font-size="23" font-weight="700" stroke="none">FacilityGuidanceService</text>
+    </g>
+    <g>
+      <rect x="1044" y="453" width="392" height="78" fill="#fff"/>
+      <line x1="1044" y1="506" x2="1436" y2="506"/>
+      <text x="1240" y="489" text-anchor="middle" font-size="22" font-weight="700" stroke="none">FacilityGuidanceRuntimeRegistry</text>
+    </g>
+
+    <!-- Repository and robot ports -->
+    <g>
+      <rect x="80" y="645" width="380" height="96" fill="#fff"/>
+      <line x1="80" y1="716" x2="460" y2="716"/>
+      <text x="270" y="674" text-anchor="middle" font-size="17" font-style="italic" stroke="none">«interface»</text>
+      <text x="270" y="702" text-anchor="middle" font-size="22" font-weight="700" stroke="none">IFacilityGuidanceRepository</text>
+    </g>
+    <g>
+      <rect x="578" y="645" width="380" height="96" fill="#fff"/>
+      <line x1="578" y1="716" x2="958" y2="716"/>
+      <text x="768" y="674" text-anchor="middle" font-size="17" font-style="italic" stroke="none">«interface»</text>
+      <text x="768" y="702" text-anchor="middle" font-size="21" font-weight="700" stroke="none">IGuidanceWorkflowRepository</text>
+    </g>
+    <g>
+      <rect x="1080" y="645" width="350" height="96" fill="#fff"/>
+      <line x1="1080" y1="716" x2="1430" y2="716"/>
+      <text x="1255" y="674" text-anchor="middle" font-size="17" font-style="italic" stroke="none">«interface»</text>
+      <text x="1255" y="702" text-anchor="middle" font-size="22" font-weight="700" stroke="none">ILiBotTcpClient</text>
+    </g>
+
+    <!-- Concrete adapters -->
+    <g>
+      <rect x="80" y="820" width="380" height="80" fill="#fff"/>
+      <line x1="80" y1="874" x2="460" y2="874"/>
+      <text x="270" y="858" text-anchor="middle" font-size="22" font-weight="700" stroke="none">FacilityGuidanceRepository</text>
+    </g>
+    <g>
+      <rect x="578" y="820" width="380" height="80" fill="#fff"/>
+      <line x1="578" y1="874" x2="958" y2="874"/>
+      <text x="768" y="858" text-anchor="middle" font-size="22" font-weight="700" stroke="none">GuidanceWorkflowRepository</text>
+    </g>
+    <g>
+      <rect x="1080" y="820" width="350" height="80" fill="#fff"/>
+      <line x1="1080" y1="874" x2="1430" y2="874"/>
+      <text x="1255" y="858" text-anchor="middle" font-size="22" font-weight="700" stroke="none">LiBotTcpClient</text>
+    </g>
+
+    <!-- Persistence -->
+    <g>
+      <rect x="510" y="975" width="400" height="76" fill="#fff"/>
+      <line x1="510" y1="1027" x2="910" y2="1027"/>
+      <text x="710" y="1010" text-anchor="middle" font-size="23" font-weight="700" stroke="none">LiBotDbContext</text>
+    </g>
+  </g>
+
+  <!-- Arrowheads are explicit so they render consistently in SVG and PNG viewers. -->
+  <g fill="none" stroke="#000" stroke-width="2" stroke-linecap="square">
+    <!-- Dependencies -->
+    <path d="M 700 270 L 689 262 M 700 270 L 690 278"/>
+    <path d="M 836 270 L 847 262 M 836 270 L 847 278"/>
+    <path d="M 1044 491 L 1033 484 M 1044 491 L 1033 498"/>
+    <path d="M 270 645 L 262 634 M 270 645 L 278 634"/>
+    <path d="M 768 645 L 760 634 M 768 645 L 776 634"/>
+    <path d="M 1255 645 L 1247 634 M 1255 645 L 1263 634"/>
+    <path d="M 592 975 L 584 964 M 592 975 L 600 964"/>
+    <path d="M 700 975 L 692 964 M 700 975 L 708 964"/>
+  </g>
+  <g fill="#fff" stroke="#000" stroke-width="2">
+    <!-- Realization: service implementation implements its port. -->
+    <path d="M 768 370 L 758 384 L 778 384 Z"/>
+    <!-- Concrete adapters implement their ports. -->
+    <path d="M 270 741 L 258 756 L 282 756 Z"/>
+    <path d="M 768 741 L 756 756 L 780 756 Z"/>
+    <path d="M 1255 741 L 1243 756 L 1267 756 Z"/>
+  </g>
+</svg>

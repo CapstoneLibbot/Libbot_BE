@@ -481,7 +481,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             var root = document.RootElement;
             if (!string.Equals(ReadOptionalString(root, "key"), request.IdempotencyKey.Trim(), StringComparison.Ordinal))
                 continue;
-            var response = ReadRequired(root, "response");
+            var response = ReadRequired(root, "result");
             return new CachedResponse(ReadOptionalString(root, "fingerprint") ?? string.Empty,
                 JsonSerializer.Deserialize<InventoryWorkflowActionResponse>(response.GetRawText(), JsonOptions)!);
         }
@@ -507,7 +507,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             {
                 key = request.IdempotencyKey.Trim(),
                 fingerprint,
-                response
+                result = response
             }), cancellationToken);
     }
 

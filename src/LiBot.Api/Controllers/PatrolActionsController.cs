@@ -88,7 +88,7 @@ public sealed class PatrolActionsController(
             {
                 key = request.IdempotencyKey.Trim(),
                 fingerprint,
-                response
+                result = response
             });
             if (runtimeId == "sim")
                 SimulationWorkflowDataStore.AddPatrolAction(request.JobId, request.IdempotencyKey.Trim(), fingerprint, response);
@@ -545,8 +545,8 @@ public sealed class PatrolActionsController(
         {
             var root = ParseElement(data!);
             if (!string.Equals(ReadString(root, "key"), key, StringComparison.Ordinal)) continue;
-            if (!TryGet(root, "response", out var response) || response.ValueKind != JsonValueKind.Object) continue;
-            return new CachedAction(ReadString(root, "fingerprint") ?? string.Empty, response.Clone());
+            if (!TryGet(root, "result", out var result) || result.ValueKind != JsonValueKind.Object) continue;
+            return new CachedAction(ReadString(root, "fingerprint") ?? string.Empty, result.Clone());
         }
         return null;
     }
