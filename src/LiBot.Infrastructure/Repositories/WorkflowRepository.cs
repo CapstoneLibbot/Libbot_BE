@@ -10,6 +10,12 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
 {
+    public async Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllSummariesAsync(CancellationToken cancellationToken) =>
+        await db.Workflows.AsNoTracking()
+            .OrderBy(item => item.Name)
+            .Select(item => new WorkflowSummaryResponse(item.Id, item.Name, item.Description))
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<WorkflowAggregate>> GetAllAsync(CancellationToken cancellationToken)
     {
         var workflows = await db.Workflows.AsNoTracking().OrderBy(item => item.Name).ToListAsync(cancellationToken);

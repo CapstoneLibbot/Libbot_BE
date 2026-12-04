@@ -46,10 +46,17 @@ public class WorkflowController(
         }
     }
 
-    /// <summary>Lấy danh sách workflow.</summary>
+    /// <summary>Lấy danh sách workflow rút gọn gồm ID, tên và mô tả.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<WorkflowResponse>>> GetAll(CancellationToken cancellationToken) =>
+    public async Task<ActionResult<IReadOnlyList<WorkflowSummaryResponse>>> GetAll(
+        CancellationToken cancellationToken) =>
         Ok(await workflows.GetAllAsync(cancellationToken));
+
+    /// <summary>Lấy workflow kèm cấu hình để phục vụ màn hình điều phối robot.</summary>
+    [HttpGet("dispatch")]
+    public async Task<ActionResult<IReadOnlyList<WorkflowResponse>>> GetAllForDispatch(
+        CancellationToken cancellationToken) =>
+        Ok(await workflows.GetAllOperationalAsync(cancellationToken));
 
     /// <summary>Lấy chi tiết workflow, gồm task và step.</summary>
     [HttpGet("{id:guid}")]
