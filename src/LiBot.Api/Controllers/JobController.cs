@@ -1,5 +1,6 @@
 using System.Text.Json;
 using LiBot.Api.Hubs;
+using LiBot.Application.Models;
 using LiBot.Application.Robot;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
@@ -21,20 +22,26 @@ public class JobController(
     IHubContext<RobotHub> hub,
     ILogger<JobController> logger) : ControllerBase
 {
-    /// <summary>Lấy danh sách job cùng robot, runtime và trạng thái hiện tại.</summary>
+    /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<JobResponse>>> GetAll(CancellationToken cancellationToken)
+    public async Task<ActionResult<JobListResponse>> GetAll(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var jobs = await jobData.GetAllJobsAsync(cancellationToken);
-        var responses = new List<JobResponse>();
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
+            return BadRequest(new { message = "page must be at least 1 and pageSize must be between 1 and 100." });
+
+        var (jobs, totalCount) = await jobData.GetJobsPageAsync(page, pageSize, cancellationToken);
+        var items = new List<JobListItemResponse>(jobs.Count);
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
-            var robotName = await jobData.GetRobotNameAsync(job.RobotId, cancellationToken);
-            responses.Add(ToResponse(job, robotName, job.RobotId, task?.RuntimeId,
-                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)));
+            items.Add(new JobListItemResponse(job.Id, job.Name,
+                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status), task?.RuntimeId));
         }
-        return Ok(responses);
+        return Ok(new JobListResponse(items, page, pageSize, totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize)));
     }
 
     /// <summary>Lấy thông tin một job theo ID.</summary>

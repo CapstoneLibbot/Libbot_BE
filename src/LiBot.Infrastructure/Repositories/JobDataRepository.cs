@@ -11,8 +11,18 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
 {
-    public async Task<IReadOnlyList<Job>> GetAllJobsAsync(CancellationToken cancellationToken) =>
-        await db.Jobs.AsNoTracking().OrderByDescending(item => item.CreatedAtUtc).ToListAsync(cancellationToken);
+    public async Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var query = db.Jobs.AsNoTracking();
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query.OrderByDescending(item => item.CreatedAtUtc)
+            .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+        return (items, totalCount);
+    }
 
     public Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken)
     {
