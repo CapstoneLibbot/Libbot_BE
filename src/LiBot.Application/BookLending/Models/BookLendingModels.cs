@@ -1,7 +1,7 @@
 namespace LiBot.Application.BookLending.Models;
 
 public sealed record BorrowBooksRequest(
-    IReadOnlyList<Guid> BookItemIds,
+    IReadOnlyList<Guid>? BookItemIds,
     string? Note = null);
 
 public sealed record ReturnBooksRequest(
@@ -52,6 +52,15 @@ public sealed record BookReturnResponse(
     DateOnly? ReceivedDate,
     int Total,
     string? Note,
+    IReadOnlyList<Guid> BookItemIds);
+
+public sealed record BookItemLoanCandidateResponse(
+    Guid BookItemId,
+    Guid BookId,
+    string Barcode,
+    string Status,
+    Guid? ExpectedShelfLevelId,
+    Guid? CurrentShelfLevelId);
     IReadOnlyList<Guid> BookItemIds,
     IReadOnlyList<BookReturnItemResponse>? Items = null);
 
