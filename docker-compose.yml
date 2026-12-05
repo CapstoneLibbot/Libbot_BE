@@ -9,6 +9,7 @@ services:
       - .env
     environment:
       ASPNETCORE_URLS: http://+:8080
+      Swagger__Enabled: "true"
     ports:
       - "5205:8080"
     extra_hosts:

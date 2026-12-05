@@ -33,7 +33,7 @@ Create an environment file outside Git and replace its placeholders:
 
 For SQL Server running on the Windows host, use SQL authentication with Server=host.docker.internal,1433. A Linux .NET container cannot use Trusted_Connection=True without additional Kerberos configuration.
 
-    docker run --rm --name libot-api-local --add-host=host.docker.internal:host-gateway --env-file .env.docker --env ASPNETCORE_URLS=http://+:8080 --publish 5205:8080 libbot-api:local
+    docker run --rm --name libot-api-local --add-host=host.docker.internal:host-gateway --env-file .env.docker --env ASPNETCORE_URLS=http://+:8080 --env Swagger__Enabled=true --publish 5205:8080 libbot-api:local
 
 Check the API from another PowerShell window:
 
