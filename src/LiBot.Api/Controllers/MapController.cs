@@ -4,9 +4,9 @@ using LiBot.Application.Models;
 using LiBot.Application.Robot;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
-using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 
 namespace LiBot.Api.Controllers;
 

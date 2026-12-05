@@ -2,10 +2,10 @@ using LiBot.Api.Hubs;
 using LiBot.Api.Authentication;
 using LiBot.Api.Filters;
 using LiBot.Api.Middleware;
+using LiBot.Api.Composition;
 using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
-using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
@@ -16,9 +16,8 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using ModelContextProtocol.AspNetCore;
 using System.Security.Cryptography;
-using System.Security.Claims;
 using System.Text;
-using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 
 var dotEnvSettings = DotEnvLoader.Load();
 
@@ -48,27 +47,6 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.Zero,
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = ClaimTypes.Name
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = async context =>
-            {
-                var sessionIdValue = context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Jti);
-                var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
-                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-                if (!Guid.TryParse(sessionIdValue, out var sessionId)
-                    || !Guid.TryParse(accountIdValue, out var accountId))
-                {
-                    context.Fail("Token session information is invalid.");
-                    return;
-                }
-
-                var authentication = context.HttpContext.RequestServices
-                    .GetRequiredService<IAuthenticationService>();
-                if (!await authentication.IsSessionValidAsync(
-                        sessionId, accountId, context.HttpContext.RequestAborted))
-                    context.Fail("Token session has expired, been revoked, or is inactive.");
-            }
         };
     });
 builder.Services.AddAuthorization(options =>
@@ -149,21 +127,18 @@ builder.Services.AddSwaggerGen(options =>
         Scheme = "bearer",
         BearerFormat = "JWT",
         In = ParameterLocation.Header,
-        Description = "Nhap JWT theo dang: Bearer {token}"
+        Description = "Enter JWT as: Bearer {token}"
     });
     options.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
         [new OpenApiSecurityScheme
         {
-            Reference = new OpenApiReference
-            {
-                Type = ReferenceType.SecurityScheme,
-                Id = "Bearer"
-            }
+            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
         }] = Array.Empty<string>()
     });
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "LiBot.Api.xml"), includeControllerXmlComments: true);
 });
+builder.Services.AddLiBotApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<LowBatteryChargingCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<LowBatteryChargingCoordinator>());

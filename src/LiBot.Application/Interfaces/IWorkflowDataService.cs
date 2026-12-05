@@ -13,12 +13,12 @@ public interface IWorkflowDataService
     Task<Guid?> ResolveShelfLevelAsync(string? shelfCode, int? levelNumber, CancellationToken cancellationToken);
     Task<InventoryBookRecord?> GetInventoryBookAsync(string barcode, CancellationToken cancellationToken);
     Task RecordInventoryAsync(string barcode, Guid? shelfLevelId, CancellationToken cancellationToken);
-    Task<Guid> AddJobEventAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken);
+    Task<Guid> AppendJobStepDataAsync(Guid jobId, string eventType, string? data, CancellationToken cancellationToken);
     Task<IReadOnlyList<string?>> GetJobEventDataAsync(Guid jobId, string eventType, CancellationToken cancellationToken);
     Task<int> CountMissingBooksAsync(IReadOnlyCollection<Guid> shelfLevelIds, IReadOnlyCollection<string> scannedBarcodes,
         CancellationToken cancellationToken);
     Task<Guid> SaveInventoryReportAsync(Guid jobId, string scopeType, int totalBooksScanned,
         int correctlyPlaced, int misplaced, int missing, string data, CancellationToken cancellationToken);
-    Task<Guid> SavePatrolReportAsync(Guid jobId, int durationSeconds, int observationCount,
-        int warnings, string data, CancellationToken cancellationToken);
+    Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData report,
+        CancellationToken cancellationToken);
 }

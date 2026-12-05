@@ -6,7 +6,8 @@ namespace LiBot.Application.Interfaces;
 
 public interface IJobDataRepository
 {
-    Task<IReadOnlyList<Job>> GetAllJobsAsync(CancellationToken cancellationToken);
+    Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
+        CancellationToken cancellationToken);
     Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken);
     Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken);
     Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken);

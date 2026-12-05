@@ -8,9 +8,12 @@ The flow is Windows development machine -> GitHub -> GitHub Actions -> GHCR -> A
 
 The API can run LiBotDatabaseInitializer during startup. Local development keeps this enabled by default so EF Core migrations and reference-data seeding continue to work. The Azure deployment script forces Database__ApplyMigrations=false, so it does not migrate or seed the existing LiBotDb database. The script does not delete the database or recreate SQL Server.
 
-Before deploying a release that adds a database migration, review and apply that migration to the existing Azure SQL database separately. The authentication session feature requires `docs/database/migrations/add-auth-session.sql` to be applied before login can issue tokens; container startup intentionally does not modify the production schema.
+The `20261203120000_MoveRuntimeDataToJobEvents` migration transfers each `JOB_STEP.runtime_data` item to `JOB_EVENT` and drops the column. Before applying it, back up the database and stop all API instances and other writers that use the old schema. Apply the migration once, then start only the updated application; the old application cannot safely run against the new schema. With `Database__ApplyMigrations=false`, migrations must be applied separately before the updated API starts. Invalid runtime data aborts the migration; investigate and preserve that data before retrying. Migrated event times represent the migration time and array order, not the original observation times. Rolling back the schema requires restoring the backup.
+
+New patrol and inventory evidence images share the configured `PatrolEvidenceStorage` R2 bucket. Their keys are `evidence/YYYY-MM-DD/{jobId}_{evidenceId}.jpg`, using the observation date in UTC+7. Keep this storage configured for inventory as well as patrol; an inventory detection is retried if its image cannot be uploaded. Existing patrol keys and inline Base64 inventory images remain readable. Clients requesting a patrol presigned upload URL can include `observedAtUtc`; clients omitting it continue using the legacy key format. This change does not move historical images.
 
 The existing health endpoint is GET /api/health. It is a liveness endpoint and does not query SQL Server. Startup failures are visible in docker logs.
+
 
 ## Local Docker build
 
@@ -49,7 +52,6 @@ Use ASP.NET Core names such as ConnectionStrings__LiBot and VoiceTools__ApiToken
 - LiBot__BackendBaseUrl: the backend URL reachable by the robot.
 - ASPNETCORE_URLS: http://+:8080 on Azure; the deployment script also enforces this value.
 - Database__ApplyMigrations: false on Azure so the existing database schema and data are not changed by container startup.
-- Jwt__Key, Jwt__Issuer, Jwt__Audience, and Jwt__ExpirationMinutes: JWT signing settings. Keep the key in the external VM environment file.
 
 Store real values in /var/www/libbot-api/.env on the VM with mode 600. .env.example contains placeholders only.
 
@@ -94,10 +96,6 @@ The VM file must include real values. Its database entry must use the existing h
 
     ASPNETCORE_URLS=http://+:8080
     Database__ApplyMigrations=false
-    Jwt__Key=REPLACE_WITH_RANDOM_SECRET_AT_LEAST_32_BYTES
-    Jwt__Issuer=LiBot.Api
-    Jwt__Audience=LiBot.Clients
-    Jwt__ExpirationMinutes=60
     ConnectionStrings__LiBot=Server=host.docker.internal,1433;Database=LiBotDb;User Id=REPLACE_WITH_SQL_LOGIN;Password=REPLACE_WITH_PASSWORD;MultipleActiveResultSets=True;TrustServerCertificate=True
     VoiceTools__ApiToken=REPLACE_WITH_LONG_RANDOM_SECRET
     LiBot__Host=REPLACE_WITH_ROBOT_HOST

@@ -1,9 +1,9 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Infrastructure.Workflow;
-using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 

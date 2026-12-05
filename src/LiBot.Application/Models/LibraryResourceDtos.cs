@@ -33,6 +33,7 @@ public abstract class LibraryResourceDto<TEntity> : ILibraryResourceDto<TEntity>
 
     public void LoadFrom(TEntity entity)
     {
+        Id = entity.Id;
         foreach (var source in typeof(TEntity).GetProperties(BindingFlags.Instance | BindingFlags.Public))
         {
             var target = GetType().GetProperty(source.Name);

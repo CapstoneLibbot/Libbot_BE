@@ -269,12 +269,8 @@ CREATE TABLE [endpoint_group] (
 CREATE TABLE [patrol_report] (
     [id] UNIQUEIDENTIFIER NOT NULL DEFAULT NEWSEQUENTIALID() PRIMARY KEY,
     [job_id] UNIQUEIDENTIFIER NOT NULL,
-    [started_at] DATETIME2(7),
-    [completed_at] DATETIME2(7),
-    [duration_sec] INTEGER,
-    [observation_count] INTEGER NOT NULL DEFAULT 0,
+    [status] NVARCHAR(16) NOT NULL,
     [data] NVARCHAR(MAX),
-    [warning_count] INTEGER NOT NULL DEFAULT 0,
     [created_at] DATETIME2(7) NOT NULL DEFAULT SYSUTCDATETIME()
 );
 

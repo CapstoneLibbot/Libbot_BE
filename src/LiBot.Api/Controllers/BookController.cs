@@ -4,11 +4,11 @@ using LiBot.Application.Models.Book;
 using LiBot.Application.Models.BookCategory;
 using LiBot.Application.Models.BookItem;
 using LiBot.Domain.Library;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using BookCategoryResourceDto = LiBot.Application.Models.BookCategoryDto;
 using BookItemResourceDto = LiBot.Application.Models.BookItemDto;
-using LiBot.Api.Authentication;
-using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 

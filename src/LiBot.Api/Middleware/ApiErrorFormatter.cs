@@ -71,17 +71,33 @@ public static class ApiErrorFormatter
             ?? ReadString(node, "title");
         var message = Localize(statusCode, detail, code);
 
-        if (node.ContainsKey("message")) node["message"] = message;
-        else if (node.ContainsKey("error")) node["error"] = message;
-        else if (node.ContainsKey("detail")) node["detail"] = message;
-        else node["message"] = message;
+        SetCanonical(node, "message", JsonValue.Create(message));
+        SetCanonical(node, "success", JsonValue.Create(false));
 
-        if (node.ContainsKey("title")) node["title"] = StatusTitle(statusCode);
-        node["success"] ??= false;
-        node["path"] ??= path;
-        node["statusCode"] ??= statusCode;
-        if (!string.IsNullOrWhiteSpace(code)) node["code"] ??= code;
+        if (ContainsKey(node, "title")) SetCanonical(node, "title", JsonValue.Create(StatusTitle(statusCode)));
+        if (ContainsKey(node, "data"))
+        {
+            var data = node.First(item => string.Equals(item.Key, "data", StringComparison.OrdinalIgnoreCase)).Value;
+            SetCanonical(node, "data", data);
+        }
+        SetCanonical(node, "path", JsonValue.Create(ReadString(node, "path") ?? path));
+        SetCanonical(node, "statusCode", JsonValue.Create(statusCode));
+        if (!string.IsNullOrWhiteSpace(code)) SetCanonical(node, "code", JsonValue.Create(code));
         return node;
+    }
+
+    private static bool ContainsKey(JsonObject value, string name) =>
+        value.Any(item => string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase));
+
+    private static void SetCanonical(JsonObject value, string name, JsonNode? propertyValue)
+    {
+        var existingKeys = value.Select(item => item.Key)
+            .Where(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        foreach (var key in existingKeys)
+            value.Remove(key);
+
+        value[name] = propertyValue?.DeepClone();
     }
 
     private static JsonObject ToJsonObject(object? value)
@@ -111,8 +127,14 @@ public static class ApiErrorFormatter
         }
     }
 
-    private static string? ReadString(JsonObject value, string name) =>
-        value[name]?.GetValueKind() == JsonValueKind.String ? value[name]!.GetValue<string>() : null;
+    private static string? ReadString(JsonObject value, string name)
+    {
+        var property = value.FirstOrDefault(item =>
+            string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase));
+        return property.Value?.GetValueKind() == JsonValueKind.String
+            ? property.Value.GetValue<string>()
+            : null;
+    }
 
     private static string StatusTitle(int statusCode) => statusCode switch
     {

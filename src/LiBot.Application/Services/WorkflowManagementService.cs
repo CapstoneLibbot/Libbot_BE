@@ -14,7 +14,10 @@ public sealed class WorkflowManagementService(
 
     public WorkflowTemplateResponse? GetTemplate(string templateId) => documents.GetTemplate(templateId);
 
-    public async Task<IReadOnlyList<WorkflowResponse>> GetAllAsync(CancellationToken cancellationToken) =>
+    public Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllAsync(CancellationToken cancellationToken) =>
+        repository.GetAllSummariesAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<WorkflowResponse>> GetAllOperationalAsync(CancellationToken cancellationToken) =>
         (await repository.GetAllAsync(cancellationToken)).Select(ToResponse).ToList();
 
     public async Task<WorkflowResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken)

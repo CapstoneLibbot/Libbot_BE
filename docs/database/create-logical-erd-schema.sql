@@ -308,12 +308,8 @@ GO
 CREATE TABLE dbo.[PATROL_REPORT] (
     [Id] uniqueidentifier NOT NULL,
     [JobId] uniqueidentifier NOT NULL,
-    [StartedAt] datetime2 NULL,
-    [CompletedAt] datetime2 NULL,
-    [DurationSec] int NOT NULL,
-    [ObservationCount] int NOT NULL,
+    [Status] nvarchar(16) NOT NULL,
     [Data] nvarchar(max) NULL,
-    [WarningCount] int NOT NULL,
     [CreatedAt] datetime2 NOT NULL,
     CONSTRAINT [PK_PATROL_REPORT] PRIMARY KEY ([Id])
 );

@@ -6,6 +6,8 @@ using LiBot.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -77,6 +79,16 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
         {
             return Conflict(BaseResponse<object>.Failure(exception.Message));
         }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể truy cập cơ sở dữ liệu tài khoản."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể lưu tài khoản vào cơ sở dữ liệu."));
+        }
     }
 
     [HttpPut("{id:guid}")]
@@ -99,6 +111,16 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
         catch (InvalidOperationException exception)
         {
             return Conflict(BaseResponse<object>.Failure(exception.Message));
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể truy cập cơ sở dữ liệu tài khoản."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể cập nhật tài khoản trong cơ sở dữ liệu."));
         }
     }
 

@@ -6,7 +6,8 @@ public interface IWorkflowManagementService
 {
     IReadOnlyList<WorkflowTemplateResponse> GetTemplates();
     WorkflowTemplateResponse? GetTemplate(string templateId);
-    Task<IReadOnlyList<WorkflowResponse>> GetAllAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<WorkflowResponse>> GetAllOperationalAsync(CancellationToken cancellationToken);
     Task<WorkflowResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
     Task<WorkflowOperationResult<WorkflowResponse>> CreateAsync(WorkflowWriteRequest request, CancellationToken cancellationToken);
     Task<WorkflowOperationResult<WorkflowResponse>> CreateFromTemplateAsync(string templateId, WorkflowTemplateCreateRequest? request, CancellationToken cancellationToken);

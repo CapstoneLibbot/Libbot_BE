@@ -2,9 +2,9 @@ using System.Text.Json;
 using LiBot.Application.Robot;
 using LiBot.Contracts.Robot;
 using LiBot.Infrastructure.Robot;
-using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 

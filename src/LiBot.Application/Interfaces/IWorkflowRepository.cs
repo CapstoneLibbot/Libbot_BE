@@ -6,6 +6,7 @@ namespace LiBot.Application.Interfaces;
 
 public interface IWorkflowRepository
 {
+    Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllSummariesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkflowAggregate>> GetAllAsync(CancellationToken cancellationToken);
     Task<WorkflowAggregate?> GetByIdAsync(Guid id, bool tracking, CancellationToken cancellationToken);
     Task<bool> CreateAsync(WorkflowDefinition workflow, IReadOnlyList<WorkflowTaskWriteRequest> tasks, CancellationToken cancellationToken);

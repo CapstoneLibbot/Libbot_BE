@@ -1,13 +1,14 @@
 using System.Text.Json;
 using LiBot.Api.Hubs;
+using LiBot.Application.Models;
 using LiBot.Application.Robot;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
 using LiBot.Infrastructure.Robot;
-using Microsoft.AspNetCore.SignalR;
-using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
@@ -24,20 +25,26 @@ public class JobController(
     IHubContext<RobotHub> hub,
     ILogger<JobController> logger) : ControllerBase
 {
-    /// <summary>Lấy danh sách job cùng robot, runtime và trạng thái hiện tại.</summary>
+    /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<JobResponse>>> GetAll(CancellationToken cancellationToken)
+    public async Task<ActionResult<JobListResponse>> GetAll(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var jobs = await jobData.GetAllJobsAsync(cancellationToken);
-        var responses = new List<JobResponse>();
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
+            return BadRequest(new { message = "page must be at least 1 and pageSize must be between 1 and 100." });
+
+        var (jobs, totalCount) = await jobData.GetJobsPageAsync(page, pageSize, cancellationToken);
+        var items = new List<JobListItemResponse>(jobs.Count);
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
-            var robotName = await jobData.GetRobotNameAsync(job.RobotId, cancellationToken);
-            responses.Add(ToResponse(job, robotName, job.RobotId, task?.RuntimeId,
-                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)));
+            items.Add(new JobListItemResponse(job.Id, job.Name,
+                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status), task?.RuntimeId));
         }
-        return Ok(responses);
+        return Ok(new JobListResponse(items, page, pageSize, totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize)));
     }
 
     /// <summary>Lấy thông tin một job theo ID.</summary>
@@ -359,6 +366,7 @@ public class JobController(
                 command = "start_workflow",
                 workflow_version = document.Version,
                 workflow_id = document.WorkflowId,
+                workflow_type = document.Type,
                 job_id = id.ToString(),
                 task_id = id.ToString(),
                 execution_id = executionId,
@@ -522,6 +530,7 @@ public class JobController(
         };
         if (string.IsNullOrWhiteSpace(request.Status) || !supportedStatuses.Contains(request.Status))
             return BadRequest(new { message = "Unsupported workflow execution status." });
+        var stepResult = request.Result;
 
         await AdoptSimulationExecutionIfNeededAsync(id, request.ExecutionId, cancellationToken);
         if (SimulationExecutionStore.TryGet(id, out var simulation))
@@ -536,12 +545,13 @@ public class JobController(
                 runtimeId = simulation.RuntimeId,
                 status = request.Status.ToUpperInvariant(),
                 currentStep = request.StepId,
+                stepRunId = request.StepRunId,
                 currentStepName = request.StepName,
                 currentStepType = request.StepType,
                 expectedEventType = request.ExpectedEventType,
                 allowedValues = request.AllowedValues ?? [],
                 expectedBookId = request.ExpectedBookId,
-                result = request.Result,
+                result = stepResult,
                 error = request.Error,
                 updatedAt = DateTime.UtcNow
             };
@@ -590,12 +600,13 @@ public class JobController(
             runtimeId = task.RuntimeId,
             status = request.Status,
             currentStep = request.StepId,
+            stepRunId = request.StepRunId,
             currentStepName = request.StepName,
             currentStepType = request.StepType,
             expectedEventType = request.ExpectedEventType,
             allowedValues = request.AllowedValues ?? [],
             expectedBookId = request.ExpectedBookId,
-            result = request.Result,
+            result = stepResult,
             error = request.Error,
             updatedAt = DateTime.UtcNow
         };
@@ -620,7 +631,7 @@ public class JobController(
         {
             await jobData.SaveChangesAsync(cancellationToken);
         }
-        await PublishLibrarianWorkflowNotificationAsync(id, task.RuntimeId, request, cancellationToken);
+        await PublishLibrarianWorkflowNotificationAsync(id, task.RuntimeId, request, stepResult, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
     }
@@ -742,11 +753,12 @@ public class JobController(
         Guid jobId,
         string runtimeId,
         JobExecutionStateRequest request,
+        JsonElement? stepResult,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(request.Status, "STEP_COMPLETED", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(request.StepType, "NOTIFY", StringComparison.OrdinalIgnoreCase)
-            || request.Result is not JsonElement result
+            || stepResult is not JsonElement result
             || result.ValueKind != JsonValueKind.Object
             || !result.TryGetProperty("channel", out var channel)
             || channel.ValueKind != JsonValueKind.String

@@ -2,12 +2,12 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Endpoint;
 using LiBot.Domain.Library;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 using EndpointGroupDto = LiBot.Application.Models.EndpointGroup.EndpointGroupDto;
 using EndpointGroupMemberDto = LiBot.Application.Models.EndpointGroupMember.EndpointGroupMemberDto;
-using LiBot.Api.Authentication;
-using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 

@@ -16,7 +16,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
 {
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
-        PersistPendingJobTaskState();
         DetachSimulationJobEvents();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
@@ -25,13 +24,11 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         bool acceptAllChangesOnSuccess,
         CancellationToken cancellationToken = default)
     {
-        await PersistPendingJobTaskStateAsync(cancellationToken);
         await DetachSimulationJobEventsAsync(cancellationToken);
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     public DbSet<User> Users => Set<User>();
-    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<RobotEntity> Robots => Set<RobotEntity>();
@@ -63,51 +60,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<BookIssueDetail> BookIssueDetails => Set<BookIssueDetail>();
     public DbSet<InventoryReportDetail> InventoryReportDetails => Set<InventoryReportDetail>();
     public DbSet<ConfigBatteryRobot> BatteryRobotConfigs => Set<ConfigBatteryRobot>();
-
-    private void PersistPendingJobTaskState()
-    {
-        var pendingTasks = ChangeTracker.Entries<JobTask>()
-            .Where(item => item.Entity.RuntimeId != "sim"
-                && (item.State == EntityState.Added || item.Entity.HasUnpersistedPersistenceState))
-            .ToList();
-
-        foreach (var entry in pendingTasks)
-        {
-            var task = entry.Entity;
-            var step = JobSteps.Local.Where(item => item.JobTaskId == task.Id)
-                .OrderBy(item => item.Sequence).FirstOrDefault()
-                ?? JobSteps.AsNoTracking().Where(item => item.JobTaskId == task.Id)
-                    .OrderBy(item => item.Sequence).FirstOrDefault();
-            if (step is null) continue;
-
-            JobEvents.Add(new JobEvent(step.Id, JobEventPersistence.JobTaskStateEventType,
-                task.SerializePersistenceState()));
-            task.MarkPersistenceStatePersisted();
-        }
-    }
-
-    private async Task PersistPendingJobTaskStateAsync(CancellationToken cancellationToken)
-    {
-        var pendingTasks = ChangeTracker.Entries<JobTask>()
-            .Where(item => item.Entity.RuntimeId != "sim"
-                && (item.State == EntityState.Added || item.Entity.HasUnpersistedPersistenceState))
-            .ToList();
-
-        foreach (var entry in pendingTasks)
-        {
-            var task = entry.Entity;
-            var step = JobSteps.Local.Where(item => item.JobTaskId == task.Id)
-                .OrderBy(item => item.Sequence).FirstOrDefault();
-            if (step is null)
-                step = await JobSteps.AsNoTracking().Where(item => item.JobTaskId == task.Id)
-                    .OrderBy(item => item.Sequence).FirstOrDefaultAsync(cancellationToken);
-            if (step is null) continue;
-
-            JobEvents.Add(new JobEvent(step.Id, JobEventPersistence.JobTaskStateEventType,
-                task.SerializePersistenceState()));
-            task.MarkPersistenceStatePersisted();
-        }
-    }
 
     private void DetachSimulationJobEvents()
     {
@@ -192,16 +144,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Property(x => x.Status).HasConversion<string>();
         });
 
-        modelBuilder.Entity<AuthSession>(entity =>
-        {
-            entity.ToTable("AUTH_SESSION");
-            entity.HasKey(session => session.Id);
-            entity.Property(session => session.Id).HasColumnName("id");
-            entity.HasIndex(session => session.AccountId);
-            entity.HasIndex(session => session.ExpiresAtUtc);
-            entity.HasOne<User>().WithMany().HasForeignKey(session => session.AccountId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
 
         modelBuilder.Entity<AuditLog>(entity =>
         {
@@ -336,15 +278,15 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             entity.ToTable("JOB_TASK");
             entity.HasKey(x => x.Id);
-            entity.Ignore(x => x.Description);
-            entity.Ignore(x => x.ExecutionState);
-            entity.Ignore(x => x.PersistencePayload);
-            entity.Ignore(x => x.StartedAtUtc);
-            entity.Ignore(x => x.CompletedAtUtc);
             entity.Property(x => x.Name).IsRequired();
             entity.Property(x => x.Status).IsRequired();
+            entity.Property(x => x.Description).HasColumnName("description");
             entity.Property(x => x.RuntimeId).HasColumnName("runtime_id").IsRequired();
             entity.Property(x => x.ExecutionId).HasColumnName("execution_id");
+            entity.Property(x => x.ExecutionState).HasColumnName("execution_state");
+            entity.Property(x => x.InitialContext).HasColumnName("initial_context");
+            entity.Property(x => x.StartedAtUtc).HasColumnName("started_at_utc");
+            entity.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
             entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<WorkflowTask>().WithMany().HasForeignKey(x => x.WorkflowTaskId).OnDelete(DeleteBehavior.NoAction);
         });
@@ -380,6 +322,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("PATROL_REPORT");
             entity.HasKey(x => x.Id);
             entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
+            entity.Property(x => x.Status).HasMaxLength(16);
         });
 
         modelBuilder.Entity<WorkflowDefinition>(entity =>

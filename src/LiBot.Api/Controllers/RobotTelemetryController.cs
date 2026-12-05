@@ -2,9 +2,9 @@ using Microsoft.AspNetCore.Mvc;
 using LiBot.Application.Robot;
 using LiBot.Infrastructure.Robot;
 using LiBot.Api.Services;
-using System.Text.Json;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using System.Text.Json;
 
 namespace LiBot.Api.Controllers;
 
@@ -222,6 +222,17 @@ public sealed class RobotTelemetryController(
     public async Task<IActionResult> Mapping(string runtimeId, [FromQuery] bool enabled, [FromQuery] string? armLeaseId, CancellationToken cancellationToken)
     {
         var result = await runtimes.SetMappingAsync(runtimeId, enabled, armLeaseId, cancellationToken);
+        return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
+    }
+
+    [HttpPost("{runtimeId}/autonomous-mapping")]
+    public async Task<IActionResult> AutonomousMapping(
+        string runtimeId,
+        [FromQuery] bool enabled,
+        [FromQuery] string? armLeaseId,
+        CancellationToken cancellationToken)
+    {
+        var result = await runtimes.SetAutonomousMappingAsync(runtimeId, enabled, armLeaseId, cancellationToken);
         return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
     }
 

@@ -83,6 +83,9 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
                 || task.SequenceNo != taskDocument.Sequence
                 || !string.Equals(task.Name, taskDocument.Name, StringComparison.Ordinal))
                 throw new InvalidOperationException("The primary job task does not match its workflow task.");
+            if (!string.Equals(workflowDocument.RuntimeId, "sim", StringComparison.OrdinalIgnoreCase)
+                && taskDocument.Sequence == workflowDocument.Tasks.Min(item => item.Sequence))
+                task.SetInitialContext(initialContext);
             db.JobTasks.Add(task);
             foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
                 db.JobSteps.Add(new JobStep(task.Id, step.TaskStepId, step.Sequence, step.Type,
@@ -90,12 +93,6 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        if (!string.Equals(workflowDocument.RuntimeId, "sim", StringComparison.OrdinalIgnoreCase))
-        {
-            db.JobEvents.Add(await JobEventPersistence.CreateForJobAsync(
-                db, job.Id, "WORKFLOW_INITIAL_CONTEXT", initialContext, cancellationToken));
-            await db.SaveChangesAsync(cancellationToken);
-        }
     }
 
     public Task<Job?> GetJobAsync(Guid jobId, CancellationToken cancellationToken) =>
