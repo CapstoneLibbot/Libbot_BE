@@ -149,7 +149,7 @@ if (builder.Configuration.GetValue("Database:ApplyMigrations", true))
     await app.Services.InitializeLiBotDatabaseAsync();
 
 if (app.Environment.IsDevelopment() ||
-    app.Configuration.GetValue<bool>("Swagger:Enabled"))
+    app.Configuration.GetValue("Swagger:Enabled", true))
 {
     app.UseSwagger();
     app.UseSwaggerUI();
