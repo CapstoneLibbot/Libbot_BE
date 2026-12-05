@@ -52,7 +52,8 @@ public sealed record BookReturnResponse(
     DateOnly? ReceivedDate,
     int Total,
     string? Note,
-    IReadOnlyList<Guid> BookItemIds);
+    IReadOnlyList<Guid> BookItemIds,
+    IReadOnlyList<BookReturnItemResponse>? Items = null);
 
 public sealed record BookItemLoanCandidateResponse(
     Guid BookItemId,
@@ -61,7 +62,5 @@ public sealed record BookItemLoanCandidateResponse(
     string Status,
     Guid? ExpectedShelfLevelId,
     Guid? CurrentShelfLevelId);
-    IReadOnlyList<Guid> BookItemIds,
-    IReadOnlyList<BookReturnItemResponse>? Items = null);
 
 public sealed record BookReturnItemResponse(Guid BookItemId, string? Note);
