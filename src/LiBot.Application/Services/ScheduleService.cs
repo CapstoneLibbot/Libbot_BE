@@ -5,10 +5,21 @@ using LiBot.Domain.Workflow;
 
 namespace LiBot.Application.Services;
 
-public sealed class ScheduleService(IGenericRepository<Schedule> repository) : IScheduleService
+public sealed class ScheduleService(
+    IGenericRepository<Schedule> repository,
+    IGenericRepository<WorkflowDefinition> workflows) : IScheduleService
 {
-    public async Task<IReadOnlyList<ScheduleResponse>> GetAllAsync(CancellationToken cancellationToken) =>
-        (await repository.GetAllAsync(cancellationToken)).OrderBy(schedule => schedule.StartDate).Select(ToResponse).ToList();
+    public async Task<IReadOnlyList<ScheduleResponse>> GetAllAsync(
+        Guid? workflowId,
+        CancellationToken cancellationToken)
+    {
+        var schedules = await repository.GetAllAsync(cancellationToken);
+        return schedules
+            .Where(schedule => workflowId is null || schedule.WorkflowId == workflowId)
+            .OrderBy(schedule => schedule.StartDate)
+            .Select(ToResponse)
+            .ToList();
+    }
 
     public async Task<ScheduleResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
     {
@@ -18,6 +29,7 @@ public sealed class ScheduleService(IGenericRepository<Schedule> repository) : I
 
     public async Task<ScheduleResponse> CreateAsync(ScheduleWriteRequest request, CancellationToken cancellationToken)
     {
+        await EnsureWorkflowExistsAsync(request.WorkflowId, cancellationToken);
         var schedule = CreateSchedule(request);
         repository.Add(schedule);
         await repository.SaveChangesAsync(cancellationToken);
@@ -28,6 +40,7 @@ public sealed class ScheduleService(IGenericRepository<Schedule> repository) : I
     {
         var current = await repository.GetByIdAsync(id, cancellationToken);
         if (current is null) return null;
+        await EnsureWorkflowExistsAsync(request.WorkflowId, cancellationToken);
         var replacement = CreateSchedule(request);
         foreach (var property in typeof(Schedule).GetProperties(BindingFlags.Instance | BindingFlags.Public))
         {
@@ -47,12 +60,20 @@ public sealed class ScheduleService(IGenericRepository<Schedule> repository) : I
         return true;
     }
 
+    private async Task EnsureWorkflowExistsAsync(Guid workflowId, CancellationToken cancellationToken)
+    {
+        if (workflowId == Guid.Empty)
+            throw new ArgumentException("Workflow id is required.", nameof(workflowId));
+        if (await workflows.GetByIdAsync(workflowId, cancellationToken) is null)
+            throw new KeyNotFoundException("Workflow was not found.");
+    }
+
     private static Schedule CreateSchedule(ScheduleWriteRequest request) =>
         new(request.Name, request.Data, request.ScheduleType, request.ScheduleTime, request.StartDate,
-            request.EndDate, request.CreatedBy);
+            request.EndDate, request.CreatedBy, request.WorkflowId);
 
     private static ScheduleResponse ToResponse(Schedule schedule) => new(
-        schedule.Id, schedule.CreatedBy, schedule.Name, schedule.Data, schedule.ScheduleType, schedule.ScheduleTime,
+        schedule.Id, schedule.WorkflowId, schedule.CreatedBy, schedule.Name, schedule.Data, schedule.ScheduleType, schedule.ScheduleTime,
         schedule.StartDate, schedule.EndDate, schedule.LastRunAtUtc, schedule.NextRunAtUtc,
         schedule.CreatedAtUtc, schedule.UpdatedAtUtc);
 }

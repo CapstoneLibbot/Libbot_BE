@@ -2,6 +2,7 @@ namespace LiBot.Application.Models;
 
 public sealed record ScheduleResponse(
     Guid Id,
+    Guid WorkflowId,
     Guid? CreatedBy,
     string Name,
     string? Data,
