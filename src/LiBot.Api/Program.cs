@@ -1,22 +1,75 @@
 using LiBot.Api.Hubs;
+using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Api.Middleware;
+using LiBot.Api.Composition;
+using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
+using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using ModelContextProtocol.AspNetCore;
 using System.Security.Cryptography;
 using System.Text;
+using System.Security.Claims;
 
 var dotEnvSettings = DotEnvLoader.Load();
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddInMemoryCollection(dotEnvSettings);
 
-builder.Services.AddControllers()
+builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
+if (string.IsNullOrWhiteSpace(jwtOptions.Key) || Encoding.UTF8.GetByteCount(jwtOptions.Key) < 32)
+    throw new InvalidOperationException("Jwt:Key must be configured with at least 32 bytes.");
+if (jwtOptions.ExpirationMinutes <= 0)
+    throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
+
+var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = jwtSigningKey,
+            ValidateIssuer = true,
+            ValidIssuer = jwtOptions.Issuer,
+            ValidateAudience = true,
+            ValidAudience = jwtOptions.Audience,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.Zero,
+            RoleClaimType = ClaimTypes.Role,
+            NameClaimType = ClaimTypes.Name
+        };
+    });
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+    options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
+        AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
+        AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+});
+
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ApiErrorResultFilter>();
+    options.Filters.Add<ResourceIdentityFilter>();
+})
     .ConfigureApiBehaviorOptions(options =>
     {
         options.InvalidModelStateResponseFactory = context =>
@@ -26,9 +79,10 @@ builder.Services.AddControllers()
                 context.ModelState.Values
                     .SelectMany(entry => entry.Errors)
                     .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage)
-                        ? "The request is invalid."
+                        ? "Dữ liệu yêu cầu không hợp lệ."
                         : error.ErrorMessage));
-            return new BadRequestObjectResult(BaseResponse<object>.Failure(message));
+            return new BadRequestObjectResult(BaseResponse<object>.Failure(
+                ApiErrorFormatter.Localize(StatusCodes.Status400BadRequest, message)));
         };
     });
 builder.Services.AddSignalR();
@@ -64,17 +118,38 @@ builder.Services.AddSwaggerGen(options =>
     {
         Title = "LiBot API",
         Version = "v1",
-        Description = "API quản lý thư viện, workflow/mission và điều khiển robot LiBot. Mỗi nhóm endpoint có mô tả chức năng; xem XML documentation tại các operation để biết mục đích và cách sử dụng."
+        Description = "API quản lý thư viện, workflow/job và điều khiển robot LiBot. Mỗi nhóm endpoint có mô tả chức năng; xem XML documentation tại các operation để biết mục đích và cách sử dụng."
+    });
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Enter JWT as: Bearer {token}"
+    });
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecurityScheme
+        {
+            Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" }
+        }] = Array.Empty<string>()
     });
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "LiBot.Api.xml"), includeControllerXmlComments: true);
 });
+builder.Services.AddLiBotApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<LowBatteryChargingCoordinator>();
+builder.Services.AddHostedService(provider => provider.GetRequiredService<LowBatteryChargingCoordinator>());
 
 var app = builder.Build();
 
-await app.Services.InitializeLiBotDatabaseAsync();
+if (builder.Configuration.GetValue("Database:ApplyMigrations", true))
+    await app.Services.InitializeLiBotDatabaseAsync();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() ||
+    app.Configuration.GetValue("Swagger:Enabled", true))
 {
     app.UseSwagger();
     app.UseSwaggerUI();
@@ -86,6 +161,7 @@ else if (app.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors("Frontend");
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();

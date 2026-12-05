@@ -2,12 +2,15 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý workflow và xuất cấu hình workflow cho runtime robot.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/workflows")]
 public class WorkflowController(
     IWorkflowManagementService workflows,
@@ -46,10 +49,17 @@ public class WorkflowController(
         }
     }
 
-    /// <summary>Lấy danh sách workflow.</summary>
+    /// <summary>Lấy danh sách workflow rút gọn gồm ID, tên và mô tả.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<WorkflowResponse>>> GetAll(CancellationToken cancellationToken) =>
+    public async Task<ActionResult<IReadOnlyList<WorkflowSummaryResponse>>> GetAll(
+        CancellationToken cancellationToken) =>
         Ok(await workflows.GetAllAsync(cancellationToken));
+
+    /// <summary>Lấy workflow kèm cấu hình để phục vụ màn hình điều phối robot.</summary>
+    [HttpGet("dispatch")]
+    public async Task<ActionResult<IReadOnlyList<WorkflowResponse>>> GetAllForDispatch(
+        CancellationToken cancellationToken) =>
+        Ok(await workflows.GetAllOperationalAsync(cancellationToken));
 
     /// <summary>Lấy chi tiết workflow, gồm task và step.</summary>
     [HttpGet("{id:guid}")]
@@ -77,6 +87,29 @@ public class WorkflowController(
         {
             WorkflowOperationStatus.NotFound => NotFound(),
             WorkflowOperationStatus.Conflict => Conflict(result.Message),
+            WorkflowOperationStatus.Invalid => BadRequest(new { message = result.Message }),
+            _ => Ok(result.Value)
+        };
+    }
+
+    /// <summary>Kích hoạt workflow và tắt các workflow đang hoạt động cùng loại.</summary>
+    [HttpPost("{id:guid}/activate")]
+    public async Task<ActionResult<WorkflowResponse>> Activate(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await workflows.ActivateAsync(id, cancellationToken);
+        return result.Status == WorkflowOperationStatus.NotFound
+            ? NotFound()
+            : Ok(result.Value);
+    }
+
+    [HttpPatch("{id:guid}/status")]
+    public async Task<ActionResult<WorkflowResponse>> UpdateStatus(
+        Guid id, StatusUpdateRequest request, CancellationToken cancellationToken)
+    {
+        var result = await workflows.UpdateStatusAsync(id, request.Status, cancellationToken);
+        return result.Status switch
+        {
+            WorkflowOperationStatus.NotFound => NotFound(),
             WorkflowOperationStatus.Invalid => BadRequest(new { message = result.Message }),
             _ => Ok(result.Value)
         };

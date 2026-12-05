@@ -1,31 +1,20 @@
-using LiBot.Application.Robot;
 using LiBot.Application.Interfaces;
-using LiBot.Application.Models;
-using LiBot.Application.Models.Area;
-using LiBot.Application.Models.Book;
-using LiBot.Application.Models.BookCategory;
-using LiBot.Application.Models.BookItem;
-using LiBot.Application.Models.Endpoint;
-using LiBot.Application.Models.EndpointGroup;
-using LiBot.Application.Models.EndpointGroupMember;
-using LiBot.Application.Models.Floor;
-using LiBot.Application.Models.Shelf;
-using LiBot.Application.Models.ShelfLevel;
-using LiBot.Application.Models.Zone;
-using LiBot.Application.Services;
+using LiBot.Application.BookLending.Ports;
+using LiBot.Application.Robot;
 using LiBot.Application.Services.Robot;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Application.Workflow.FacilityGuidance;
 using LiBot.Infrastructure.Persistence;
-using LiBot.Infrastructure.Robot;
 using LiBot.Infrastructure.Repositories;
-using LiBot.Infrastructure.Services;
+using LiBot.Infrastructure.Robot;
 using LiBot.Infrastructure.RobotRuntime;
+using LiBot.Infrastructure.Services;
 using LiBot.Infrastructure.Workflow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Identity;
 
 namespace LiBot.Infrastructure;
 
@@ -37,41 +26,31 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException("Connection string 'LiBot' was not configured.");
 
         services.AddDbContext<LiBotDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddScoped<IPasswordHasher<LiBot.Domain.Identity.User>, PasswordHasher<LiBot.Domain.Identity.User>>();
+        services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IAccountService, AccountService>();
         services.AddScoped(typeof(IGenericRepository<>), typeof(EfGenericRepository<>));
         services.AddScoped(typeof(ILibraryResourceRepository<>), typeof(EfLibraryResourceRepository<>));
         services.AddScoped<IAisleRepository, AisleRepository>();
-        services.AddScoped<ILibraryResourceService<LiBot.Domain.Library.Aisle, AisleDto>, LibraryResourceService<LiBot.Domain.Library.Aisle, AisleDto>>();
-        services.AddScoped<IAisleService, AisleService>();
-        services.AddScoped<IAreaRepository, AreaRepository>();
-        services.AddScoped<IAreaService, AreaService>();
         services.AddScoped<IBookRepository, BookRepository>();
-        services.AddScoped<IBookService, BookService>();
-        services.AddScoped<ILibraryResourceService<LiBot.Domain.Library.BookCategory, BookCategoryDto>, LibraryResourceService<LiBot.Domain.Library.BookCategory, BookCategoryDto>>();
-        services.AddScoped<ILibraryResourceService<LiBot.Domain.Library.BookItem, BookItemDto>, LibraryResourceService<LiBot.Domain.Library.BookItem, BookItemDto>>();
+        services.AddScoped<IBookItemRepository, BookItemRepository>();
+        services.AddScoped<IBookLendingRepository, BookLendingRepository>();
         services.AddScoped<IEndpointRepository, EndpointRepository>();
-        services.AddScoped<IEndpointService, EndpointService>();
-        services.AddScoped<ILibraryResourceService<LiBot.Domain.Library.EndpointGroup, EndpointGroupDto>, LibraryResourceService<LiBot.Domain.Library.EndpointGroup, EndpointGroupDto>>();
-        services.AddScoped<ILibraryResourceService<LiBot.Domain.Library.EndpointGroupMember, EndpointGroupMemberDto>, LibraryResourceService<LiBot.Domain.Library.EndpointGroupMember, EndpointGroupMemberDto>>();
         services.AddScoped<IFloorRepository, FloorRepository>();
-        services.AddScoped<IFloorService, FloorService>();
         services.AddScoped<IShelfRepository, ShelfRepository>();
-        services.AddScoped<IShelfService, ShelfService>();
         services.AddScoped<IZoneRepository, ZoneRepository>();
-        services.AddScoped<IZoneService, ZoneService>();
         services.AddScoped<IBookGuidanceRepository, BookGuidanceRepository>();
         services.AddScoped<IFacilityGuidanceRepository, FacilityGuidanceRepository>();
-        services.AddScoped<IVoiceAreaSearchService, VoiceAreaSearchService>();
         services.AddScoped<IGuidanceWorkflowRepository, GuidanceWorkflowRepository>();
         services.AddScoped<ILibraryMapRepository, LibraryMapRepository>();
         services.AddScoped<ILibraryMapService, LibraryMapService>();
-        services.AddScoped<IMissionDataRepository, MissionDataRepository>();
-        services.AddScoped<IMissionDataService, MissionDataService>();
+        services.AddScoped<IJobDataRepository, JobDataRepository>();
         services.AddScoped<IRobotTaskRepository, RobotTaskRepository>();
         services.AddScoped<IWorkflowDataRepository, WorkflowDataRepository>();
-        services.AddScoped<IWorkflowDataService, WorkflowDataService>();
+        services.AddSingleton<IPatrolEvidenceStorage, S3CompatiblePatrolEvidenceStorage>();
+        services.AddScoped<IInventoryWorkflowRepository, InventoryWorkflowRepository>();
+        services.AddScoped<IInventoryWorkflowService, InventoryWorkflowService>();
         services.AddScoped<IWorkflowRepository, WorkflowRepository>();
-        services.AddScoped<IWorkflowManagementService, WorkflowManagementService>();
-        services.AddScoped<IScheduleService, ScheduleService>();
         services.AddOptions<LiBotTcpOptions>()
             .Bind(configuration.GetSection(LiBotTcpOptions.SectionName))
             .Validate(
@@ -94,7 +73,6 @@ public static class DependencyInjection
         services.AddScoped<IBookGuidanceService, BookGuidanceService>();
         services.AddScoped<IFacilityGuidanceService, FacilityGuidanceService>();
         services.AddScoped<IWorkflowDocumentRepository, WorkflowDocumentRepository>();
-        services.AddScoped<IWorkflowDocumentService, WorkflowDocumentService>();
         services.AddSingleton<RobotRuntimeService>();
         services.AddSingleton<IRobotRuntimeService>(provider => provider.GetRequiredService<RobotRuntimeService>());
         services.AddHostedService(provider => provider.GetRequiredService<RobotRuntimeService>());

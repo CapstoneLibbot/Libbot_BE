@@ -2,12 +2,15 @@ using System.Text.Json;
 using LiBot.Application.Robot;
 using LiBot.Contracts.Robot;
 using LiBot.Infrastructure.Robot;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Endpoint tương thích để gửi một lệnh di chuyển trực tiếp đến robot LiBot.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.Robot)]
 [Route("api/robots/libot")]
 public sealed class LiBotController(ILiBotTcpClient tcpClient) : ControllerBase
 {

@@ -83,15 +83,49 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             return "Robot must be localized before starting guidance.";
         if (runtime.Telemetry?.NavigationReady != true)
             return "Nav2 is not ready. Set the initial pose and wait for activation.";
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
-            && (!response.Armed || !string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal)))
-            return "Arm the physical robot and provide its current lease before starting guidance.";
+        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!response.Armed || string.IsNullOrWhiteSpace(armLeaseId))
+            {
+                if (Arm(runtimeId) is null)
+                    return "Arm the physical robot before starting guidance.";
+            }
+            else if (!string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal))
+            {
+                return "Arm the physical robot and provide its current lease before starting guidance.";
+            }
+        }
 
         return null;
     }
 
     public string? ValidateBookGuidanceStart(string runtimeId, string? armLeaseId) =>
         ValidateGuidanceStart(runtimeId, armLeaseId);
+
+    /// <summary>
+    /// Validates a start from the trusted kiosk voice service. The robot still
+    /// has to be armed, localized, connected, and navigation-ready.
+    /// </summary>
+    public string? ValidateVoiceGuidanceStart(string runtimeId)
+    {
+        if (!_runtimes.TryGetValue(runtimeId, out var runtime))
+            return "Robot runtime was not found.";
+
+        var response = ToResponse(runtime);
+        if (!response.Connected || response.Stale)
+            return "Robot runtime is offline or its telemetry is stale.";
+        if (!string.Equals(runtime.Telemetry?.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
+            return "Robot must be localized before starting guidance.";
+        if (runtime.Telemetry?.NavigationReady != true)
+            return "Nav2 is not ready. Set the initial pose and wait for activation.";
+        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase) && !response.Armed)
+        {
+            if (Arm(runtimeId) is null)
+                return "Arm the physical robot before starting guidance.";
+        }
+
+        return null;
+    }
 
     public ArmRuntimeResponse? Arm(string runtimeId)
     {
@@ -128,7 +162,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return false;
         lock (runtime.SyncRoot)
         {
-            runtime.Telemetry = telemetry with { Timestamp = telemetry.Timestamp.ToUniversalTime() };
+            runtime.Telemetry = telemetry with
+            {
+                Timestamp = telemetry.Timestamp.ToUniversalTime(),
+                Battery = telemetry.BatteryUpdated ? telemetry.Battery : runtime.Telemetry?.Battery
+            };
             runtime.LastTelemetryAt = DateTimeOffset.UtcNow;
             runtime.MappingActive = telemetry.MappingActive;
             runtime.NavigationActive = telemetry.NavigationActive;
@@ -240,6 +278,65 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             lock (runtime.SyncRoot)
             {
                 runtime.MappingActive = enabled;
+                runtime.NavigationActive = false;
+                if (runtime.Telemetry is not null)
+                {
+                    runtime.Telemetry = runtime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = false,
+                        AutonomousMappingState = enabled ? "MANUAL_MAPPING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Manual SLAM mapping is active."
+                            : "Mapping stopped.",
+                    };
+                }
+            }
+        }
+        return result;
+    }
+
+    public async Task<CommandResult> SetAutonomousMappingAsync(
+        string runtimeId,
+        bool enabled,
+        string? leaseId,
+        CancellationToken cancellationToken)
+    {
+        if (!_runtimes.TryGetValue(runtimeId, out var runtime))
+            return CommandResult.Fail("Robot runtime was not found.");
+        if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+            return CommandResult.Fail("Autonomous SLAM mapping is only available for the physical robot.");
+        if (enabled)
+        {
+            if (!TryGetReadyRuntime(runtimeId, leaseId, requireLocalized: false, out runtime, out var error))
+                return CommandResult.Fail(error!);
+            if (runtime!.NavigationActive || runtime.MappingActive)
+                return CommandResult.Fail("Stop the current mapping or navigation mode before starting autonomous mapping.");
+        }
+
+        var targetRuntime = runtime!;
+        var result = await SendCommandAsync(
+            targetRuntime,
+            new { command = enabled ? "start_autonomous_mapping" : "stop_autonomous_mapping" },
+            cancellationToken);
+        if (result.Success)
+        {
+            lock (targetRuntime.SyncRoot)
+            {
+                targetRuntime.MappingActive = enabled;
+                targetRuntime.NavigationActive = enabled;
+                if (targetRuntime.Telemetry is not null)
+                {
+                    targetRuntime.Telemetry = targetRuntime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = enabled,
+                        AutonomousMappingState = enabled ? "STARTING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Starting SLAM and frontier exploration."
+                            : "Autonomous mapping stopped.",
+                    };
+                }
             }
         }
         return result;
@@ -280,6 +377,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                     min_y = zone.MinY,
                     max_x = zone.MaxX,
                     max_y = zone.MaxY,
+                    width = zone.MaxX - zone.MinX,
+                    height = zone.MaxY - zone.MinY,
+                    rotation_angle = 0,
                     max_speed = zone.MaxSpeed,
                 }),
             },
@@ -290,20 +390,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             lock (runtime.SyncRoot)
             {
                 runtime.NavigationActive = true;
-            }
-        }
-        return result;
-    }
-
-    public async Task<CommandResult> StopNavigationModeAsync(string runtimeId, CancellationToken cancellationToken)
-    {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
-        var result = await SendCommandAsync(runtime, new { command = "stop_navigation_mode" }, cancellationToken);
-        if (result.Success)
-        {
-            lock (runtime.SyncRoot)
-            {
-                runtime.NavigationActive = false;
             }
         }
         return result;
@@ -339,6 +425,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                     min_y = zone.MinY,
                     max_x = zone.MaxX,
                     max_y = zone.MaxY,
+                    width = zone.MaxX - zone.MinX,
+                    height = zone.MaxY - zone.MinY,
+                    rotation_angle = 0,
                     max_speed = zone.MaxSpeed,
                 }),
             },
@@ -346,12 +435,31 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             TimeSpan.FromSeconds(20));
     }
 
+    public async Task<CommandResult> StopNavigationModeAsync(string runtimeId, CancellationToken cancellationToken)
+    {
+        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
+        var result = await SendCommandAsync(runtime, new { command = "stop_navigation_mode" }, cancellationToken);
+        if (result.Success)
+        {
+            lock (runtime.SyncRoot)
+            {
+                runtime.NavigationActive = false;
+            }
+        }
+        return result;
+    }
+
     public async Task<CommandResult> SetInitialPoseAsync(
         string runtimeId,
         InitialPoseRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetConnectedRuntime(runtimeId, out var runtime, out var error))
+        if (!TryGetReadyRuntime(
+                runtimeId,
+                request.ArmLeaseId,
+                requireLocalized: false,
+                out var runtime,
+                out var error))
             return CommandResult.Fail(error!);
 
         return await SendCommandAsync(runtime!, new

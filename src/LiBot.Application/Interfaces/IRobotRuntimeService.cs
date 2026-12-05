@@ -7,7 +7,7 @@ public interface IRobotRuntimeService
     IReadOnlyList<RobotRuntimeResponse> GetAll();
     RobotRuntimeResponse? Get(string runtimeId);
     string? ValidateGuidanceStart(string runtimeId, string? armLeaseId);
-    string? ValidateBookGuidanceStart(string runtimeId, string? armLeaseId);
+    string? ValidateVoiceGuidanceStart(string runtimeId);
     ArmRuntimeResponse? Arm(string runtimeId);
     bool Disarm(string runtimeId);
     Task<bool> UpdateTelemetryAsync(string runtimeId, RobotTelemetryRequest telemetry, CancellationToken cancellationToken);
@@ -16,6 +16,7 @@ public interface IRobotRuntimeService
     Task<CommandResult> SendManualVelocityAsync(string runtimeId, ManualVelocityRequest request, CancellationToken cancellationToken);
     Task<CommandResult> StopManualAsync(string runtimeId, bool resumeNavigation, CancellationToken cancellationToken);
     Task<CommandResult> SetMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken);
+    Task<CommandResult> SetAutonomousMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken);
     Task<CommandResult> SaveMapOnRobotAsync(string runtimeId, string fileStem, string? leaseId, CancellationToken cancellationToken);
     Task<CommandResult> StartNavigationModeAsync(
         string runtimeId,

@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using LiBot.Application.Robot;
 using LiBot.Infrastructure.Robot;
+using LiBot.Api.Services;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using System.Text.Json;
 
 namespace LiBot.Api.Controllers;
@@ -8,9 +11,11 @@ namespace LiBot.Api.Controllers;
 /// <summary>Telemetry và lệnh điều khiển cho runtime robot thật hoặc Gazebo.</summary>
 /// <remarks>Bao gồm tốc độ mô phỏng, khóa điều khiển, map trực tiếp, manual drive, mapping và navigation.</remarks>
 [ApiController]
+[Authorize(Policy = AuthPolicies.Robot)]
 [Route("api/robot-runtimes")]
 public sealed class RobotTelemetryController(
     IRobotRuntimeService runtimes,
+    LowBatteryChargingCoordinator chargingCoordinator,
     ILiBotTcpClient tcpClient,
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
@@ -92,8 +97,13 @@ public sealed class RobotTelemetryController(
     public async Task<IActionResult> Telemetry(
         string runtimeId,
         RobotTelemetryRequest request,
-        CancellationToken cancellationToken) =>
-        await runtimes.UpdateTelemetryAsync(runtimeId, request, cancellationToken) ? Accepted() : NotFound();
+        CancellationToken cancellationToken)
+    {
+        if (!await runtimes.UpdateTelemetryAsync(runtimeId, request, cancellationToken))
+            return NotFound();
+        await chargingCoordinator.OnTelemetryUpdatedAsync(runtimeId, request);
+        return Accepted();
+    }
 
     /// <summary>Lấy occupancy grid mới nhất của runtime.</summary>
     [HttpGet("{runtimeId}/map")]
@@ -212,6 +222,17 @@ public sealed class RobotTelemetryController(
     public async Task<IActionResult> Mapping(string runtimeId, [FromQuery] bool enabled, [FromQuery] string? armLeaseId, CancellationToken cancellationToken)
     {
         var result = await runtimes.SetMappingAsync(runtimeId, enabled, armLeaseId, cancellationToken);
+        return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
+    }
+
+    [HttpPost("{runtimeId}/autonomous-mapping")]
+    public async Task<IActionResult> AutonomousMapping(
+        string runtimeId,
+        [FromQuery] bool enabled,
+        [FromQuery] string? armLeaseId,
+        CancellationToken cancellationToken)
+    {
+        var result = await runtimes.SetAutonomousMappingAsync(runtimeId, enabled, armLeaseId, cancellationToken);
         return result.Success ? Accepted(result.Payload) : Conflict(new { message = result.Error });
     }
 
