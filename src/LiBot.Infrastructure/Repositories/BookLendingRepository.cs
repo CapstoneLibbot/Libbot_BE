@@ -11,32 +11,47 @@ namespace LiBot.Infrastructure.Repositories;
 /// <summary>EF Core adapter for book-lending persistence operations.</summary>
 public sealed class BookLendingRepository(LiBotDbContext db) : IBookLendingRepository
 {
-    public async Task<IReadOnlyList<BookIssue>> GetIssuesAsync(
+    public async Task<(IReadOnlyList<BookIssue> Items, int TotalCount)> GetLoansAsync(
         string? status,
+        int page,
+        int pageSize,
         CancellationToken cancellationToken)
     {
-        var query = db.BookIssues.AsNoTracking().AsQueryable();
+        var query = db.BookIssues.AsNoTracking().Where(item => item.IssueType == "BORROW");
         if (!string.IsNullOrWhiteSpace(status))
-            query = query.Where(item => item.Status == status.Trim());
+            query = query.Where(item => item.Status.ToLower() == status.Trim().ToLower());
 
-        return await query
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
             .OrderByDescending(item => item.IssueDate)
             .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
+        return (items, totalCount);
     }
 
-    public async Task<IReadOnlyList<BookIssue>> GetReturnReceiptsAsync(CancellationToken cancellationToken) =>
-        await db.BookIssues.AsNoTracking()
-            .Where(item => item.IssueType == "RETURN")
+    public async Task<(IReadOnlyList<BookIssue> Items, int TotalCount)> GetReturnReceiptsAsync(
+        int page, int pageSize, CancellationToken cancellationToken)
+    {
+        var query = db.BookIssues.AsNoTracking().Where(item => item.IssueType == "RETURN");
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
             .OrderByDescending(item => item.IssueDate)
             .ThenByDescending(item => item.Id)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
+        return (items, totalCount);
+    }
 
-    public Task<BookIssue?> GetIssueAsync(Guid id, CancellationToken cancellationToken) =>
-        db.BookIssues.AsNoTracking().FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+    public Task<BookIssue?> GetLoanAsync(Guid id, CancellationToken cancellationToken) =>
+        db.BookIssues.AsNoTracking().FirstOrDefaultAsync(
+            item => item.Id == id && item.IssueType == "BORROW", cancellationToken);
 
-    public Task<BookIssue?> GetIssueForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
-        db.BookIssues.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
+    public Task<BookIssue?> GetLoanForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
+        db.BookIssues.FirstOrDefaultAsync(
+            item => item.Id == id && item.IssueType == "BORROW", cancellationToken);
 
     public async Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(
         Guid issueId,

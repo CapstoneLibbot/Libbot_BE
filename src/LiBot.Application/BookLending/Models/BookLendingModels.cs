@@ -10,13 +10,30 @@ public sealed record ReturnBooksRequest(
 
 public sealed record UpdateBookLoanStatusRequest(string Status);
 
+public sealed record UpdateBookLoanNoteRequest(string? Note);
+
+public sealed record BookLoanListResponse(
+    IReadOnlyList<BookLoanResponse> Items,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    int TotalPages);
+
+public sealed record BookReturnListResponse(
+    IReadOnlyList<BookReturnResponse> Items,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    int TotalPages);
+
 public sealed record BookLoanItemResponse(
     Guid BookItemId,
     Guid BookId,
     string Barcode,
     string Status,
     Guid? ExpectedShelfLevelId,
-    Guid? CurrentShelfLevelId);
+    Guid? CurrentShelfLevelId,
+    string? Note = null);
 
 public sealed record BookLoanResponse(
     Guid Id,
@@ -35,4 +52,7 @@ public sealed record BookReturnResponse(
     DateOnly? ReceivedDate,
     int Total,
     string? Note,
-    IReadOnlyList<Guid> BookItemIds);
+    IReadOnlyList<Guid> BookItemIds,
+    IReadOnlyList<BookReturnItemResponse>? Items = null);
+
+public sealed record BookReturnItemResponse(Guid BookItemId, string? Note);

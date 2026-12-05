@@ -14,20 +14,25 @@ public sealed class BookLendingService(
     private static readonly string[] LoanStatuses =
         ["Pending", "Borrowed", "PartiallyReturned", "Returned", "Overdue", "Cancelled"];
 
-    public async Task<IReadOnlyList<BookLoanResponse>> GetLoansAsync(
+    public async Task<BookLoanListResponse> GetLoansAsync(
         string? status,
+        int page,
+        int pageSize,
         CancellationToken cancellationToken)
     {
         var normalizedStatus = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
-        var issues = await repository.GetIssuesAsync(normalizedStatus, cancellationToken);
-        return await BuildLoanResponsesAsync(issues, cancellationToken);
+        var (issues, totalCount) = await repository.GetLoansAsync(
+            normalizedStatus, page, pageSize, cancellationToken);
+        var items = await BuildLoanResponsesAsync(issues, cancellationToken);
+        return new BookLoanListResponse(items, page, pageSize, totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize));
     }
 
     public async Task<BookLendingResult<BookLoanResponse>> GetLoanAsync(
         Guid id,
         CancellationToken cancellationToken)
     {
-        var issue = await repository.GetIssueAsync(id, cancellationToken);
+        var issue = await repository.GetLoanAsync(id, cancellationToken);
         if (issue is null)
             return BookLendingResult<BookLoanResponse>.NotFound("Book loan was not found.");
 
@@ -84,7 +89,7 @@ public sealed class BookLendingService(
     {
         var operation = await repository.ExecuteInTransactionAsync(async token =>
         {
-            var issue = await repository.GetIssueForUpdateAsync(id, token);
+            var issue = await repository.GetLoanForUpdateAsync(id, token);
             if (issue is null)
                 return BookLendingResult<(BookIssue Issue, Guid ReceiptId)>.NotFound(
                     "Book loan was not found.");
@@ -158,14 +163,32 @@ public sealed class BookLendingService(
             return BookLendingResult<BookLoanResponse>.Invalid(
                 "status must be Pending, Borrowed, PartiallyReturned, Returned, Overdue or Cancelled.");
 
-        var issue = await repository.GetIssueForUpdateAsync(id, cancellationToken);
+        var issue = await repository.GetLoanForUpdateAsync(id, cancellationToken);
         if (issue is null)
             return BookLendingResult<BookLoanResponse>.NotFound("Book loan was not found.");
-        if (normalized is "Returned" or "Cancelled")
+        if (normalized != "Overdue")
             return BookLendingResult<BookLoanResponse>.Invalid(
-                "Use the return or cancel workflow endpoint to change a loan to this status.");
+                "Only the Overdue status can be set directly. Use the return or cancel workflow to change other statuses.");
+        if (issue.Status is not ("Borrowed" or "PartiallyReturned" or "Overdue"))
+            return BookLendingResult<BookLoanResponse>.Conflict(
+                "Only an active borrowed loan can be marked overdue.");
 
         issue.UpdateStatus(normalized);
+        await repository.SaveChangesAsync(cancellationToken);
+        var response = await BuildLoanResponsesAsync([issue], cancellationToken);
+        return BookLendingResult<BookLoanResponse>.Success(response.Single());
+    }
+
+    public async Task<BookLendingResult<BookLoanResponse>> UpdateNoteAsync(
+        Guid id,
+        UpdateBookLoanNoteRequest request,
+        CancellationToken cancellationToken)
+    {
+        var issue = await repository.GetLoanForUpdateAsync(id, cancellationToken);
+        if (issue is null)
+            return BookLendingResult<BookLoanResponse>.NotFound("Book loan was not found.");
+
+        issue.UpdateNote(request.Note);
         await repository.SaveChangesAsync(cancellationToken);
         var response = await BuildLoanResponsesAsync([issue], cancellationToken);
         return BookLendingResult<BookLoanResponse>.Success(response.Single());
@@ -177,7 +200,7 @@ public sealed class BookLendingService(
     {
         var operation = await repository.ExecuteInTransactionAsync(async token =>
         {
-            var issue = await repository.GetIssueForUpdateAsync(id, token);
+            var issue = await repository.GetLoanForUpdateAsync(id, token);
             if (issue is null)
                 return BookLendingResult<BookIssue>.NotFound("Book loan was not found.");
             if (issue.Status is "Returned" or "Cancelled")
@@ -201,13 +224,16 @@ public sealed class BookLendingService(
         return BookLendingResult<BookLoanResponse>.Success(response.Single());
     }
 
-    public async Task<IReadOnlyList<BookReturnResponse>> GetReturnsAsync(
+    public async Task<BookReturnListResponse> GetReturnsAsync(
+        int page,
+        int pageSize,
         CancellationToken cancellationToken)
     {
-        var receipts = await repository.GetReturnReceiptsAsync(cancellationToken);
+        var (receipts, totalCount) = await repository.GetReturnReceiptsAsync(
+            page, pageSize, cancellationToken);
         var receiptIds = receipts.Select(item => item.Id).ToArray();
         var details = await repository.GetDetailsAsync(receiptIds, cancellationToken);
-        return receipts.Select(receipt => new BookReturnResponse(
+        var items = receipts.Select(receipt => new BookReturnResponse(
             receipt.Id,
             receipt.IssueType,
             receipt.Status,
@@ -216,7 +242,12 @@ public sealed class BookLendingService(
             receipt.Note,
             details.Where(item => item.IssueId == receipt.Id)
                 .Select(item => item.BookItemId)
+                .ToList(),
+            details.Where(item => item.IssueId == receipt.Id)
+                .Select(item => new BookReturnItemResponse(item.BookItemId, item.Note))
                 .ToList())).ToList();
+        return new BookReturnListResponse(items, page, pageSize, totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize));
     }
 
     private async Task<IReadOnlyList<BookLoanResponse>> BuildLoanResponsesAsync(
@@ -247,7 +278,8 @@ public sealed class BookLendingService(
                         item.Barcode,
                         item.Status.ToString(),
                         item.ExpectedShelfLevelId,
-                        item.CurrentShelfLevelId);
+                        item.CurrentShelfLevelId,
+                        detail.Note);
                 }).ToList())).ToList();
     }
 
