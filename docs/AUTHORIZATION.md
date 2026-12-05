@@ -11,12 +11,16 @@ POST /api/auth/login
 Content-Type: application/json
 
 {
-  "login": "librarian@example.com",
+  "emailOrUsername": "librarian@example.com",
   "password": "your-password"
 }
 ```
 
-The login value can be the account email or username. The response contains a bearer token and the authenticated user role.
+The `emailOrUsername` value can be the account email or username. The response contains a bearer token and the authenticated user role.
+
+### Account creation
+
+`POST /api/accounts` creates an account without a bearer token. The request role can be `Admin`, `Librarian`, `Reader`, or `Robot`. Other account management endpoints require the Admin role.
 
 ### Current user
 
@@ -25,10 +29,22 @@ GET /api/auth/me
 Authorization: Bearer <access-token>
 ```
 
+### Logout
+
+```http
+POST /api/auth/logout
+Authorization: Bearer <access-token>
+```
+
+The API records each JWT session ID, account ID, creation time, expiration time, and revocation time in `AUTH_SESSION`; it does not store the raw token. Every authenticated request checks the JWT signature, issuer, audience, expiration, database session, and active account. Expired or revoked sessions are rejected, and logout revokes the current session.
+
 ### Account administration
 
-Admin users can manage accounts through `GET/POST /api/accounts`,
+Admin users can manage accounts through `GET /api/accounts`,
 `GET/PUT /api/accounts/{id}`, and `DELETE /api/accounts/{id}`. Account responses never include password hashes.
+The account list uses the same paginated response format as other list APIs:
+`GET /api/accounts?page=1&pageSize=20&search=&role=&status=&sortBy=email&sortOrder=asc`.
+The response contains `items`, `page`, `pageSize`, `totalCount`, `totalPages`, `sortBy`, and `sortOrder` inside `BaseResponse.data`.
 
 ## Roles
 

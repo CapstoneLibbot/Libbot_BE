@@ -5,6 +5,7 @@ using LiBot.Api.Middleware;
 using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
+using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
@@ -17,6 +18,7 @@ using ModelContextProtocol.AspNetCore;
 using System.Security.Cryptography;
 using System.Security.Claims;
 using System.Text;
+using System.IdentityModel.Tokens.Jwt;
 
 var dotEnvSettings = DotEnvLoader.Load();
 
@@ -43,9 +45,30 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateAudience = true,
             ValidAudience = jwtOptions.Audience,
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromMinutes(1),
+            ClockSkew = TimeSpan.Zero,
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = ClaimTypes.Name
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var sessionIdValue = context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Jti);
+                var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                if (!Guid.TryParse(sessionIdValue, out var sessionId)
+                    || !Guid.TryParse(accountIdValue, out var accountId))
+                {
+                    context.Fail("Token session information is invalid.");
+                    return;
+                }
+
+                var authentication = context.HttpContext.RequestServices
+                    .GetRequiredService<IAuthenticationService>();
+                if (!await authentication.IsSessionValidAsync(
+                        sessionId, accountId, context.HttpContext.RequestAborted))
+                    context.Fail("Token session has expired, been revoked, or is inactive.");
+            }
         };
     });
 builder.Services.AddAuthorization(options =>
@@ -118,6 +141,26 @@ builder.Services.AddSwaggerGen(options =>
         Title = "LiBot API",
         Version = "v1",
         Description = "API quản lý thư viện, workflow/job và điều khiển robot LiBot. Mỗi nhóm endpoint có mô tả chức năng; xem XML documentation tại các operation để biết mục đích và cách sử dụng."
+    });
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Name = "Authorization",
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT",
+        In = ParameterLocation.Header,
+        Description = "Nhap JWT theo dang: Bearer {token}"
+    });
+    options.AddSecurityRequirement(new OpenApiSecurityRequirement
+    {
+        [new OpenApiSecurityScheme
+        {
+            Reference = new OpenApiReference
+            {
+                Type = ReferenceType.SecurityScheme,
+                Id = "Bearer"
+            }
+        }] = Array.Empty<string>()
     });
     options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "LiBot.Api.xml"), includeControllerXmlComments: true);
 });

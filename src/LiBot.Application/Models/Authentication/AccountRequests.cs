@@ -1,5 +1,3 @@
-using LiBot.Domain.Identity;
-
 namespace LiBot.Application.Models.Authentication;
 
 public sealed record AccountCreateRequest(
@@ -8,8 +6,7 @@ public sealed record AccountCreateRequest(
     string Password,
     string Role,
     string? Username = null,
-    string? Phone = null,
-    string Status = nameof(UserStatus.Active));
+    string? Phone = null);
 
 public sealed record AccountUpdateRequest(
     string Email,

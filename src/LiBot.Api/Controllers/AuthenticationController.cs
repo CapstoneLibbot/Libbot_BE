@@ -24,18 +24,22 @@ public sealed class AuthenticationController(
         [FromBody] LoginRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Login) || string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(BaseResponse<object>.Failure("Tên đăng nhập/email và mật khẩu là bắt buộc."));
+        if (string.IsNullOrWhiteSpace(request.EmailOrUsername) || string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(BaseResponse<object>.Failure("Email/username and password are required."));
 
-        var user = await authentication.AuthenticateAsync(request.Login, request.Password, cancellationToken);
+        var user = await authentication.AuthenticateAsync(
+            request.EmailOrUsername, request.Password, cancellationToken);
         if (user is null)
-            return Unauthorized(BaseResponse<object>.Failure("Thông tin đăng nhập không hợp lệ hoặc tài khoản không hoạt động."));
+            return Unauthorized(BaseResponse<object>.Failure(
+                "The email/username or password is invalid, or the account is inactive."));
 
         var jwt = options.Value;
         var now = DateTime.UtcNow;
         var expires = now.AddMinutes(jwt.ExpirationMinutes);
+        var sessionId = Guid.NewGuid();
         var claims = new[]
         {
+            new Claim(JwtRegisteredClaimNames.Jti, sessionId.ToString()),
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Name, user.Username ?? user.Email),
@@ -53,6 +57,8 @@ public sealed class AuthenticationController(
             notBefore: now,
             expires: expires,
             signingCredentials: credentials);
+
+        await authentication.CreateSessionAsync(sessionId, user.Id, expires, cancellationToken);
 
         return Ok(new BaseResponse<object>(new
         {
@@ -80,4 +86,17 @@ public sealed class AuthenticationController(
         role = User.FindFirstValue(ClaimTypes.Role),
         fullName = User.FindFirstValue("full_name")
     }));
+
+    [Authorize]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Jti), out var sessionId)
+            || !Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId))
+            return Unauthorized(BaseResponse<object>.Failure("Token session is invalid."));
+
+        await authentication.RevokeSessionAsync(sessionId, accountId, cancellationToken);
+        return Ok(BaseResponse<object>.SuccessMessage(
+            "Logged out. The token session was revoked."));
+    }
 }

@@ -11,12 +11,51 @@ public sealed class AccountService(
     LiBotDbContext db,
     IPasswordHasher<User> passwordHasher) : IAccountService
 {
-    public async Task<IReadOnlyList<AccountResponse>> GetAllAsync(CancellationToken cancellationToken)
+    public async Task<AccountListResponse> GetAllAsync(
+        AccountQuery query,
+        CancellationToken cancellationToken)
     {
-        var users = await db.Users.AsNoTracking()
-            .OrderBy(user => user.Email)
+        var page = Math.Max(1, query.Page);
+        var pageSize = Math.Clamp(query.PageSize, 1, 100);
+        var normalizedSearch = query.Search?.Trim();
+        var normalizedRole = string.IsNullOrWhiteSpace(query.Role)
+            ? null
+            : AuthRoles.Supported.First(role =>
+                string.Equals(role, query.Role.Trim(), StringComparison.OrdinalIgnoreCase));
+        var normalizedStatus = query.Status?.Trim();
+
+        var usersQuery = db.Users.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(normalizedSearch))
+            usersQuery = usersQuery.Where(user =>
+                user.Email.Contains(normalizedSearch)
+                || (user.Username != null && user.Username.Contains(normalizedSearch))
+                || user.FullName.Contains(normalizedSearch));
+        if (!string.IsNullOrWhiteSpace(normalizedRole))
+            usersQuery = usersQuery.Where(user => user.Role == normalizedRole);
+        if (!string.IsNullOrWhiteSpace(normalizedStatus)
+            && Enum.TryParse<UserStatus>(normalizedStatus, true, out var status))
+            usersQuery = usersQuery.Where(user => user.Status == status);
+
+        var descending = string.Equals(query.SortOrder, "desc", StringComparison.OrdinalIgnoreCase);
+        usersQuery = query.SortBy.ToLowerInvariant() switch
+        {
+            "fullname" => descending ? usersQuery.OrderByDescending(user => user.FullName) : usersQuery.OrderBy(user => user.FullName),
+            "username" => descending ? usersQuery.OrderByDescending(user => user.Username) : usersQuery.OrderBy(user => user.Username),
+            "role" => descending ? usersQuery.OrderByDescending(user => user.Role) : usersQuery.OrderBy(user => user.Role),
+            "status" => descending ? usersQuery.OrderByDescending(user => user.Status) : usersQuery.OrderBy(user => user.Status),
+            "created" or "createdatutc" => descending ? usersQuery.OrderByDescending(user => user.CreatedAtUtc) : usersQuery.OrderBy(user => user.CreatedAtUtc),
+            _ => descending ? usersQuery.OrderByDescending(user => user.Email) : usersQuery.OrderBy(user => user.Email)
+        };
+
+        var totalCount = await usersQuery.CountAsync(cancellationToken);
+        var users = await usersQuery
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(cancellationToken);
-        return users.Select(ToResponse).ToList();
+        return new AccountListResponse(
+            users.Select(ToResponse).ToList(), page, pageSize, totalCount,
+            (int)Math.Ceiling(totalCount / (double)pageSize),
+            query.SortBy.ToLowerInvariant(), descending ? "desc" : "asc");
     }
 
     public async Task<AccountResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken)
@@ -29,12 +68,11 @@ public sealed class AccountService(
         AccountCreateRequest request,
         CancellationToken cancellationToken)
     {
-        ValidateRequest(request.Email, request.FullName, request.Password, request.Role, request.Status);
+        ValidateRequest(request.Email, request.FullName, request.Password, request.Role, null);
         await EnsureUniqueAsync(request.Email, request.Username, null, cancellationToken);
 
-        var status = ParseStatus(request.Status);
         var user = new User(request.Email, request.FullName, request.Username, null,
-            NormalizeRole(request.Role), request.Phone, status);
+            NormalizeRole(request.Role), request.Phone);
         user.UpdatePasswordHash(passwordHasher.HashPassword(user, request.Password));
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);

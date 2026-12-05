@@ -8,6 +8,8 @@ The flow is Windows development machine -> GitHub -> GitHub Actions -> GHCR -> A
 
 The API can run LiBotDatabaseInitializer during startup. Local development keeps this enabled by default so EF Core migrations and reference-data seeding continue to work. The Azure deployment script forces Database__ApplyMigrations=false, so it does not migrate or seed the existing LiBotDb database. The script does not delete the database or recreate SQL Server.
 
+Before deploying a release that adds a database migration, review and apply that migration to the existing Azure SQL database separately. The authentication session feature requires `docs/database/migrations/add-auth-session.sql` to be applied before login can issue tokens; container startup intentionally does not modify the production schema.
+
 The existing health endpoint is GET /api/health. It is a liveness endpoint and does not query SQL Server. Startup failures are visible in docker logs.
 
 ## Local Docker build

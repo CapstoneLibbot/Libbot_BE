@@ -31,6 +31,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<RobotEntity> Robots => Set<RobotEntity>();
@@ -189,6 +190,17 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Property(x => x.Username).HasMaxLength(450);
             entity.Property(x => x.Email).HasMaxLength(450);
             entity.Property(x => x.Status).HasConversion<string>();
+        });
+
+        modelBuilder.Entity<AuthSession>(entity =>
+        {
+            entity.ToTable("AUTH_SESSION");
+            entity.HasKey(session => session.Id);
+            entity.Property(session => session.Id).HasColumnName("id");
+            entity.HasIndex(session => session.AccountId);
+            entity.HasIndex(session => session.ExpiresAtUtc);
+            entity.HasOne<User>().WithMany().HasForeignKey(session => session.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<AuditLog>(entity =>

@@ -2,6 +2,7 @@ using LiBot.Api.Authentication;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
+using LiBot.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -14,9 +15,38 @@ namespace LiBot.Api.Controllers;
 public sealed class AccountController(IAccountService accounts) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
-        Ok(new BaseResponse<IReadOnlyList<AccountResponse>>(
-            await accounts.GetAllAsync(cancellationToken)));
+    public async Task<ActionResult<BaseResponse<AccountListResponse>>> GetAll(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] string? role = null,
+        [FromQuery] string? status = null,
+        [FromQuery] string sortBy = "email",
+        [FromQuery] string sortOrder = "asc",
+        CancellationToken cancellationToken = default)
+    {
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
+            return BadRequest(BaseResponse<object>.Failure(
+                "page phải lớn hơn hoặc bằng 1 và pageSize phải từ 1 đến 100."));
+        if (!new[] { "email", "fullname", "username", "role", "status", "created", "createdatutc" }
+                .Contains(sortBy.ToLowerInvariant()))
+            return BadRequest(BaseResponse<object>.Failure(
+                "sortBy phải là email, fullName, username, role, status hoặc created."));
+        if (!new[] { "asc", "desc" }.Contains(sortOrder.ToLowerInvariant()))
+            return BadRequest(BaseResponse<object>.Failure("sortOrder phải là asc hoặc desc."));
+        if (!string.IsNullOrWhiteSpace(role) && !AuthRoles.Supported.Contains(
+                role.Trim(), StringComparer.OrdinalIgnoreCase))
+            return BadRequest(BaseResponse<object>.Failure(
+                "role phải là Admin, Librarian, Reader hoặc Robot."));
+        if (!string.IsNullOrWhiteSpace(status) && !Enum.TryParse<UserStatus>(status, true, out _))
+            return BadRequest(BaseResponse<object>.Failure(
+                "status phải là Active, Inactive hoặc Locked."));
+
+        var response = await accounts.GetAllAsync(
+            new AccountQuery(page, pageSize, search, role, status, sortBy, sortOrder),
+            cancellationToken);
+        return Ok(new BaseResponse<AccountListResponse>(response));
+    }
 
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
@@ -28,6 +58,7 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
     }
 
     [HttpPost]
+    [AllowAnonymous]
     public async Task<IActionResult> Create(
         [FromBody] AccountCreateRequest request,
         CancellationToken cancellationToken)
@@ -79,7 +110,7 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
             return Conflict(BaseResponse<object>.Failure("Không thể xóa tài khoản Admin đang đăng nhập."));
 
         return await accounts.DeleteAsync(id, cancellationToken)
-            ? NoContent()
+            ? Ok(BaseResponse<object>.SuccessMessage("Account deleted successfully."))
             : NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản."));
     }
 }

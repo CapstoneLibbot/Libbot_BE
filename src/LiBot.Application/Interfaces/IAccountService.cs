@@ -4,7 +4,7 @@ namespace LiBot.Application.Interfaces;
 
 public interface IAccountService
 {
-    Task<IReadOnlyList<AccountResponse>> GetAllAsync(CancellationToken cancellationToken);
+    Task<AccountListResponse> GetAllAsync(AccountQuery query, CancellationToken cancellationToken);
     Task<AccountResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
     Task<AccountResponse> CreateAsync(AccountCreateRequest request, CancellationToken cancellationToken);
     Task<AccountResponse?> UpdateAsync(Guid id, AccountUpdateRequest request, CancellationToken cancellationToken);
