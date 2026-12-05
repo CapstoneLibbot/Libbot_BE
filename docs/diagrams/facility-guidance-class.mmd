@@ -3,25 +3,48 @@ classDiagram
 direction LR
 
 class FacilityGuidanceController {
-  +Search()
-  +GetFacility()
-  +Start()
-  +SubmitEvent()
-  +GetExecution()
-  +CompleteJob()
+  -service: IFacilityGuidanceService
+  -jobData: IJobDataService
+  -runtimes: IRobotRuntimeService
+  -configuration: IConfiguration
+  +Search(query, matchMode, page, pageSize, mapId)
+  +GetFacility(facilityId)
+  +Start(request)
+  +SubmitEvent(request)
+  +GetExecution(executionId)
+}
+
+class LiBotVoiceTools {
+  -bookGuidance: IBookGuidanceService
+  -facilityGuidance: IFacilityGuidanceService
+  -jobData: IJobDataService
+  -runtimes: IRobotRuntimeService
+  -configuration: IConfiguration
+  -options: IOptions~VoiceToolsOptions~
+  +SearchFacilitiesAsync(query)
+  +StartFacilityGuidanceAsync(facilityId)
 }
 
 class IFacilityGuidanceService {
   <<interface>>
-  +SearchAsync()
-  +GetFacilityAsync()
-  +StartAsync()
-  +SubmitEventAsync()
-  +GetExecutionAsync()
-  +CompleteTaskAsync()
+  +SearchAsync(query, matchMode, page, pageSize, mapId)
+  +GetFacilityAsync(facilityId)
+  +LoadWorkflowAsync()
+  +StartAsync(request, backendBaseUrl)
+  +SubmitEventAsync(request)
+  +GetExecutionAsync(executionId)
 }
 
 class FacilityGuidanceService {
+  -facilities: IFacilityGuidanceRepository
+  -workflowRepository: IGuidanceWorkflowRepository
+  -tcpClient: ILiBotTcpClient
+  -runtimeRegistry: FacilityGuidanceRuntimeRegistry
+  -robotTasks: IRobotTaskRepository
+  -workflowDocuments: IWorkflowDocumentService
+  -jobData: IJobDataService
+  +SearchAsync()
+  +GetFacilityAsync()
   +LoadWorkflowAsync()
   +StartAsync()
   +SubmitEventAsync()
@@ -30,180 +53,211 @@ class FacilityGuidanceService {
 
 class IFacilityGuidanceRepository {
   <<interface>>
-  +SearchAsync()
-  +GetFacilityAsync()
+  +SearchAsync(query, exact, page, pageSize, mapId)
+  +GetAllFacilitiesAsync()
+  +GetFacilityAsync(facilityId)
 }
 
 class FacilityGuidanceRepository {
-  +SearchAsync()
-  +GetFacilityAsync()
+  -db: LiBotDbContext
+  +SearchAsync(query, exact, page, pageSize, mapId)
+  +GetAllFacilitiesAsync()
+  +GetFacilityAsync(facilityId)
 }
 
 class IGuidanceWorkflowRepository {
   <<interface>>
-  +GetActiveWorkflowsAsync()
-  +CreateExecutionAsync()
-  +GetJobAsync()
+  +GetActiveWorkflowsAsync(workflowType)
+  +CreateExecutionAsync(job, jobTask, document, context)
+  +GetJobAsync(jobId)
+  +SaveChangesAsync()
 }
 
 class GuidanceWorkflowRepository {
-  +GetActiveWorkflowsAsync()
-  +CreateExecutionAsync()
-  +GetJobAsync()
-}
-
-class IWorkflowDocumentService {
-  <<interface>>
-  +BuildRobotDocumentAsync()
-}
-
-class ILiBotTcpClient {
-  <<interface>>
-  +SendAsync()
-}
-
-class IRobotRuntimeService {
-  <<interface>>
-  +Get()
-  +ValidateGuidanceStart()
-}
-
-class IJobDataService {
-  <<interface>>
-  +MapExistsAsync()
-  +GetRobotWorkflowDocumentAsync()
+  -db: LiBotDbContext
+  +GetActiveWorkflowsAsync(workflowType)
+  +CreateExecutionAsync(job, jobTask, document, context)
+  +GetJobAsync(jobId)
+  +SaveChangesAsync()
 }
 
 class IRobotTaskRepository {
   <<interface>>
-  +IsSimulationTaskAsync()
+  +IsSimulationTaskAsync(taskId)
+}
+
+class RobotTaskRepository {
+  -db: LiBotDbContext
+  +IsSimulationTaskAsync(taskId)
+}
+
+class IWorkflowDocumentService {
+  <<interface>>
+  +BuildRobotDocumentAsync(workflowId, runtimeId)
+}
+
+class ILiBotTcpClient {
+  <<interface>>
+  +SendAsync(runtimeId, request)
+}
+
+class LiBotTcpClient {
+  -options: LiBotTcpOptions
+  -logger: ILogger
+  +SendAsync(runtimeId, request)
 }
 
 class FacilityGuidanceRuntimeRegistry {
+  -runtimeByExecution: ConcurrentDictionary
   +Register(executionId, runtimeId)
   +TryGetRuntime(executionId)
 }
 
-class LiBotDbContext
+class LiBotDbContext {
+  +Endpoints: DbSet~Endpoint~
+  +Maps: DbSet~LibraryMap~
+  +Floors: DbSet~Floor~
+  +Workflows: DbSet~WorkflowDefinition~
+  +WorkflowTasks: DbSet~WorkflowTask~
+  +TaskSteps: DbSet~TaskStep~
+  +Jobs: DbSet~Job~
+  +JobTasks: DbSet~JobTask~
+  +JobSteps: DbSet~JobStep~
+}
+
+class StartFacilityGuidanceRequest {
+  +Query: string?
+  +RobotId: Guid
+  +BackendBaseUrl: string?
+  +RuntimeId: string?
+  +FacilityId: Guid?
+  +ArmLeaseId: string?
+}
 
 class FacilityGuidanceDetail {
   +FacilityId: Guid
   +Name: string
   +Type: string
+  +Description: string?
+  +Location: FacilityLocation
+  +Actions: IReadOnlyList~string~
 }
 
 class FacilityLocation {
   +MapId: Guid
   +MapName: string
+  +MapWidth: int
+  +MapHeight: int
+  +Endpoint: FacilityGuidanceEndpoint
 }
 
 class FacilityGuidanceEndpoint {
   +EndpointId: Guid
+  +Name: string
   +X: double
   +Y: double
   +Theta: double
 }
 
-class StartFacilityGuidanceRequest {
-  +FacilityId: Guid
-  +RobotId: Guid
-  +RuntimeId: string
-  +Query: string
-}
-
 class FacilityGuidanceLoadedWorkflow {
   +Id: Guid
+  +PrimaryTaskId: Guid
+  +PrimaryTaskSequence: int
+  +PrimaryTaskName: string
   +Type: string
+  +Name: string
   +Steps: IReadOnlyList
 }
 
 class FacilityGuidanceStartResult {
   +JobId: Guid
+  +Workflow: FacilityGuidanceLoadedWorkflow?
+  +Robot: JsonElement
   +IsAccepted: bool
 }
 
-class RobotWorkflowDocument {
-  +WorkflowId: Guid
-  +RuntimeId: string
-  +Tasks: IReadOnlyList
-}
-
-class GuidanceWorkflowSnapshot {
-  +Id: Guid
-  +Type: string
-  +Tasks: IReadOnlyList
-}
-
 class Endpoint {
+  +Id: Guid
   +MapId: Guid
+  +Name: string
   +EndpointType: string
+  +Description: string?
   +PositionX: double
   +PositionY: double
   +Theta: double
+  +IsActive: bool
 }
 
 class LibraryMap {
+  +Id: Guid
   +FloorId: Guid
   +Name: string
+  +Version: string
+  +Width: int
+  +Height: int
+  +Status: MapStatus
 }
 
 class Floor {
+  +Id: Guid
   +Name: string
   +FloorNumber: int
+  +Description: string?
+  +Status: FloorStatus
 }
 
 class Job {
   +Id: Guid
+  +Name: string
+  +Description: string?
   +RobotId: Guid
   +WorkflowId: Guid
   +Status: string
+  +Priority: int
+  +Start()
+  +Complete()
+  +Fail()
 }
 
 class JobTask {
+  +Id: Guid
   +JobId: Guid
   +WorkflowTaskId: Guid
+  +SequenceNo: int
+  +Name: string
+  +Status: string
+  +Description: string?
   +RuntimeId: string
-  +ExecutionId: string
+  +ExecutionId: string?
+  +ExecutionState: string?
+  +InitialContext: string?
 }
 
-FacilityGuidanceController ..> IFacilityGuidanceService
-FacilityGuidanceController ..> IRobotRuntimeService
-FacilityGuidanceController ..> IJobDataService
-
+FacilityGuidanceController ..> IFacilityGuidanceService : calls
+LiBotVoiceTools ..> IFacilityGuidanceService : calls
 FacilityGuidanceService ..|> IFacilityGuidanceService
 FacilityGuidanceService ..> IFacilityGuidanceRepository
 FacilityGuidanceService ..> IGuidanceWorkflowRepository
 FacilityGuidanceService ..> IWorkflowDocumentService
 FacilityGuidanceService ..> ILiBotTcpClient
-FacilityGuidanceService ..> IJobDataService
-FacilityGuidanceService ..> IRobotTaskRepository
 FacilityGuidanceService ..> FacilityGuidanceRuntimeRegistry
-
-FacilityGuidanceRepository ..|> IFacilityGuidanceRepository
-FacilityGuidanceRepository ..> LiBotDbContext
-GuidanceWorkflowRepository ..|> IGuidanceWorkflowRepository
-GuidanceWorkflowRepository ..> LiBotDbContext
-
-FacilityGuidanceRepository ..> Endpoint : searches active WAYPOINTs
-FacilityGuidanceRepository ..> LibraryMap : joins map
-FacilityGuidanceRepository ..> Floor : joins floor
-Endpoint --> LibraryMap : MapId
-LibraryMap --> Floor : FloorId
-FacilityGuidanceRepository ..> FacilityGuidanceDetail : returns
-FacilityGuidanceDetail *-- FacilityLocation
-FacilityLocation *-- FacilityGuidanceEndpoint
-
+FacilityGuidanceService ..> IRobotTaskRepository
 FacilityGuidanceController ..> StartFacilityGuidanceRequest : receives
 FacilityGuidanceService ..> StartFacilityGuidanceRequest : accepts
-IFacilityGuidanceService ..> FacilityGuidanceDetail : returns
-FacilityGuidanceService ..> FacilityGuidanceLoadedWorkflow : loads
 FacilityGuidanceService ..> FacilityGuidanceStartResult : returns
-IGuidanceWorkflowRepository ..> GuidanceWorkflowSnapshot : loads
-IWorkflowDocumentService ..> RobotWorkflowDocument : builds
-IGuidanceWorkflowRepository ..> RobotWorkflowDocument : persists execution
+FacilityGuidanceRepository ..|> IFacilityGuidanceRepository
+GuidanceWorkflowRepository ..|> IGuidanceWorkflowRepository
+RobotTaskRepository ..|> IRobotTaskRepository
+LiBotTcpClient ..|> ILiBotTcpClient
+FacilityGuidanceRepository ..> LiBotDbContext
+GuidanceWorkflowRepository ..> LiBotDbContext
+RobotTaskRepository ..> LiBotDbContext
+FacilityGuidanceRepository ..> Endpoint : active WAYPOINT
+Endpoint "0..*" --> "1" LibraryMap : MapId
+LibraryMap "0..*" --> "1" Floor : FloorId
+FacilityGuidanceRepository ..> FacilityGuidanceDetail : maps
+FacilityGuidanceDetail *-- FacilityLocation
+FacilityLocation *-- FacilityGuidanceEndpoint
+FacilityGuidanceStartResult *-- FacilityGuidanceLoadedWorkflow
 IGuidanceWorkflowRepository ..> Job : creates
-Job "1" *-- "1..*" JobTask : contains
-
-classDef mono fill:#ffffff,stroke:#000000,color:#000000;
-class FacilityGuidanceController,IFacilityGuidanceService,FacilityGuidanceService,IFacilityGuidanceRepository,FacilityGuidanceRepository,IGuidanceWorkflowRepository,GuidanceWorkflowRepository,IWorkflowDocumentService,ILiBotTcpClient,IRobotRuntimeService,IJobDataService,IRobotTaskRepository,FacilityGuidanceRuntimeRegistry,LiBotDbContext,FacilityGuidanceDetail,FacilityLocation,FacilityGuidanceEndpoint,StartFacilityGuidanceRequest,FacilityGuidanceLoadedWorkflow,FacilityGuidanceStartResult,RobotWorkflowDocument,GuidanceWorkflowSnapshot,Endpoint,LibraryMap,Floor,Job,JobTask mono
-linkStyle default stroke:#000000,stroke-width:1px;
+Job "1" *-- "1..*" JobTask

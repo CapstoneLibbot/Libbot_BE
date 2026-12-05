@@ -1,0 +1,126 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff"}}}%%
+classDiagram
+direction LR
+
+class WorkflowController {
+  -workflows: IWorkflowManagementService
+  -documents: IWorkflowDocumentService
+  +Delete(id)
+}
+
+class IWorkflowManagementService {
+  <<interface>>
+  +DeleteAsync(id)
+}
+
+class WorkflowManagementService {
+  -repository: IWorkflowRepository
+  -documents: IWorkflowDocumentService
+  +DeleteAsync(id)
+}
+
+class IWorkflowRepository {
+  <<interface>>
+  +GetByIdAsync(id, tracking)
+  +DeleteAsync(id)
+}
+
+class WorkflowRepository {
+  -db: LiBotDbContext
+  +GetByIdAsync(id, tracking)
+  +DeleteAsync(id)
+}
+
+class IWorkflowDocumentService {
+  <<interface>>
+  +BuildRobotDocumentAsync(workflowId, runtimeId)
+  +ValidateTasks(tasks)
+}
+
+class LiBotDbContext {
+  +Workflows: DbSet~WorkflowDefinition~
+  +WorkflowTasks: DbSet~WorkflowTask~
+  +TaskSteps: DbSet~TaskStep~
+  +JobSteps: DbSet~JobStep~
+}
+
+class WorkflowAggregate {
+  +Workflow: WorkflowDefinition
+  +Tasks: IReadOnlyList~WorkflowTask~
+  +Steps: IReadOnlyDictionary
+}
+
+class WorkflowDefinition {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+  +Type: string
+  +Status: WorkflowStatus
+  +IsActive: bool
+}
+
+class WorkflowTask {
+  +Id: Guid
+  +WorkflowId: Guid
+  +SequenceNumber: int
+  +Name: string
+  +Description: string?
+}
+
+class TaskStep {
+  +Id: Guid
+  +WorkflowTaskId: Guid
+  +SequenceNo: int
+  +StepType: string
+  +Configuration: string
+  +Description: string?
+}
+
+class JobStep {
+  +Id: Guid
+  +JobTaskId: Guid
+  +TaskStepId: Guid
+  +Sequence: int
+  +StepType: string
+  +Status: string
+  +Configuration: string
+}
+
+class WorkflowOperationResult {
+  +Status: WorkflowOperationStatus
+  +Value: bool?
+  +Message: string?
+}
+
+class WorkflowOperationStatus {
+  <<enumeration>>
+  Success
+  NotFound
+  Conflict
+  Invalid
+}
+
+WorkflowController ..> IWorkflowManagementService : calls
+WorkflowController ..> IWorkflowDocumentService : uses for other endpoints
+IWorkflowManagementService ..> WorkflowOperationResult : returns
+WorkflowManagementService ..|> IWorkflowManagementService
+WorkflowManagementService ..> IWorkflowRepository : checks and deletes
+WorkflowManagementService ..> IWorkflowDocumentService : uses for other operations
+WorkflowManagementService ..> WorkflowOperationResult : returns
+WorkflowRepository ..|> IWorkflowRepository
+WorkflowRepository ..> LiBotDbContext
+WorkflowRepository ..> WorkflowAggregate : loads for deletion check
+WorkflowRepository ..> JobStep : checks execution history
+WorkflowRepository ..> WorkflowTask : removes
+WorkflowRepository ..> WorkflowDefinition : removes
+WorkflowAggregate ..> WorkflowDefinition
+WorkflowAggregate ..> WorkflowTask
+WorkflowAggregate ..> TaskStep
+WorkflowDefinition "1" --> "0..*" WorkflowTask : WorkflowId
+WorkflowTask "1" --> "0..*" TaskStep : WorkflowTaskId
+JobStep "0..*" --> "1" TaskStep : TaskStepId
+WorkflowOperationResult ..> WorkflowOperationStatus : status
+LiBotDbContext ..> WorkflowDefinition
+LiBotDbContext ..> WorkflowTask
+LiBotDbContext ..> TaskStep
+LiBotDbContext ..> JobStep

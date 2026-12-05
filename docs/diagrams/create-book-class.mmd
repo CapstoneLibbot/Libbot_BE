@@ -1,0 +1,124 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff"}}}%%
+classDiagram
+direction LR
+
+class BookController {
+  -bookService: IBookService
+  +CreateBook(request)
+}
+
+class IBookService {
+  <<interface>>
+  +CreateAsync(request)
+}
+
+class BookService {
+  -repository: IBookRepository
+  +CreateAsync(request)
+  -ValidateRequiredFields(request)
+  -ValidateReferencesAsync(categoryId)
+}
+
+class IBookRepository {
+  <<interface>>
+  +CategoryExistsAsync(categoryId)
+  +IsbnExistsAsync(isbn, excludingBookId)
+  +CreateAsync(request)
+  +GetByIdAsync(id, expand)
+}
+
+class BookRepository {
+  -db: LiBotDbContext
+  +CategoryExistsAsync(categoryId)
+  +IsbnExistsAsync(isbn, excludingBookId)
+  +CreateAsync(request)
+  +GetByIdAsync(id, expand)
+}
+
+class LiBotDbContext {
+  +Books: DbSet~Book~
+  +BookCategories: DbSet~BookCategory~
+}
+
+class BookWriteRequest {
+  +CategoryId: Guid?
+  +Isbn: string
+  +Title: string
+  +Author: string
+  +Publisher: string?
+  +PublicationYear: int?
+  +Image: string?
+  +Description: string?
+}
+
+class Book {
+  +Id: Guid
+  +CategoryId: Guid?
+  +Isbn: string
+  +Title: string
+  +Author: string
+  +Publisher: string?
+  +PublicationYear: int?
+  +Image: string?
+  +Description: string?
+  +Book(isbn, title, author, categoryId, publisher, publicationYear, image, description)
+}
+
+class BookCategory {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+}
+
+class BookResponse {
+  +Id: Guid
+  +CategoryId: Guid?
+  +Isbn: string
+  +Title: string
+  +Author: string
+  +Publisher: string?
+  +PublicationYear: int?
+  +Image: string?
+  +Description: string?
+  +Category: BookCategoryResponse?
+  +Items: IReadOnlyList~BookItemResponse~?
+}
+
+class BookCategoryResponse {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+}
+
+class BookItemResponse {
+  +Id: Guid
+  +Barcode: string
+  +ExpectedShelfLevelId: Guid?
+  +CurrentShelfLevelId: Guid?
+  +LastInventoryAtUtc: DateTime?
+  +Status: string
+}
+
+class BaseResponse {
+  +Success: bool
+  +Message: string?
+  +Data: T?
+}
+
+BookController ..> IBookService : calls
+BookController ..> BookWriteRequest : receives
+BookController ..> BaseResponse : returns 201 response
+IBookService ..> BookResponse : returns
+BookService ..|> IBookService
+BookService ..> IBookRepository : validates and creates
+BookService ..> BookWriteRequest : validates fields
+BookRepository ..|> IBookRepository
+BookRepository ..> LiBotDbContext
+BookRepository ..> Book : creates
+BookRepository ..> BookCategory : validates category
+BookRepository ..> BookResponse : returns saved book
+BookRepository ..> BookWriteRequest : reads fields
+Book "0..*" --> "0..1" BookCategory : CategoryId
+BaseResponse ..> BookResponse : Data
+LiBotDbContext ..> Book
+LiBotDbContext ..> BookCategory

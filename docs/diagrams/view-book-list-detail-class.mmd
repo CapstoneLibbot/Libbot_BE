@@ -1,0 +1,147 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff"}}}%%
+classDiagram
+direction LR
+
+class BookController {
+  -bookService: IBookService
+  +GetBooks(page, pageSize, search, categoryId, sortBy, sortOrder, expand)
+  +GetBookById(id, expand)
+}
+
+class IBookService {
+  <<interface>>
+  +GetAllAsync(query)
+  +GetByIdAsync(id, expand)
+}
+
+class BookService {
+  -repository: IBookRepository
+  +GetAllAsync(query)
+  +GetByIdAsync(id, expand)
+}
+
+class IBookRepository {
+  <<interface>>
+  +SearchAsync(query)
+  +GetByIdAsync(id, expand)
+}
+
+class BookRepository {
+  -db: LiBotDbContext
+  +SearchAsync(query)
+  +GetByIdAsync(id, expand)
+  -ProjectAsync(books, expand)
+}
+
+class LiBotDbContext {
+  +Books: DbSet~Book~
+  +BookCategories: DbSet~BookCategory~
+  +BookItems: DbSet~BookItem~
+}
+
+class BookQuery {
+  +Page: int
+  +PageSize: int
+  +Search: string?
+  +CategoryId: Guid?
+  +SortBy: string
+  +SortOrder: string
+  +Expand: string?
+}
+
+class BookListResponse {
+  +Items: IReadOnlyList~BookResponse~
+  +Page: int
+  +PageSize: int
+  +TotalCount: int
+  +TotalPages: int
+  +SortBy: string
+  +SortOrder: string
+}
+
+class BookResponse {
+  +Id: Guid
+  +CategoryId: Guid?
+  +Isbn: string
+  +Title: string
+  +Author: string
+  +Publisher: string?
+  +PublicationYear: int?
+  +Image: string?
+  +Description: string?
+  +Category: BookCategoryResponse?
+  +Items: IReadOnlyList~BookItemResponse~?
+}
+
+class BookCategoryResponse {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+}
+
+class BookItemResponse {
+  +Id: Guid
+  +Barcode: string
+  +ExpectedShelfLevelId: Guid?
+  +CurrentShelfLevelId: Guid?
+  +LastInventoryAtUtc: DateTime?
+  +Status: string
+}
+
+class BaseResponse {
+  +Success: bool
+  +Message: string?
+  +Data: T?
+}
+
+class Book {
+  +Id: Guid
+  +CategoryId: Guid?
+  +Isbn: string
+  +Title: string
+  +Author: string
+  +Publisher: string?
+  +PublicationYear: int?
+  +Image: string?
+  +Description: string?
+}
+
+class BookCategory {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+}
+
+class BookItem {
+  +Id: Guid
+  +BookId: Guid
+  +Barcode: string
+  +ExpectedShelfLevelId: Guid?
+  +CurrentShelfLevelId: Guid?
+  +LastInventoryAtUtc: DateTime?
+  +Status: BookItemStatus
+}
+
+BookController ..> IBookService : calls
+BookController ..> BookQuery : builds
+BookController ..> BaseResponse : wraps responses
+IBookService ..> BookListResponse : returns
+IBookService ..> BookResponse : returns
+BookService ..|> IBookService
+BookService ..> IBookRepository : queries
+BookService ..> BookQuery : normalizes
+BookService ..> BookListResponse : builds
+BookRepository ..|> IBookRepository
+BookRepository ..> LiBotDbContext
+BookRepository ..> Book : searches and loads
+BookRepository ..> BookResponse : projects
+BookRepository ..> BookCategory : expands category
+BookRepository ..> BookItem : expands items
+BookListResponse "1" *-- "0..*" BookResponse : Items
+BookResponse "1" o-- "0..1" BookCategoryResponse : Category
+BookResponse "1" o-- "0..*" BookItemResponse : Items
+Book "0..*" --> "0..1" BookCategory : CategoryId
+Book "1" --> "0..*" BookItem : BookId
+LiBotDbContext ..> Book
+LiBotDbContext ..> BookCategory
+LiBotDbContext ..> BookItem

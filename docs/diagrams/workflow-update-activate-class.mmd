@@ -1,0 +1,168 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff"}}}%%
+classDiagram
+direction LR
+
+class WorkflowController {
+  -workflows: IWorkflowManagementService
+  -documents: IWorkflowDocumentService
+  +Update(id, request)
+  +Activate(id)
+}
+
+class IWorkflowManagementService {
+  <<interface>>
+  +UpdateAsync(id, request)
+  +ActivateAsync(id)
+}
+
+class WorkflowManagementService {
+  -repository: IWorkflowRepository
+  -documents: IWorkflowDocumentService
+  +UpdateAsync(id, request)
+  +ActivateAsync(id)
+}
+
+class WorkflowWriteRequest {
+  +Name: string
+  +Description: string?
+  +Type: string?
+  +IsActive: bool?
+  +Tasks: IReadOnlyList
+}
+
+class WorkflowTaskWriteRequest {
+  +Sequence: int
+  +Name: string
+  +Description: string?
+  +Steps: IReadOnlyList
+}
+
+class WorkflowStepWriteRequest {
+  +Sequence: int
+  +Type: string
+  +Name: string?
+  +Configuration: JsonElement?
+  +Id: string?
+  +Description: string?
+}
+
+class WorkflowResponse {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+  +Type: string
+  +IsActive: bool
+  +Tasks: IReadOnlyList
+  +Steps: IReadOnlyList
+}
+
+class WorkflowOperationResult {
+  +Status: WorkflowOperationStatus
+  +Value: T?
+  +Message: string?
+}
+
+class WorkflowOperationStatus {
+  <<enumeration>>
+  Success
+  NotFound
+  Conflict
+  Invalid
+}
+
+class IWorkflowRepository {
+  <<interface>>
+  +GetByIdAsync(id, tracking)
+  +UpdateAsync(workflow, tasks)
+  +ActivateAsync(id)
+}
+
+class WorkflowRepository {
+  -db: LiBotDbContext
+  +GetByIdAsync(id, tracking)
+  +UpdateAsync(workflow, tasks)
+  +ActivateAsync(id)
+}
+
+class IWorkflowDocumentService {
+  <<interface>>
+  +ValidateTasks(tasks)
+}
+
+class LiBotDbContext {
+  +Workflows: DbSet~WorkflowDefinition~
+  +WorkflowTasks: DbSet~WorkflowTask~
+  +TaskSteps: DbSet~TaskStep~
+}
+
+class WorkflowAggregate {
+  +Workflow: WorkflowDefinition
+  +Tasks: IReadOnlyList~WorkflowTask~
+  +Steps: IReadOnlyDictionary
+}
+
+class WorkflowDefinition {
+  +Id: Guid
+  +Name: string
+  +Description: string?
+  +Type: string
+  +Status: WorkflowStatus
+  +Update(name, description)
+  +SetType(type)
+  +SetActive(isActive)
+  +SetStatus(status)
+}
+
+class WorkflowTask {
+  +Id: Guid
+  +WorkflowId: Guid
+  +SequenceNumber: int
+  +Name: string
+  +Description: string?
+  +Update(sequence, name, description)
+}
+
+class TaskStep {
+  +Id: Guid
+  +WorkflowTaskId: Guid
+  +SequenceNo: int
+  +StepType: string
+  +Configuration: string
+  +Description: string?
+  +Update(stepType, configuration, description)
+}
+
+class WorkflowStatus {
+  <<enumeration>>
+  Draft
+  Active
+  Inactive
+}
+
+WorkflowController ..> IWorkflowManagementService : calls
+WorkflowController ..> WorkflowWriteRequest : receives
+WorkflowController ..> WorkflowResponse : returns
+WorkflowManagementService ..|> IWorkflowManagementService
+WorkflowManagementService ..> IWorkflowRepository : persists
+WorkflowManagementService ..> IWorkflowDocumentService : validates update
+WorkflowManagementService ..> WorkflowOperationResult : returns
+WorkflowRepository ..|> IWorkflowRepository
+WorkflowRepository ..> LiBotDbContext
+WorkflowRepository ..> WorkflowAggregate : loads
+WorkflowWriteRequest "1" *-- "1..*" WorkflowTaskWriteRequest : tasks
+WorkflowTaskWriteRequest "1" *-- "1..*" WorkflowStepWriteRequest : steps
+WorkflowOperationResult ..> WorkflowResponse : value
+WorkflowOperationResult ..> WorkflowOperationStatus : status
+WorkflowAggregate ..> WorkflowDefinition
+WorkflowAggregate ..> WorkflowTask
+WorkflowAggregate ..> TaskStep
+WorkflowDefinition "1" --> "0..*" WorkflowTask : WorkflowId
+WorkflowTask "1" --> "0..*" TaskStep : WorkflowTaskId
+WorkflowDefinition ..> WorkflowStatus
+LiBotDbContext ..> WorkflowDefinition
+LiBotDbContext ..> WorkflowTask
+LiBotDbContext ..> TaskStep
+
+classDef mono fill:#ffffff,stroke:#000000,color:#000000;
+class WorkflowController,IWorkflowManagementService,WorkflowManagementService,WorkflowWriteRequest,WorkflowTaskWriteRequest,WorkflowStepWriteRequest,WorkflowResponse,WorkflowOperationResult,WorkflowOperationStatus,IWorkflowRepository,WorkflowRepository,IWorkflowDocumentService,LiBotDbContext,WorkflowAggregate,WorkflowDefinition,WorkflowTask,TaskStep,WorkflowStatus mono
+linkStyle default stroke:#000000,stroke-width:1px;

@@ -1,0 +1,28 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Reader
+participant App as Reader App
+participant API as BookController
+participant Service as BookService
+participant Repo as BookRepository
+participant DB as LiBotDbContext
+
+Reader->>+App: Open book list and set filters
+App->>+API: GET /api/books with query parameters
+API->>API: Validate parameters and build BookQuery
+API->>+Service: GetAllAsync(query)
+Service->>Service: Normalize page and pageSize
+Service->>+Repo: SearchAsync(query)
+Repo->>+DB: Count filtered books
+DB-->>-Repo: Total count
+Repo->>+DB: Load sorted page and requested details
+DB-->>-Repo: Book entities and requested details
+Repo->>Repo: Project to BookResponse items
+Repo-->>-Service: Items and totalCount
+Service->>Service: Build paged BookListResponse
+Service-->>-API: BookListResponse
+API->>API: Wrap in BaseResponse
+API-->>App: 200 OK with book list
+App-->>Reader: Display list and page information
+deactivate API
+deactivate App

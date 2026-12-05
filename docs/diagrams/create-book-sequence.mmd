@@ -1,0 +1,30 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Librarian
+participant App as Library Admin UI
+participant API as BookController
+participant Service as BookService
+participant Repo as BookRepository
+participant DB as LiBotDbContext
+
+Librarian->>+App: Enter book details and save
+App->>+API: POST /api/books with BookWriteRequest
+API->>+Service: CreateAsync(request)
+Service->>Service: Validate required fields
+Service->>+Repo: Check category and ISBN, then create
+Repo->>+DB: Validate references and ISBN, save book
+DB-->>-Repo: Created book or validation error
+Repo-->>-Service: BookResponse or error
+alt Creation rejected
+    Service-->>API: Validation, category, or ISBN error
+    API-->>App: 400, 404, or 409
+    App-->>Librarian: Show creation error
+else Book created
+    Service-->>API: BookResponse
+    API->>API: Build response and Location URL
+    API-->>App: 201 Created
+    App-->>Librarian: Show created book
+end
+deactivate Service
+deactivate API
+deactivate App
