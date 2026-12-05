@@ -1,17 +1,17 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
 using LiBot.Api.Authentication;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
-using System.ComponentModel.DataAnnotations;
-using System.Data.Common;
-using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -72,14 +72,11 @@ public sealed class AuthenticationController(
         }
 
         var user = result.User!;
-
         var jwt = options.Value;
         var now = DateTime.UtcNow;
         var expires = now.AddMinutes(jwt.ExpirationMinutes);
-        var sessionId = Guid.NewGuid();
         var claims = new[]
         {
-            new Claim(JwtRegisteredClaimNames.Jti, sessionId.ToString()),
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Name, user.Username ?? user.Email),
@@ -97,26 +94,6 @@ public sealed class AuthenticationController(
             notBefore: now,
             expires: expires,
             signingCredentials: credentials);
-
-        try
-        {
-            await authentication.CreateSessionAsync(sessionId, user.Id, expires, cancellationToken);
-        }
-        catch (DbException)
-        {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                BaseResponse<object>.Failure("Không thể lưu phiên đăng nhập. Kiểm tra kết nối database và migration AUTH_SESSION."));
-        }
-        catch (DbUpdateException)
-        {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                BaseResponse<object>.Failure("Không thể lưu phiên đăng nhập. Kiểm tra kết nối database và migration AUTH_SESSION."));
-        }
-        catch (TimeoutException)
-        {
-            return StatusCode(StatusCodes.Status504GatewayTimeout,
-                BaseResponse<object>.Failure("Lưu phiên đăng nhập quá thời gian chờ cơ sở dữ liệu."));
-        }
 
         return Ok(new BaseResponse<object>(new
         {
@@ -147,14 +124,6 @@ public sealed class AuthenticationController(
 
     [Authorize]
     [HttpPost("logout")]
-    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
-    {
-        if (!Guid.TryParse(User.FindFirstValue(JwtRegisteredClaimNames.Jti), out var sessionId)
-            || !Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId))
-            return Unauthorized(BaseResponse<object>.Failure("Token session is invalid."));
-
-        await authentication.RevokeSessionAsync(sessionId, accountId, cancellationToken);
-        return Ok(BaseResponse<object>.SuccessMessage(
-            "Logged out. The token session was revoked."));
-    }
+    public IActionResult Logout() => Ok(BaseResponse<object>.SuccessMessage(
+        "Đã đăng xuất. Hãy xóa access token ở client."));
 }

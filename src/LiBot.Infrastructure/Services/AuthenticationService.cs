@@ -11,40 +11,6 @@ public sealed class AuthenticationService(
     LiBotDbContext db,
     IPasswordHasher<User> passwordHasher) : IAuthenticationService
 {
-    public async Task CreateSessionAsync(
-        Guid sessionId,
-        Guid accountId,
-        DateTime expiresAtUtc,
-        CancellationToken cancellationToken)
-    {
-        db.AuthSessions.Add(new AuthSession(sessionId, accountId, DateTime.UtcNow, expiresAtUtc));
-        await db.SaveChangesAsync(cancellationToken);
-    }
-
-    public Task<bool> IsSessionValidAsync(
-        Guid sessionId,
-        Guid accountId,
-        CancellationToken cancellationToken) => db.AuthSessions.AsNoTracking().AnyAsync(session =>
-            session.Id == sessionId
-            && session.AccountId == accountId
-            && session.RevokedAtUtc == null
-            && session.ExpiresAtUtc > DateTime.UtcNow
-            && db.Users.Any(user => user.Id == accountId && user.Status == UserStatus.Active),
-            cancellationToken);
-
-    public async Task<bool> RevokeSessionAsync(
-        Guid sessionId,
-        Guid accountId,
-        CancellationToken cancellationToken)
-    {
-        var session = await db.AuthSessions.FirstOrDefaultAsync(item =>
-            item.Id == sessionId && item.AccountId == accountId, cancellationToken);
-        if (session is null || session.RevokedAtUtc is not null) return false;
-        session.Revoke(DateTime.UtcNow);
-        await db.SaveChangesAsync(cancellationToken);
-        return true;
-    }
-
     public async Task<AuthenticationResult> AuthenticateAsync(
         string emailOrUsername,
         string password,

@@ -37,7 +37,7 @@ POST /api/auth/logout
 Authorization: Bearer <access-token>
 ```
 
-The API records each JWT session ID, account ID, creation time, expiration time, and revocation time in `AUTH_SESSION`; it does not store the raw token. Every authenticated request checks the JWT signature, issuer, audience, expiration, database session, and active account. Expired or revoked sessions are rejected, and logout revokes the current session.
+JWT access tokens are not stored in the database. The API validates the signature, issuer, audience, and expiration on each request. When a token expires, the user must log in again. Logout is client-side: remove the access token from the client.
 
 ### Account administration
 

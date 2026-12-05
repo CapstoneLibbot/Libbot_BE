@@ -6,7 +6,6 @@ using LiBot.Api.Composition;
 using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
-using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
@@ -19,7 +18,6 @@ using ModelContextProtocol.AspNetCore;
 using System.Security.Cryptography;
 using System.Text;
 using System.Security.Claims;
-using System.IdentityModel.Tokens.Jwt;
 
 var dotEnvSettings = DotEnvLoader.Load();
 
@@ -49,27 +47,6 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ClockSkew = TimeSpan.Zero,
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = ClaimTypes.Name
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnTokenValidated = async context =>
-            {
-                var sessionIdValue = context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Jti);
-                var accountIdValue = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
-                    ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
-                if (!Guid.TryParse(sessionIdValue, out var sessionId)
-                    || !Guid.TryParse(accountIdValue, out var accountId))
-                {
-                    context.Fail("Token session information is invalid.");
-                    return;
-                }
-
-                var authentication = context.HttpContext.RequestServices
-                    .GetRequiredService<IAuthenticationService>();
-                if (!await authentication.IsSessionValidAsync(
-                        sessionId, accountId, context.HttpContext.RequestAborted))
-                    context.Fail("Token session has expired, been revoked, or is inactive.");
-            }
         };
     });
 builder.Services.AddAuthorization(options =>
