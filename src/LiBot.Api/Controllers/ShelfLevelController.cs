@@ -1,11 +1,14 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.ShelfLevel;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/shelf-levels")]
 public sealed class ShelfLevelController(IShelfService shelves) : ControllerBase
 {

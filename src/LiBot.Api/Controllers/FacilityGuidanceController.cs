@@ -3,12 +3,15 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.FacilityGuidance;
 using LiBot.Application.Robot;
 using LiBot.Contracts.Workflow;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Tìm địa điểm trong thư viện và cung cấp luồng robot hướng dẫn người dùng đến đó.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryRead)]
 [Route("api/facility-guidance")]
 public sealed class FacilityGuidanceController(
     IFacilityGuidanceService service,

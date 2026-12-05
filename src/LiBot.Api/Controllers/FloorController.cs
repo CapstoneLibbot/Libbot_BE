@@ -1,11 +1,14 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Floor;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/floors")]
 public class FloorController : ControllerBase
 {

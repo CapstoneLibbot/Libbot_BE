@@ -14,6 +14,8 @@ New patrol and inventory evidence images share the configured `PatrolEvidenceSto
 
 The existing health endpoint is GET /api/health. It is a liveness endpoint and does not query SQL Server. Startup failures are visible in docker logs.
 
+Before deploying a release that adds a database migration, review and apply that migration to the existing Azure SQL database separately. JWT sessions require `docs/database/migrations/add-auth-session.sql` to be applied before login can issue tokens; container startup intentionally does not modify the production schema.
+
 ## Local Docker build
 
 Run in Windows PowerShell from the repository root:

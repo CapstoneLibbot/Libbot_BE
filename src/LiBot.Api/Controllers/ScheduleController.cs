@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý lịch chạy workflow.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/workflows/schedules")]
 public class ScheduleController(IScheduleService schedules) : ControllerBase
 {

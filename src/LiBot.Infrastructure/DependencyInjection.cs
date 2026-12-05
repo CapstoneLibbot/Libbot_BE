@@ -14,6 +14,7 @@ using LiBot.Infrastructure.Workflow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.AspNetCore.Identity;
 
 namespace LiBot.Infrastructure;
 
@@ -25,6 +26,9 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException("Connection string 'LiBot' was not configured.");
 
         services.AddDbContext<LiBotDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddScoped<IPasswordHasher<LiBot.Domain.Identity.User>, PasswordHasher<LiBot.Domain.Identity.User>>();
+        services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IAccountService, AccountService>();
         services.AddScoped(typeof(IGenericRepository<>), typeof(EfGenericRepository<>));
         services.AddScoped(typeof(ILibraryResourceRepository<>), typeof(EfLibraryResourceRepository<>));
         services.AddScoped<IAisleRepository, AisleRepository>();

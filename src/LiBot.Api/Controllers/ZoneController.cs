@@ -5,11 +5,14 @@ using LiBot.Domain.Library;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>CRUD zones and keep the active robot navigation filters in sync.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/zones")]
 public sealed class ZoneController(
     ILibraryResourceService<Zone, ZoneDto> service,

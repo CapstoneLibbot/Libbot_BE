@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
@@ -9,6 +10,7 @@ public class HealthController : ControllerBase
 {
     /// <summary>Trả trạng thái service và thời điểm phản hồi.</summary>
     [HttpGet]
+    [AllowAnonymous]
     public IActionResult Get()
     {
         return Ok(new

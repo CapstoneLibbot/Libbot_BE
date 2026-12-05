@@ -2,11 +2,14 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 
 namespace LiBot.Api.Controllers;
 
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/shelves")]
 public sealed class ShelfController(
     ILibraryResourceService<Shelf, ShelfDto> service,

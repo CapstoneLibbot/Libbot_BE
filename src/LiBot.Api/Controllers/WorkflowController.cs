@@ -2,12 +2,15 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý workflow và xuất cấu hình workflow cho runtime robot.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/workflows")]
 public class WorkflowController(
     IWorkflowManagementService workflows,

@@ -1,11 +1,14 @@
 using LiBot.Application.BookLending.Models;
 using LiBot.Application.BookLending.Ports;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>HTTP adapter for book loan and return workflows.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/book-loans")]
 public sealed class BookLendingController(IBookLendingService bookLending) : ControllerBase
 {

@@ -3,12 +3,15 @@ using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Contracts.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Infrastructure.Workflow;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Tìm kiếm sách, xem vị trí bản sách và chạy quy trình hướng dẫn người đọc.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryRead)]
 [Route("api/book-guidance")]
 public sealed class BookGuidanceController(
     IBookGuidanceService service,
