@@ -12,8 +12,10 @@ public class ScheduleController(IScheduleService schedules) : ControllerBase
 {
     /// <summary>Lấy toàn bộ lịch chạy workflow.</summary>
     [HttpGet]
-    public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
-        Ok(await schedules.GetAllAsync(cancellationToken));
+    public async Task<IActionResult> GetAll(
+        [FromQuery] Guid? workflowId,
+        CancellationToken cancellationToken) =>
+        Ok(await schedules.GetAllAsync(workflowId, cancellationToken));
 
     /// <summary>Lấy chi tiết lịch chạy theo ID.</summary>
     [HttpGet("{id:guid}")]

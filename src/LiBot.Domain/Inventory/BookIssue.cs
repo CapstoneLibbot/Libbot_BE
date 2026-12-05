@@ -31,4 +31,10 @@ public sealed class BookIssue : Entity
         Status = status.Trim();
         SetUpdated();
     }
+
+    public void UpdateNote(string? note)
+    {
+        Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        SetUpdated();
+    }
 }

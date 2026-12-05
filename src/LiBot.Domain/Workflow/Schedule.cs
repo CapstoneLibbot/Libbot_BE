@@ -31,6 +31,8 @@ public class Schedule : Entity
             throw new ArgumentException("Schedule name is required.", nameof(name));
         if (string.IsNullOrWhiteSpace(scheduleType))
             throw new ArgumentException("Schedule type is required.", nameof(scheduleType));
+        if (workflowId == Guid.Empty)
+            throw new ArgumentException("Workflow id is required.", nameof(workflowId));
         if (endDate < startDate)
             throw new ArgumentException("End date cannot precede start date.", nameof(endDate));
 

@@ -6,10 +6,12 @@ namespace LiBot.Application.BookLending.Ports;
 /// <summary>Persistence boundary for the book lending use cases.</summary>
 public interface IBookLendingRepository
 {
-    Task<IReadOnlyList<BookIssue>> GetIssuesAsync(string? status, CancellationToken cancellationToken);
-    Task<IReadOnlyList<BookIssue>> GetReturnReceiptsAsync(CancellationToken cancellationToken);
-    Task<BookIssue?> GetIssueAsync(Guid id, CancellationToken cancellationToken);
-    Task<BookIssue?> GetIssueForUpdateAsync(Guid id, CancellationToken cancellationToken);
+    Task<(IReadOnlyList<BookIssue> Items, int TotalCount)> GetLoansAsync(
+        string? status, int page, int pageSize, CancellationToken cancellationToken);
+    Task<(IReadOnlyList<BookIssue> Items, int TotalCount)> GetReturnReceiptsAsync(
+        int page, int pageSize, CancellationToken cancellationToken);
+    Task<BookIssue?> GetLoanAsync(Guid id, CancellationToken cancellationToken);
+    Task<BookIssue?> GetLoanForUpdateAsync(Guid id, CancellationToken cancellationToken);
     Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(Guid issueId, CancellationToken cancellationToken);
     Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(
         IReadOnlyCollection<Guid> issueIds,
