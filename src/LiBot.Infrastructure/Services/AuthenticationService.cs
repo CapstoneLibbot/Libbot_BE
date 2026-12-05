@@ -45,28 +45,32 @@ public sealed class AuthenticationService(
         return true;
     }
 
-    public async Task<AuthenticatedUser?> AuthenticateAsync(
+    public async Task<AuthenticationResult> AuthenticateAsync(
         string emailOrUsername,
         string password,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(emailOrUsername) || string.IsNullOrWhiteSpace(password))
-            return null;
+            return new(null, AuthenticationFailureReason.AccountNotFound);
 
         var normalizedLogin = emailOrUsername.Trim();
         var user = await db.Users.FirstOrDefaultAsync(item =>
             item.Email == normalizedLogin || item.Username == normalizedLogin,
             cancellationToken);
-        if (user is null || !user.IsActive || string.IsNullOrWhiteSpace(user.PasswordHash))
-            return null;
+        if (user is null)
+            return new(null, AuthenticationFailureReason.AccountNotFound);
+        if (!user.IsActive)
+            return new(null, AuthenticationFailureReason.InactiveAccount);
+        if (string.IsNullOrWhiteSpace(user.PasswordHash))
+            return new(null, AuthenticationFailureReason.PasswordNotConfigured);
 
         var verification = passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
         if (verification == PasswordVerificationResult.Failed)
-            return null;
+            return new(null, AuthenticationFailureReason.IncorrectPassword);
 
         var role = user.Role?.Trim();
         if (string.IsNullOrWhiteSpace(role) || !AuthRoles.Supported.Contains(role))
-            return null;
+            return new(null, AuthenticationFailureReason.UnsupportedRole);
 
         if (verification == PasswordVerificationResult.SuccessRehashNeeded)
         {
@@ -76,7 +80,8 @@ public sealed class AuthenticationService(
 
         user.RecordLogin();
         await db.SaveChangesAsync(cancellationToken);
-        return new AuthenticatedUser(user.Id, user.Email, user.Username, user.FullName, role);
+        return new(new AuthenticatedUser(user.Id, user.Email, user.Username, user.FullName, role),
+            AuthenticationFailureReason.None);
     }
 
 }

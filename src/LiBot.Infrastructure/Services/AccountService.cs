@@ -4,6 +4,7 @@ using LiBot.Domain.Identity;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
 
 namespace LiBot.Infrastructure.Services;
 
@@ -138,6 +139,8 @@ public sealed class AccountService(
         bool passwordRequired = true)
     {
         if (string.IsNullOrWhiteSpace(email)) throw new ArgumentException("Email là bắt buộc.");
+        if (!new EmailAddressAttribute().IsValid(email.Trim()))
+            throw new ArgumentException("Email không đúng định dạng.");
         if (string.IsNullOrWhiteSpace(fullName)) throw new ArgumentException("Họ tên là bắt buộc.");
         if (passwordRequired && string.IsNullOrWhiteSpace(password))
             throw new ArgumentException("Mật khẩu là bắt buộc.");

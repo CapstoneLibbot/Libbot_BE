@@ -4,7 +4,7 @@ namespace LiBot.Application.Interfaces;
 
 public interface IAuthenticationService
 {
-    Task<AuthenticatedUser?> AuthenticateAsync(
+    Task<AuthenticationResult> AuthenticateAsync(
         string emailOrUsername,
         string password,
         CancellationToken cancellationToken);

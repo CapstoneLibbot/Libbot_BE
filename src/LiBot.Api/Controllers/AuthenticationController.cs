@@ -9,6 +9,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
+using System.ComponentModel.DataAnnotations;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -24,14 +27,51 @@ public sealed class AuthenticationController(
         [FromBody] LoginRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.EmailOrUsername) || string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(BaseResponse<object>.Failure("Email/username and password are required."));
+        if (string.IsNullOrWhiteSpace(request.EmailOrUsername))
+            return BadRequest(BaseResponse<object>.Failure("Email hoặc username là bắt buộc."));
+        if (string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(BaseResponse<object>.Failure("Mật khẩu là bắt buộc."));
+        if (request.EmailOrUsername.Contains('@')
+            && !new EmailAddressAttribute().IsValid(request.EmailOrUsername))
+            return BadRequest(BaseResponse<object>.Failure("Email không đúng định dạng."));
 
-        var user = await authentication.AuthenticateAsync(
-            request.EmailOrUsername, request.Password, cancellationToken);
-        if (user is null)
-            return Unauthorized(BaseResponse<object>.Failure(
-                "The email/username or password is invalid, or the account is inactive."));
+        AuthenticationResult result;
+        try
+        {
+            result = await authentication.AuthenticateAsync(
+                request.EmailOrUsername, request.Password, cancellationToken);
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể kết nối cơ sở dữ liệu để xác thực tài khoản."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể cập nhật trạng thái đăng nhập trong cơ sở dữ liệu."));
+        }
+        catch (TimeoutException)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout,
+                BaseResponse<object>.Failure("Xác thực tài khoản quá thời gian chờ cơ sở dữ liệu."));
+        }
+
+        if (!result.Succeeded)
+        {
+            var message = result.FailureReason switch
+            {
+                AuthenticationFailureReason.AccountNotFound => "Email hoặc username không tồn tại.",
+                AuthenticationFailureReason.IncorrectPassword => "Mật khẩu không đúng.",
+                AuthenticationFailureReason.InactiveAccount => "Tài khoản đã bị vô hiệu hóa hoặc khóa.",
+                AuthenticationFailureReason.PasswordNotConfigured => "Tài khoản chưa được cấu hình mật khẩu.",
+                AuthenticationFailureReason.UnsupportedRole => "Tài khoản chưa được cấu hình role hợp lệ.",
+                _ => "Thông tin đăng nhập không hợp lệ."
+            };
+            return Unauthorized(BaseResponse<object>.Failure(message));
+        }
+
+        var user = result.User!;
 
         var jwt = options.Value;
         var now = DateTime.UtcNow;
@@ -58,7 +98,25 @@ public sealed class AuthenticationController(
             expires: expires,
             signingCredentials: credentials);
 
-        await authentication.CreateSessionAsync(sessionId, user.Id, expires, cancellationToken);
+        try
+        {
+            await authentication.CreateSessionAsync(sessionId, user.Id, expires, cancellationToken);
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể lưu phiên đăng nhập. Kiểm tra kết nối database và migration AUTH_SESSION."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể lưu phiên đăng nhập. Kiểm tra kết nối database và migration AUTH_SESSION."));
+        }
+        catch (TimeoutException)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout,
+                BaseResponse<object>.Failure("Lưu phiên đăng nhập quá thời gian chờ cơ sở dữ liệu."));
+        }
 
         return Ok(new BaseResponse<object>(new
         {

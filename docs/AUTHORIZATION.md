@@ -17,6 +17,7 @@ Content-Type: application/json
 ```
 
 The `emailOrUsername` value can be the account email or username. The response contains a bearer token and the authenticated user role.
+Login returns `400` when the email format is invalid, `401` with a specific message when the account does not exist, the password is wrong, or the account is inactive, and `503`/`504` when the database is unavailable or times out.
 
 ### Account creation
 
