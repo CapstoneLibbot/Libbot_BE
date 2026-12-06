@@ -1,56 +1,86 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
 sequenceDiagram
-    actor R as Reader
-    participant K as Reader App
-    participant A as LiBot API
-    participant S as Facility Guidance Service
-    participant D as Repositories
-    participant DB as SQL Server
-    participant B as Robot Runtime
+actor Reader
+participant App as Reader App
+participant API as FacilityGuidanceController
+participant Service as FacilityGuidanceService
+participant FacilityRepo as FacilityGuidanceRepository
+participant WorkflowRepo as GuidanceWorkflowRepository
+participant DB as LiBotDbContext
+participant Robot as LiBot Runtime
 
-    R->>K: 1. Find and select an area
-    K->>A: 2. Search area
-    A->>S: 3. Find area
-    S->>D: 4. Load area details
-    D->>DB: 5. Read area data
-    DB-->>D: 6. Area data
-    D-->>S: 7. Area details
-    S-->>A: 8. Area details
-    A-->>K: 9. Return area
-    K-->>R: 10. Show area
+Reader->>+App: Search destination
+App->>+API: GET /api/facility-guidance/search
+API->>API: Validate search parameters
+alt Invalid parameters
+    API-->>App: 400 Bad Request
+else Valid parameters
+    API->>+Service: SearchAsync(query, page, pageSize, mapId)
+    Service->>+FacilityRepo: SearchAsync(query, exact, page, pageSize, mapId)
+    FacilityRepo->>+DB: Find active WAYPOINTs and page results
+    DB-->>-FacilityRepo: Destination rows
+    FacilityRepo-->>-Service: FacilitySearchResponse
+    Service-->>-API: FacilitySearchResponse
+    API-->>App: 200 OK with destinations
+end
+App-->>Reader: Show destinations
+deactivate API
+deactivate App
 
-    R->>K: 11. Confirm guidance
-    K->>A: 12. Request guidance
-    A->>A: 13. Validate request
-    A->>S: 14. Start guidance
-    S->>D: 15. Create job
-    D->>DB: 16. Save job data
-    DB-->>D: 17. Job saved
-    D-->>S: 18. Job details
-    S->>B: 19. Start robot task
-    B-->>S: 20. Accept task
-    S-->>A: 21. Execution details
-    A-->>K: 22. Guidance started
-
-    B->>B: 23. Navigate to area
-    loop Each workflow step
-        B->>A: Report step result
-        A->>D: Save step result
-        D->>DB: Save result
-        D-->>A: Result saved
+Reader->>+App: Select destination and start guidance
+App->>+API: POST /api/facility-guidance/start
+API->>API: Check runtime, facility and navigation preconditions
+API->>+Service: GetFacilityAsync(facilityId)
+Service->>+FacilityRepo: GetFacilityAsync(facilityId)
+FacilityRepo->>+DB: Load active waypoint, map and floor
+DB-->>-FacilityRepo: Facility location
+FacilityRepo-->>-Service: FacilityGuidanceDetail
+Service-->>-API: FacilityGuidanceDetail
+alt Preflight check fails
+    API-->>App: 400, 404, 409 or 422
+    App-->>Reader: Show error
+else Preflight checks pass
+    API->>+Service: StartAsync(request, backendBaseUrl)
+    Service->>+WorkflowRepo: GetActiveWorkflowsAsync(FACILITY_GUIDANCE)
+    WorkflowRepo->>+DB: Load active workflow with tasks and steps
+    DB-->>-WorkflowRepo: Workflow data
+    WorkflowRepo-->>-Service: Active workflow
+    alt Workflow missing or invalid
+        Service-->>API: Workflow configuration error
+        API-->>App: 500 Workflow configuration problem
+        App-->>Reader: Show error
+    else Workflow is valid
+        Service->>Service: Build robot document and create Job/JobTask
+        Service->>+WorkflowRepo: CreateExecutionAsync(job, task, document, context)
+        WorkflowRepo->>+DB: Save Job, JobTasks and JobSteps
+        DB-->>-WorkflowRepo: Execution saved
+        WorkflowRepo-->>-Service: Execution persisted
+        Service->>Service: Load persisted workflow steps
+        Note over Service,Robot: Workflow command is sent through LiBotTcpClient.
+        alt Robot accepts
+            Service->>+Robot: start_workflow(jobId, context, steps)
+            Robot-->>-Service: Accepted
+            Service->>Service: Register executionId and runtimeId
+            Service-->>API: Start result accepted
+            API-->>App: 202 Accepted with jobId
+            App-->>Reader: Guidance started
+        else Start was not accepted
+            alt Robot rejects workflow
+                Service->>+Robot: start_workflow(jobId, context, steps)
+                Robot-->>-Service: Rejected response
+            else TCP connection fails
+                Service->>Service: Catch LiBotTcpException
+            end
+            Service->>+WorkflowRepo: SaveChangesAsync(failed state)
+            WorkflowRepo->>+DB: Save failed Job and JobTask
+            DB-->>-WorkflowRepo: Failure saved
+            WorkflowRepo-->>-Service: Saved
+            Service-->>API: Rejected result or robot unavailable error
+            API-->>App: 422 or 503 response
+            App-->>Reader: Show error
+        end
     end
-
-    K->>A: 24. Check progress
-    A->>S: 25. Get progress
-    S->>B: 26. Check robot progress
-    B-->>S: 27. Current progress
-    S-->>A: 28. Progress details
-    A-->>K: 29. Show progress
-    K->>A: 30. Submit final result
-    A->>D: 31. Update job status
-    D->>DB: 32. Save job status
-    K-->>R: 33. Show result
-    R->>K: 34. Submit rating
-    K->>A: 35. Save rating
-    A->>D: 36. Record rating
-    D->>DB: 37. Save rating
-    DB-->>D: Rating saved
+    deactivate Service
+end
+deactivate API
+deactivate App

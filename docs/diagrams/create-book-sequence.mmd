@@ -1,0 +1,55 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Librarian
+participant App as Library Admin UI
+participant API as BookController
+participant Service as BookService
+participant Repo as BookRepository
+participant DB as LiBotDbContext
+
+Librarian->>+App: Enter book details and save
+App->>+API: POST /api/books with BookWriteRequest
+API->>+Service: CreateAsync(request)
+Service->>Service: Validate required fields
+alt Required fields are invalid
+    Service-->>API: ArgumentException
+    API-->>App: 400 Bad Request
+    App-->>Librarian: Show validation error
+else Required fields are valid
+    opt CategoryId was provided
+        Service->>+Repo: CategoryExistsAsync(categoryId)
+        Repo->>+DB: Check BookCategories
+        DB-->>-Repo: Exists result
+        Repo-->>-Service: Exists result
+    end
+    alt Category does not exist
+        Service-->>API: KeyNotFoundException
+        API-->>App: 404 Not Found
+        App-->>Librarian: Show category error
+    else Category exists or was omitted
+        Service->>+Repo: IsbnExistsAsync(isbn, null)
+        Repo->>+DB: Check ISBN uniqueness
+        DB-->>-Repo: Exists result
+        Repo-->>-Service: Exists result
+        alt ISBN already exists
+            Service-->>API: InvalidOperationException
+            API-->>App: 409 Conflict
+            App-->>Librarian: Show duplicate ISBN error
+        else ISBN is unique
+            Service->>+Repo: CreateAsync(request)
+            Repo->>+DB: Add Book and save changes
+            DB-->>-Repo: Saved Book with ID
+            Repo->>+DB: Reload saved book
+            DB-->>-Repo: Book entity
+            Repo->>Repo: Project to BookResponse
+            Repo-->>-Service: BookResponse
+            Service-->>API: BookResponse
+            API->>API: Wrap in BaseResponse and create Location URL
+            API-->>App: 201 Created
+            App-->>Librarian: Show created book
+        end
+    end
+end
+deactivate Service
+deactivate API
+deactivate App

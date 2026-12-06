@@ -1,0 +1,44 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Admin
+participant UI as Workflow UI
+participant API as WorkflowController
+participant Service as WorkflowManagementService
+participant Repo as WorkflowRepository
+participant DB as LiBotDbContext
+
+Admin->>+UI: Delete workflow
+UI->>+API: DELETE /api/workflows/{id}
+API->>+Service: DeleteAsync(id)
+Service->>+Repo: GetByIdAsync(id, tracking: false)
+Repo->>+DB: Find workflow, tasks and steps
+DB-->>-Repo: WorkflowAggregate or missing
+Repo-->>-Service: WorkflowAggregate or null
+alt Workflow is missing
+    Service-->>API: NotFound
+    API-->>UI: 404 Not Found
+else Workflow exists
+    Service->>+Repo: DeleteAsync(id)
+    Repo->>+DB: Reload aggregate and collect TaskStep IDs
+    DB-->>-Repo: Tracked workflow aggregate
+    Repo->>+DB: Check JobSteps referencing these TaskSteps
+    DB-->>-Repo: History reference found or absent
+    alt Job history exists
+        Repo-->>Service: false
+        Service-->>API: Conflict
+        API-->>UI: 409 Conflict
+        UI-->>Admin: Workflow has job history
+    else No job history
+        Repo->>+DB: Remove WorkflowTasks and WorkflowDefinition
+        Repo->>DB: Save changes
+        DB-->>-Repo: Deletion saved
+        Repo-->>Service: true
+        Service-->>API: Success
+        API-->>UI: 204 No Content
+        UI-->>Admin: Remove workflow from list
+    end
+    deactivate Repo
+end
+deactivate Service
+deactivate API
+deactivate UI
