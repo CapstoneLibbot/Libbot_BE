@@ -24,6 +24,13 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         return (items, totalCount);
     }
 
+    public async Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken) =>
+        await db.Jobs.AsNoTracking()
+            .Where(item => item.Status == "Running")
+            .OrderBy(item => item.StartedAtUtc)
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+
     public Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken)
     {
         var query = tracking ? db.Jobs : db.Jobs.AsNoTracking();
