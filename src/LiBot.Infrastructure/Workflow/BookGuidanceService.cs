@@ -1,5 +1,4 @@
 using System.Text.Json;
-using LiBot.Application.Robot;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Application.Models;
@@ -8,14 +7,13 @@ using LiBot.Application.Workflow;
 using LiBot.Contracts.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
-using LiBot.Infrastructure.Robot;
 
 namespace LiBot.Infrastructure.Workflow;
 
 public sealed class BookGuidanceService(
     IBookGuidanceRepository books,
     IGuidanceWorkflowRepository workflowRepository,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     BookGuidanceRuntimeRegistry runtimeRegistry,
     IRobotTaskRepository robotTasks,
     IWorkflowDocumentService workflowDocuments,
@@ -174,7 +172,7 @@ public sealed class BookGuidanceService(
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new BookGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var tcpRequest = new LiBotStartWorkflowRequest(
+        var workflowRequest = new LiBotStartWorkflowRequest(
             "start_workflow",
             job.Id.ToString(),
             job.Id.ToString(),
@@ -183,7 +181,7 @@ public sealed class BookGuidanceService(
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, tcpRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -207,7 +205,7 @@ public sealed class BookGuidanceService(
 
             return new BookGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             job.Fail();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
@@ -237,7 +235,7 @@ public sealed class BookGuidanceService(
                 throw new BookGuidanceExecutionNotFoundException(executionId ?? "");
             }
 
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "submit_event",
                 execution_id = executionId,
@@ -246,7 +244,7 @@ public sealed class BookGuidanceService(
             }, cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
         }
@@ -261,13 +259,13 @@ public sealed class BookGuidanceService(
             if (!runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
                 throw new BookGuidanceExecutionNotFoundException(executionId);
 
-            using var response = await tcpClient.SendAsync(
+            using var response = await robotCommands.SendAsync(
                 runtimeId,
                 new { command = "get_execution", execution_id = executionId },
                 cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
         }

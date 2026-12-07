@@ -1,10 +1,9 @@
 using System.Text.Json;
 using LiBot.Api.Hubs;
 using LiBot.Application.Models;
-using LiBot.Application.Robot;
+using LiBot.Application.Interfaces;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
-using LiBot.Infrastructure.Robot;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
@@ -20,7 +19,7 @@ namespace LiBot.Api.Controllers;
 public class JobController(
     IJobDataService jobData,
     IWorkflowDocumentService workflowDocuments,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     IRobotRuntimeService runtimes,
     IHubContext<RobotHub> hub,
     ILogger<JobController> logger) : ControllerBase
@@ -40,8 +39,10 @@ public class JobController(
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
+            var status = GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)
+                ?? FormatJobStatus(job.Status);
             items.Add(new JobListItemResponse(job.Id, job.Name,
-                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status), task?.RuntimeId));
+                status, FormatPriority(job.Priority), task?.RuntimeId));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
@@ -74,12 +75,28 @@ public class JobController(
         var runtime = runtimes.Get(runtimeId);
         if (runtimeId is not ("sim" or "real") || runtime is null)
             return BadRequest(new { message = "runtimeId must identify a configured 'sim' or 'real' runtime." });
+        Guid? requestedMapId = null;
+        if (!string.IsNullOrWhiteSpace(request.MapId))
+        {
+            if (!Guid.TryParse(request.MapId, out var parsedMapId))
+                return BadRequest(new { message = "mapId must be a valid GUID." });
+            requestedMapId = parsedMapId;
+        }
+        if (HasMapId(request.InitialContext) && !ReadMapId(request.InitialContext).HasValue)
+            return BadRequest(new { message = "initialContext.map_id must be a valid GUID." });
+        var contextMapId = ReadMapId(request.InitialContext);
+        if (requestedMapId.HasValue && contextMapId.HasValue && requestedMapId != contextMapId)
+            return BadRequest(new { message = "mapId must match initialContext.map_id." });
+        var selectedMapId = requestedMapId ?? contextMapId;
+        if (selectedMapId.HasValue && !await jobData.MapExistsAsync(selectedMapId.Value, cancellationToken))
+            return NotFound("Job map was not found.");
+
         Guid? robotId = Guid.TryParse(request.RobotId, out var suppliedRobotId)
             ? suppliedRobotId
             : null;
         if (robotId is null || robotId == Guid.Empty)
         {
-            var mapId = ReadMapId(request.InitialContext);
+            var mapId = selectedMapId;
             if (mapId is null
                 && Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
                 mapId = activeMapId;
@@ -97,8 +114,22 @@ public class JobController(
         var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
             robotId.Value, workflowId, priority: ParsePriority(request.Priority));
         job.Update(job.Name, job.Description, job.Priority, workflowId);
-        var initialContextJson = request.InitialContext is { ValueKind: JsonValueKind.Object } initialContext
-            ? initialContext.GetRawText()
+        var initialContextValues = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (request.InitialContext is { ValueKind: JsonValueKind.Object } initialContext)
+        {
+            foreach (var property in initialContext.EnumerateObject())
+                initialContextValues[property.Name] = property.Value.Clone();
+        }
+        if (selectedMapId.HasValue)
+        {
+            foreach (var key in initialContextValues.Keys.Where(key =>
+                         string.Equals(key, "map_id", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(key, "mapId", StringComparison.OrdinalIgnoreCase)).ToArray())
+                initialContextValues.Remove(key);
+            initialContextValues["map_id"] = JsonSerializer.SerializeToElement(selectedMapId.Value.ToString("D"));
+        }
+        var initialContextJson = initialContextValues.Count > 0
+            ? JsonSerializer.Serialize(initialContextValues)
             : null;
         RobotWorkflowDocument workflowDocument;
         try
@@ -132,6 +163,14 @@ public class JobController(
                && Guid.TryParse(mapIdElement.GetString(), out var mapId)
             ? mapId
             : null;
+    }
+
+    private static bool HasMapId(JsonElement? initialContext)
+    {
+        if (!initialContext.HasValue || initialContext.Value.ValueKind != JsonValueKind.Object)
+            return false;
+        return initialContext.Value.TryGetProperty("map_id", out _)
+               || initialContext.Value.TryGetProperty("mapId", out _);
     }
 
     /// <summary>Xem trước task/step của workflow trước khi tạo hoặc chạy job.</summary>
@@ -196,7 +235,7 @@ public class JobController(
                 return Conflict("Simulation job has not been started.");
             try
             {
-                using var response = await tcpClient.SendAsync(simulationRuntimeId, new
+                using var response = await robotCommands.SendAsync(simulationRuntimeId, new
                 {
                     command = "cancel_workflow",
                     execution_id = simulationExecutionId
@@ -204,7 +243,7 @@ public class JobController(
                 if (!HasStatus(response.RootElement, "accepted"))
                     return Conflict(new { message = ReadMessage(response.RootElement) ?? "Robot did not cancel the workflow." });
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 return Conflict(new { message = exception.Message });
             }
@@ -228,7 +267,7 @@ public class JobController(
         {
             try
             {
-                using var response = await tcpClient.SendAsync(task.RuntimeId, new
+                using var response = await robotCommands.SendAsync(task.RuntimeId, new
                 {
                     command = "cancel_workflow",
                     execution_id = executionId
@@ -236,7 +275,7 @@ public class JobController(
                 if (!HasStatus(response.RootElement, "accepted"))
                     return Conflict(new { message = ReadMessage(response.RootElement) ?? "Robot did not cancel the workflow." });
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 return Conflict(new { message = exception.Message });
             }
@@ -303,7 +342,7 @@ public class JobController(
         JsonElement preflightResponse;
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "preflight_workflow",
                 runtime_id = runtimeId,
@@ -312,7 +351,7 @@ public class JobController(
             }, cancellationToken);
             preflightResponse = response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             logger.LogWarning(exception, "Workflow preflight failed for job {JobId} on {RuntimeId}.", id, runtimeId);
             return Conflict(new { message = exception.Message });
@@ -361,7 +400,7 @@ public class JobController(
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "start_workflow",
                 workflow_version = document.Version,
@@ -394,7 +433,7 @@ public class JobController(
             }
             return Accepted(new { jobId = id, executionId, runtimeId, status = "ACCEPTED" });
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             var failedState = new
             {
@@ -501,7 +540,7 @@ public class JobController(
         }
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "submit_event",
                 execution_id = executionId,
@@ -511,7 +550,7 @@ public class JobController(
             var payload = response.RootElement.Clone();
             return HasStatus(payload, "accepted") ? Accepted(payload) : Conflict(payload);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             return Conflict(new { message = exception.Message });
         }
@@ -746,8 +785,11 @@ public class JobController(
     private static JobResponse ToResponse(Job job, string? robotName, Guid? robotId, string? runtimeId = null,
         string? statusOverride = null) =>
         new(job.Id, job.WorkflowId, job.Name, job.Description,
-            statusOverride ?? (job.Status == "Pending" ? "QUEUED" : job.Status.ToUpperInvariant()), FormatPriority(job.Priority),
+            statusOverride ?? FormatJobStatus(job.Status), FormatPriority(job.Priority),
             job.CreatedAtUtc, job.StartedAtUtc, job.CompletedAtUtc, robotId, robotName, runtimeId);
+
+    private static string FormatJobStatus(string status) =>
+        status == "Pending" ? "QUEUED" : status.ToUpperInvariant();
 
     private async Task PublishLibrarianWorkflowNotificationAsync(
         Guid jobId,
@@ -951,7 +993,7 @@ public class JobController(
     private static int ParsePriority(string? priority) => priority?.ToUpperInvariant() switch
     {
         "LOW" => 1,
-        "MEDIUM" => 2,
+        "MEDIUM" or "NORMAL" => 2,
         "HIGH" => 3,
         "CRITICAL" => 4,
         _ when int.TryParse(priority, out var value) => value,

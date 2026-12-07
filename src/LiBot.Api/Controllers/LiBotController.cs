@@ -1,7 +1,7 @@
 using System.Text.Json;
-using LiBot.Application.Robot;
+using LiBot.Application.Models;
+using LiBot.Application.Interfaces;
 using LiBot.Contracts.Robot;
-using LiBot.Infrastructure.Robot;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,7 +12,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.Robot)]
 [Route("api/robots/libot")]
-public sealed class LiBotController(ILiBotTcpClient tcpClient) : ControllerBase
+public sealed class LiBotController(IRobotCommandClient robotCommands) : ControllerBase
 {
     /// <summary>Gửi lệnh di chuyển tới robot, chuyển tiếp request tới Pi và trả kết quả.</summary>
     /// <param name="request">Điểm đến, chính sách di chuyển và thời gian chờ.</param>
@@ -30,7 +30,7 @@ public sealed class LiBotController(ILiBotTcpClient tcpClient) : ControllerBase
         [FromBody] MoveLiBotRequest request,
         CancellationToken cancellationToken)
     {
-        var tcpRequest = new LiBotRunStepRequest(
+        var workflowRequest = new LiBotRunStepRequest(
             "run_step",
             new LiBotMoveStep(
                 "MOVE",
@@ -42,7 +42,7 @@ public sealed class LiBotController(ILiBotTcpClient tcpClient) : ControllerBase
 
         try
         {
-            using var response = await tcpClient.SendAsync(tcpRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync("real", workflowRequest, cancellationToken);
             var responseBody = response.RootElement.Clone();
 
             if (IsMoveCompleted(responseBody))
@@ -52,13 +52,13 @@ public sealed class LiBotController(ILiBotTcpClient tcpClient) : ControllerBase
 
             return UnprocessableEntity(responseBody);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             var (statusCode, title) = exception.Failure switch
             {
-                LiBotTcpFailure.ConnectionRefused or LiBotTcpFailure.NetworkError =>
+                RobotCommandFailure.NetworkError =>
                     (StatusCodes.Status503ServiceUnavailable, "LiBot is unavailable"),
-                LiBotTcpFailure.ConnectTimeout or LiBotTcpFailure.ResponseTimeout =>
+                RobotCommandFailure.ResponseTimeout =>
                     (StatusCodes.Status504GatewayTimeout, "LiBot request timed out"),
                 _ => (StatusCodes.Status502BadGateway, "Invalid response from LiBot")
             };
