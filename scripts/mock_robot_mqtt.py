@@ -379,14 +379,38 @@ class MockRobotMqtt:
             self._nav_cancel_event.set()
             return {"status": "accepted", "execution_id": exec_id}
 
-        if cmd in {"submit_workflow_input", "workflow_input", "confirm_step"}:
+        if cmd in {"submit_workflow_input", "workflow_input", "confirm_step", "submit_event"}:
             exec_id = str(payload.get("execution_id") or "")
             with self._lock:
                 ex = self._executions.get(exec_id)
-                if ex and ex.get("wait_event"):
+                if not ex:
+                    return {"status": "error", "message": f"Execution {exec_id or '<missing>'} was not found."}
+                if ex.get("wait_event"):
                     ex["wait_payload"] = payload
                     ex["wait_event"].set()
-            return {"status": "accepted", "execution_id": exec_id}
+            return {"status": "ok", "execution_id": exec_id}
+
+        if cmd == "get_execution":
+            exec_id = str(payload.get("execution_id") or "")
+            with self._lock:
+                ex = self._executions.get(exec_id)
+                if not ex:
+                    return {"status": "error", "message": f"Execution {exec_id or '<missing>'} was not found."}
+                snapshot = {
+                    "status": ex.get("status", "running"),
+                    "task_id": ex.get("job_id"),
+                    "job_id": ex.get("job_id"),
+                    "runtime_id": self.runtime_id,
+                    "currentStep": ex.get("current_step"),
+                    "currentStepName": ex.get("current_step_name"),
+                    "currentStepType": ex.get("current_step_type"),
+                    "expectedEventType": None,
+                    "allowedValues": [],
+                    "expectedBookId": ex.get("book_id"),
+                    "last_result": {"status": "ok"},
+                    "last_error": None,
+                }
+            return {"status": "ok", "execution_id": exec_id, "execution": snapshot}
 
         if cmd == "start_camera_stream":
             fps = max(1, min(int(payload.get("fps", 8)), 15))
@@ -463,6 +487,11 @@ class MockRobotMqtt:
             self._executions[execution_id] = {
                 "execution_id": execution_id,
                 "job_id": job_id,
+                "book_id": initial_ctx.get("book_id"),
+                "status": "accepted",
+                "current_step": None,
+                "current_step_name": None,
+                "current_step_type": None,
                 "cancelled": False,
                 "wait_event": None,
                 "wait_payload": None,
@@ -487,6 +516,12 @@ class MockRobotMqtt:
                 step_run_id = uuid.uuid4().hex
 
                 self._log(f"  [Workflow {execution_id[:8]}] Step {idx + 1}/{len(steps)}: {step_type} ({step_name})")
+                with self._lock:
+                    ex_state = self._executions[execution_id]
+                    ex_state["status"] = "running"
+                    ex_state["current_step"] = step_id
+                    ex_state["current_step_name"] = step_name
+                    ex_state["current_step_type"] = step_type
                 self._emit_job_state(
                     job_id,
                     execution_id,
@@ -537,6 +572,8 @@ class MockRobotMqtt:
             if is_auto_charge and final_status == "SUCCEEDED":
                 self.set_battery(100.0)
 
+            with self._lock:
+                self._executions[execution_id]["status"] = final_status.lower()
             self._emit_job_completed(job_id, execution_id, final_status, error_msg)
             self._log(f"  [Workflow {execution_id[:8]}] Finished -> {final_status}")
 
@@ -784,17 +821,32 @@ def run_interactive_cli(robot: MockRobotMqtt) -> None:
             print(f"  Error: {exc}", flush=True)
 
 
+def load_dotenv_file(path: Path) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    if not path.exists():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
 def main() -> None:
     repo_dir = Path(__file__).resolve().parent.parent
-    default_ca = repo_dir / ".mqtt" / "certs" / "ca.crt"
+    default_env = repo_dir / "docker" / ".env"
 
     parser = argparse.ArgumentParser(description="Mock LiBot Robot MQTT client for BE testing.")
+    parser.add_argument("--target", choices=["local", "vm"], default="local", help="Preset target: local (127.0.0.1) or vm (20.239.60.50).")
+    parser.add_argument("--env-file", default=str(default_env), help="Path to .env file for auto-loading MQTT credentials.")
     parser.add_argument("--runtime", default=os.getenv("LIBOT_RUNTIME_ID", "real"), choices=["real", "sim"])
-    parser.add_argument("--host", default=os.getenv("LIBOT_MQTT_HOST", "127.0.0.1"))
+    parser.add_argument("--host", default=None, help="MQTT broker host (overrides --target).")
     parser.add_argument("--port", type=int, default=int(os.getenv("LIBOT_MQTT_PORT", "8883")))
-    parser.add_argument("--username", default=os.getenv("LIBOT_MQTT_USERNAME", ""))
-    parser.add_argument("--password", default=os.getenv("LIBOT_MQTT_PASSWORD", ""))
-    parser.add_argument("--ca-cert", default=os.getenv("LIBOT_MQTT_CA_CERT", str(default_ca) if default_ca.exists() else ""))
+    parser.add_argument("--username", default=None)
+    parser.add_argument("--password", default=None)
+    parser.add_argument("--ca-cert", default=None, help="Path to CA cert (auto-selected by --target).")
     parser.add_argument("--no-tls", action="store_true", help="Disable TLS (overrides LIBOT_MQTT_TLS).")
     parser.add_argument("--rate", type=float, default=2.0, help="Telemetry publish rate in Hz (1-10).")
     parser.add_argument("--battery", type=float, default=85.0, help="Initial battery percentage.")
@@ -802,17 +854,33 @@ def main() -> None:
     parser.add_argument("--step", action="store_true", help="Pause at each workflow step; type 'n' to advance.")
     args = parser.parse_args()
 
+    dotenv = load_dotenv_file(Path(args.env_file))
+    runtime = args.runtime.strip().lower()
+
+    if args.target == "vm":
+        default_host = dotenv.get("MOCK_VM_HOST") or "20.239.60.50"
+        default_ca = repo_dir / ".mqtt" / "certs" / "vm-ca.crt"
+    else:
+        default_host = os.getenv("LIBOT_MQTT_HOST") or "127.0.0.1"
+        default_ca = repo_dir / ".mqtt" / "certs" / "ca.crt"
+
+    host = args.host or default_host
+    ca_cert = args.ca_cert or os.getenv("LIBOT_MQTT_CA_CERT") or (str(default_ca) if default_ca.exists() else "")
     use_tls = False if args.no_tls else bool_env("LIBOT_MQTT_TLS", True)
-    username = args.username or args.runtime
+
+    env_user_key = "MQTT_REAL_USERNAME" if runtime == "real" else "MQTT_SIM_USERNAME"
+    env_pass_key = "MQTT_REAL_PASSWORD" if runtime == "real" else "MQTT_SIM_PASSWORD"
+    username = args.username or os.getenv("LIBOT_MQTT_USERNAME") or dotenv.get(env_user_key) or runtime
+    password = args.password if args.password is not None else (os.getenv("LIBOT_MQTT_PASSWORD") or dotenv.get(env_pass_key, ""))
 
     robot = MockRobotMqtt(
-        runtime_id=args.runtime,
-        host=args.host,
+        runtime_id=runtime,
+        host=host,
         port=args.port,
         username=username,
-        password=args.password,
+        password=password,
         use_tls=use_tls,
-        ca_cert=args.ca_cert,
+        ca_cert=ca_cert,
         telemetry_hz=args.rate,
         initial_battery=args.battery,
         map_id=args.map_id,
