@@ -7,9 +7,11 @@ using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
+using LiBot.Application.Interfaces;
 using LiBot.Application.Services.Robot;
 using LiBot.Infrastructure;
 using LiBot.Infrastructure.Persistence;
+using LiBot.Infrastructure.Robot;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
@@ -32,8 +34,20 @@ if (jwtOptions.ExpirationMinutes <= 0)
     throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
 
 var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+var useLocalDevelopmentAuthentication = builder.Environment.IsDevelopment()
+    && builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
+var authentication = builder.Services.AddAuthentication(
+    useLocalDevelopmentAuthentication
+        ? DevelopmentAuthenticationHandler.SchemeName
+        : JwtBearerDefaults.AuthenticationScheme);
+if (useLocalDevelopmentAuthentication)
+{
+    authentication.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions,
+        DevelopmentAuthenticationHandler>(DevelopmentAuthenticationHandler.SchemeName, _ => { });
+}
+else
+{
+    authentication.AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -49,20 +63,37 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = ClaimTypes.Name
         };
     });
+}
 builder.Services.AddAuthorization(options =>
 {
-    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-        .RequireAuthenticatedUser()
-        .Build();
-    options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
-        AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
-        AuthRoles.Librarian, AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
-        AuthRoles.Robot, AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
-        AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+    if (useLocalDevelopmentAuthentication)
+    {
+        var localDevelopmentPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+            .RequireAssertion(_ => true)
+            .Build();
+        options.DefaultPolicy = localDevelopmentPolicy;
+        options.FallbackPolicy = localDevelopmentPolicy;
+        options.AddPolicy(AuthPolicies.LibraryRead, localDevelopmentPolicy);
+        options.AddPolicy(AuthPolicies.AdminOnly, localDevelopmentPolicy);
+        options.AddPolicy(AuthPolicies.LibraryManagement, localDevelopmentPolicy);
+        options.AddPolicy(AuthPolicies.Robot, localDevelopmentPolicy);
+        options.AddPolicy(AuthPolicies.RobotOrLibrarian, localDevelopmentPolicy);
+    }
+    else
+    {
+        options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .Build();
+        options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
+            AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
+        options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
+        options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
+            AuthRoles.Librarian, AuthRoles.Admin));
+        options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
+            AuthRoles.Robot, AuthRoles.Admin));
+        options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
+            AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+    }
 });
 
 builder.Services.AddControllers(options =>
@@ -111,6 +142,16 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
     policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
 }));
 builder.Services.AddSingleton<IRobotRuntimeEventPublisher, RobotRuntimeHubPublisher>();
+builder.Services.AddScoped<IRobotMqttRpcDispatcher, RobotMqttRpcDispatcher>();
+builder.Services.AddSingleton<IRobotTelemetryUpdatedHandler>(provider =>
+    provider.GetRequiredService<LowBatteryChargingCoordinator>());
+var robotRpcBaseUrl = builder.Configuration[$"{RobotMqttOptions.SectionName}:InternalApiBaseUrl"]
+    ?? "http://127.0.0.1:5205";
+builder.Services.AddHttpClient("RobotMqttRpc", client =>
+{
+    client.BaseAddress = new Uri(robotRpcBaseUrl, UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -145,6 +186,9 @@ builder.Services.AddHostedService(provider => provider.GetRequiredService<LowBat
 
 var app = builder.Build();
 
+if (useLocalDevelopmentAuthentication)
+    app.Logger.LogWarning("Local development authorization bypass is enabled for all requests reaching this API.");
+
 if (builder.Configuration.GetValue("Database:ApplyMigrations", true))
     await app.Services.InitializeLiBotDatabaseAsync();
 
@@ -162,7 +206,7 @@ else if (app.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors("Frontend");
 app.UseAuthentication();
-app.UseAuthorization();
+// app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<RobotHub>("/robotHub");

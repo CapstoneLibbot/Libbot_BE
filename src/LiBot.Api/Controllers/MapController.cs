@@ -1,7 +1,6 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Application.Robot;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;

@@ -1,6 +1,5 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.BookLending.Ports;
-using LiBot.Application.Robot;
 using LiBot.Application.Services.Robot;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow.BookGuidance;
@@ -51,23 +50,17 @@ public static class DependencyInjection
         services.AddScoped<IInventoryWorkflowRepository, InventoryWorkflowRepository>();
         services.AddScoped<IInventoryWorkflowService, InventoryWorkflowService>();
         services.AddScoped<IWorkflowRepository, WorkflowRepository>();
-        services.AddOptions<LiBotTcpOptions>()
-            .Bind(configuration.GetSection(LiBotTcpOptions.SectionName))
-            .Validate(
-                options => !string.IsNullOrWhiteSpace(options.Host)
-                    && Uri.CheckHostName(options.Host) != UriHostNameType.Unknown
-                    && options.Port is >= 1 and <= 65535
-                    && options.ConnectTimeoutSeconds is >= 1 and <= LiBotTcpOptions.MaximumTimeoutSeconds
-                    && options.ResponseTimeoutSeconds is >= 1 and <= LiBotTcpOptions.MaximumTimeoutSeconds
-                    && options.RuntimeEndpoints.ContainsKey("real")
-                    && options.RuntimeEndpoints.All(item =>
-                        !string.IsNullOrWhiteSpace(item.Key)
-                        && !string.IsNullOrWhiteSpace(item.Value.Host)
-                        && Uri.CheckHostName(item.Value.Host) != UriHostNameType.Unknown
-                        && item.Value.Port is >= 1 and <= 65535),
-                "LiBot host, port, timeouts, and runtime endpoints must be configured in the BE .env file.")
+        services.AddOptions<RobotMqttOptions>()
+            .Bind(configuration.GetSection(RobotMqttOptions.SectionName))
+            .Validate(options => !string.IsNullOrWhiteSpace(options.Host)
+                && options.Port is >= 1 and <= 65535
+                && options.ReconnectDelaySeconds is >= 1 and <= 60
+                && options.CommandTimeoutSeconds is >= 1 and <= RobotMqttOptions.MaximumCommandTimeoutSeconds,
+                "RobotMqtt host, port, and timeouts must be valid.")
             .ValidateOnStart();
-        services.AddSingleton<ILiBotTcpClient, LiBotTcpClient>();
+        services.AddSingleton<RobotMqttClient>();
+        services.AddSingleton<IRobotCommandClient, RobotCommandClient>();
+        services.AddHostedService(provider => provider.GetRequiredService<RobotMqttClient>());
         services.AddSingleton<BookGuidanceRuntimeRegistry>();
         services.AddSingleton<FacilityGuidanceRuntimeRegistry>();
         services.AddScoped<IBookGuidanceService, BookGuidanceService>();

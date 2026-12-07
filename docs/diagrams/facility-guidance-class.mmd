@@ -57,7 +57,7 @@ class IWorkflowDocumentService {
   +BuildRobotDocumentAsync()
 }
 
-class ILiBotTcpClient {
+class IRobotCommandClient {
   <<interface>>
   +SendAsync()
 }
@@ -174,7 +174,7 @@ FacilityGuidanceService ..|> IFacilityGuidanceService
 FacilityGuidanceService ..> IFacilityGuidanceRepository
 FacilityGuidanceService ..> IGuidanceWorkflowRepository
 FacilityGuidanceService ..> IWorkflowDocumentService
-FacilityGuidanceService ..> ILiBotTcpClient
+FacilityGuidanceService ..> IRobotCommandClient
 FacilityGuidanceService ..> IJobDataService
 FacilityGuidanceService ..> IRobotTaskRepository
 FacilityGuidanceService ..> FacilityGuidanceRuntimeRegistry
@@ -205,5 +205,5 @@ IGuidanceWorkflowRepository ..> Job : creates
 Job "1" *-- "1..*" JobTask : contains
 
 classDef mono fill:#ffffff,stroke:#000000,color:#000000;
-class FacilityGuidanceController,IFacilityGuidanceService,FacilityGuidanceService,IFacilityGuidanceRepository,FacilityGuidanceRepository,IGuidanceWorkflowRepository,GuidanceWorkflowRepository,IWorkflowDocumentService,ILiBotTcpClient,IRobotRuntimeService,IJobDataService,IRobotTaskRepository,FacilityGuidanceRuntimeRegistry,LiBotDbContext,FacilityGuidanceDetail,FacilityLocation,FacilityGuidanceEndpoint,StartFacilityGuidanceRequest,FacilityGuidanceLoadedWorkflow,FacilityGuidanceStartResult,RobotWorkflowDocument,GuidanceWorkflowSnapshot,Endpoint,LibraryMap,Floor,Job,JobTask mono
+class FacilityGuidanceController,IFacilityGuidanceService,FacilityGuidanceService,IFacilityGuidanceRepository,FacilityGuidanceRepository,IGuidanceWorkflowRepository,GuidanceWorkflowRepository,IWorkflowDocumentService,IRobotCommandClient,IRobotRuntimeService,IJobDataService,IRobotTaskRepository,FacilityGuidanceRuntimeRegistry,LiBotDbContext,FacilityGuidanceDetail,FacilityLocation,FacilityGuidanceEndpoint,StartFacilityGuidanceRequest,FacilityGuidanceLoadedWorkflow,FacilityGuidanceStartResult,RobotWorkflowDocument,GuidanceWorkflowSnapshot,Endpoint,LibraryMap,Floor,Job,JobTask mono
 linkStyle default stroke:#000000,stroke-width:1px;

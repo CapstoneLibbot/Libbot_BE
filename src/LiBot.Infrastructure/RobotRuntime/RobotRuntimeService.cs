@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
+using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
+using LiBot.Infrastructure.Robot;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,14 +17,17 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     private const int MaxFirmwareWheelSpeedMmS = 1000;
     private readonly ConcurrentDictionary<string, RuntimeState> _runtimes;
     private readonly IRobotRuntimeEventPublisher _eventPublisher;
+    private readonly IRobotCommandClient _robotCommands;
     private readonly ILogger<RobotRuntimeService> _logger;
 
     public RobotRuntimeService(
         IConfiguration configuration,
         IRobotRuntimeEventPublisher eventPublisher,
+        IRobotCommandClient robotCommands,
         ILogger<RobotRuntimeService> logger)
     {
         _eventPublisher = eventPublisher;
+        _robotCommands = robotCommands;
         _logger = logger;
         _runtimes = new ConcurrentDictionary<string, RuntimeState>(
             StringComparer.OrdinalIgnoreCase);
@@ -39,14 +42,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
 
         foreach (var (id, endpoint) in configured)
         {
-            if (string.IsNullOrWhiteSpace(endpoint.Host)
-                || Uri.CheckHostName(endpoint.Host) == UriHostNameType.Unknown
-                || endpoint.Port is < 1 or > 65535)
-            {
-                throw new InvalidOperationException(
-                    $"Robot runtime '{id}' must define a valid Host and Port in the BE .env file.");
-            }
-
             endpoint.Id = id.ToLowerInvariant();
             endpoint.DisplayName ??= id.Equals("real", StringComparison.OrdinalIgnoreCase)
                 ? "LiBot thật"
@@ -180,7 +175,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     public async Task<bool> UpdateMapAsync(string runtimeId, OccupancyGridDto map, CancellationToken cancellationToken)
     {
         if (!_runtimes.TryGetValue(runtimeId, out var runtime)
-            || !string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
             || map.Width == 0 || map.Height == 0
             || map.Data is null
             || map.Data.Length != (long)map.Width * map.Height
@@ -599,18 +593,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     {
         try
         {
-            using var client = new TcpClient();
-            await client.ConnectAsync(runtime.Endpoint.Host, runtime.Endpoint.Port, cancellationToken);
-            await using var stream = client.GetStream();
-            using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
-            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-            await writer.WriteLineAsync(JsonSerializer.Serialize(command).AsMemory(), cancellationToken);
-            await writer.FlushAsync(cancellationToken);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(responseTimeout ?? TimeSpan.FromSeconds(10));
-            var line = await reader.ReadLineAsync(timeout.Token);
-            if (string.IsNullOrWhiteSpace(line)) return CommandResult.Fail("Robot gateway returned an empty response.");
-            using var response = JsonDocument.Parse(line);
+            using var response = await _robotCommands.SendAsync(
+                runtime.Endpoint.Id,
+                command,
+                cancellationToken,
+                responseTimeout ?? TimeSpan.FromSeconds(10));
             var root = response.RootElement;
             var status = root.TryGetProperty("status", out var statusProperty)
                 ? statusProperty.GetString()
@@ -621,7 +608,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                 : "Robot gateway rejected the command.";
             return CommandResult.Fail(message ?? "Robot gateway rejected the command.");
         }
-        catch (Exception exception) when (exception is SocketException or IOException or JsonException or OperationCanceledException)
+        catch (Exception exception) when (exception is RobotCommandException or IOException or JsonException or OperationCanceledException)
         {
             _logger.LogWarning(exception, "Robot runtime command failed for {RuntimeId}", runtime.Endpoint.Id);
             return CommandResult.Fail(exception is OperationCanceledException
@@ -668,8 +655,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     private sealed class RuntimeEndpoint
     {
         public string Id { get; set; } = "";
-        public string Host { get; set; } = string.Empty;
-        public int Port { get; set; }
         public int MaxWheelSpeedMmS { get; set; }
         public string? DisplayName { get; set; }
         public string? Kind { get; set; }

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using LiBot.Application.Robot;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.FacilityGuidance;
 using LiBot.Application.Models;
@@ -8,14 +7,13 @@ using LiBot.Application.Workflow;
 using LiBot.Contracts.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
-using LiBot.Infrastructure.Robot;
 
 namespace LiBot.Infrastructure.Workflow;
 
 public sealed class FacilityGuidanceService(
     IFacilityGuidanceRepository facilities,
     IGuidanceWorkflowRepository workflowRepository,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     FacilityGuidanceRuntimeRegistry runtimeRegistry,
     IRobotTaskRepository robotTasks,
     IWorkflowDocumentService workflowDocuments,
@@ -162,7 +160,7 @@ public sealed class FacilityGuidanceService(
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new FacilityGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var tcpRequest = new LiBotStartWorkflowRequest(
+        var workflowRequest = new LiBotStartWorkflowRequest(
             "start_workflow",
             job.Id.ToString(),
             job.Id.ToString(),
@@ -171,7 +169,7 @@ public sealed class FacilityGuidanceService(
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, tcpRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -195,7 +193,7 @@ public sealed class FacilityGuidanceService(
 
             return new FacilityGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             job.Fail();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
@@ -225,7 +223,7 @@ public sealed class FacilityGuidanceService(
                 throw new FacilityGuidanceExecutionNotFoundException(executionId ?? string.Empty);
             }
 
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "submit_event",
                 execution_id = executionId,
@@ -234,7 +232,7 @@ public sealed class FacilityGuidanceService(
             }, cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
         }
@@ -249,13 +247,13 @@ public sealed class FacilityGuidanceService(
             if (!runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
                 throw new FacilityGuidanceExecutionNotFoundException(executionId);
 
-            using var response = await tcpClient.SendAsync(
+            using var response = await robotCommands.SendAsync(
                 runtimeId,
                 new { command = "get_execution", execution_id = executionId },
                 cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
         }

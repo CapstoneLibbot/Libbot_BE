@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using LiBot.Application.Robot;
-using LiBot.Infrastructure.Robot;
+using LiBot.Application.Interfaces;
+using LiBot.Application.Models;
 using LiBot.Api.Services;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -16,7 +16,7 @@ namespace LiBot.Api.Controllers;
 public sealed class RobotTelemetryController(
     IRobotRuntimeService runtimes,
     LowBatteryChargingCoordinator chargingCoordinator,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
     ILogger<RobotTelemetryController> logger) : ControllerBase
@@ -41,11 +41,11 @@ public sealed class RobotTelemetryController(
             return BadRequest(new { message = "Simulation speed controls are available only for the SIM runtime." });
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new { command = "get_simulation_speed" }, cancellationToken);
+            using var response = await robotCommands.SendAsync(runtimeId, new { command = "get_simulation_speed" }, cancellationToken);
             var payload = response.RootElement.Clone();
             return HasStatus(payload, "ok") ? Ok(payload) : Conflict(new { message = ReadMessage(payload) ?? "Unable to read Gazebo speed." });
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             return StatusCode(StatusCodes.Status502BadGateway, new { message = exception.Message });
         }
@@ -64,7 +64,7 @@ public sealed class RobotTelemetryController(
             return BadRequest(new { message = "Simulation speed must be 1x, 2x, 3x, or 4x." });
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "set_simulation_speed",
                 multiplier = request.Multiplier
@@ -72,7 +72,7 @@ public sealed class RobotTelemetryController(
             var payload = response.RootElement.Clone();
             return HasStatus(payload, "accepted") ? Accepted(payload) : Conflict(new { message = ReadMessage(payload) ?? "Gazebo rejected the speed request." });
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             return StatusCode(StatusCodes.Status502BadGateway, new { message = exception.Message });
         }
