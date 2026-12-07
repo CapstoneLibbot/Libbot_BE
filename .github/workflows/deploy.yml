@@ -78,14 +78,24 @@ jobs:
             -o StrictHostKeyChecking=yes \
             "$AZURE_USER@$AZURE_HOST" '
               set -euo pipefail
-              docker rm -f libot-api 2>/dev/null || true
               cd ~/Libbot_BE
               git fetch origin
               git checkout main
               git reset --hard origin/main
               cd docker
+              set +e
               docker compose up -d --build
-              docker compose ps
+              compose_status=$?
+              set -e
+              if [ "$compose_status" -ne 0 ]; then
+                echo "Docker Compose failed during startup; collecting container state and API logs." >&2
+                docker compose ps -a >&2 || true
+                docker inspect --format '{{json .State.Health}}' libbot-api >&2 || true
+                docker compose logs --tail 100 --no-color libbot-api >&2 || true
+                docker logs --tail 100 libbot-api >&2 || true
+                exit "$compose_status"
+              fi
+              docker compose ps -a
               for i in $(seq 1 12); do
                 if curl --fail --silent http://127.0.0.1:5205/api/health >/dev/null && curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
                   echo "LiBot stack is healthy."
@@ -94,6 +104,9 @@ jobs:
                 sleep 5
               done
               echo "Health check failed after deployment." >&2
-              docker compose logs --tail 40 >&2
+              docker compose ps -a >&2 || true
+              docker inspect --format '{{json .State.Health}}' libbot-api >&2 || true
+              docker compose logs --tail 100 --no-color libbot-api >&2 || true
+              docker compose logs --tail 100 --no-color voice-agent >&2 || true
               exit 1
             '
