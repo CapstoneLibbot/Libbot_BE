@@ -90,7 +90,7 @@ jobs:
               if [ "$compose_status" -ne 0 ]; then
                 echo "Docker Compose failed during startup; collecting container state and API logs." >&2
                 docker compose ps -a >&2 || true
-                docker inspect --format '{{json .State.Health}}' libbot-api >&2 || true
+                docker inspect --format "{{json .State.Health}}" libbot-api >&2 || true
                 docker compose logs --tail 100 --no-color libbot-api >&2 || true
                 docker logs --tail 100 libbot-api >&2 || true
                 exit "$compose_status"
@@ -105,7 +105,7 @@ jobs:
               done
               echo "Health check failed after deployment." >&2
               docker compose ps -a >&2 || true
-              docker inspect --format '{{json .State.Health}}' libbot-api >&2 || true
+              docker inspect --format "{{json .State.Health}}" libbot-api >&2 || true
               docker compose logs --tail 100 --no-color libbot-api >&2 || true
               docker compose logs --tail 100 --no-color voice-agent >&2 || true
               exit 1
