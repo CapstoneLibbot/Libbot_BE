@@ -8,4 +8,7 @@ public interface IRobotCameraStreamService
 
     /// <summary>Subscribes to live JPEG frames for a runtime and triggers on-demand streaming on the robot.</summary>
     IAsyncEnumerable<ReadOnlyMemory<byte>> SubscribeAsync(string runtimeId, CancellationToken cancellationToken);
+
+    /// <summary>Re-sends start_camera_stream if viewers are currently subscribed (e.g. after robot reconnect).</summary>
+    void EnsureStreamingIfNeeded(string runtimeId);
 }
