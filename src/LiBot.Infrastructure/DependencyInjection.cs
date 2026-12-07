@@ -58,6 +58,7 @@ public static class DependencyInjection
                 && options.CommandTimeoutSeconds is >= 1 and <= RobotMqttOptions.MaximumCommandTimeoutSeconds,
                 "RobotMqtt host, port, and timeouts must be valid.")
             .ValidateOnStart();
+        services.AddSingleton<IRobotCameraStreamService, RobotCameraStreamService>();
         services.AddSingleton<RobotMqttClient>();
         services.AddSingleton<IRobotCommandClient, RobotCommandClient>();
         services.AddHostedService(provider => provider.GetRequiredService<RobotMqttClient>());

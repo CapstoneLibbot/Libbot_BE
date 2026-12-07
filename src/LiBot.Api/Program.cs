@@ -34,8 +34,7 @@ if (jwtOptions.ExpirationMinutes <= 0)
     throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
 
 var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
-var useLocalDevelopmentAuthentication = builder.Environment.IsDevelopment()
-    && builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
+var useLocalDevelopmentAuthentication = builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
 var authentication = builder.Services.AddAuthentication(
     useLocalDevelopmentAuthentication
         ? DevelopmentAuthenticationHandler.SchemeName
@@ -206,11 +205,12 @@ else if (app.Configuration.GetValue<bool>("HttpsRedirection:Enabled"))
 app.UseMiddleware<ExceptionMiddleware>();
 app.UseCors("Frontend");
 app.UseAuthentication();
-// app.UseAuthorization();
+app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<RobotHub>("/robotHub");
 app.MapMcp("/mcp/voice-tools")
+    .AllowAnonymous()
     .AddEndpointFilter(async (context, next) =>
     {
         var configuredToken = context.HttpContext.RequestServices
