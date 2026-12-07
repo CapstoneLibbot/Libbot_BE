@@ -1,10 +1,9 @@
 using System.Text.Json;
 using LiBot.Api.Hubs;
 using LiBot.Application.Models;
-using LiBot.Application.Robot;
+using LiBot.Application.Interfaces;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
-using LiBot.Infrastructure.Robot;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
@@ -20,7 +19,7 @@ namespace LiBot.Api.Controllers;
 public class JobController(
     IJobDataService jobData,
     IWorkflowDocumentService workflowDocuments,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     IRobotRuntimeService runtimes,
     IHubContext<RobotHub> hub,
     ILogger<JobController> logger) : ControllerBase
@@ -196,7 +195,7 @@ public class JobController(
                 return Conflict("Simulation job has not been started.");
             try
             {
-                using var response = await tcpClient.SendAsync(simulationRuntimeId, new
+                using var response = await robotCommands.SendAsync(simulationRuntimeId, new
                 {
                     command = "cancel_workflow",
                     execution_id = simulationExecutionId
@@ -204,7 +203,7 @@ public class JobController(
                 if (!HasStatus(response.RootElement, "accepted"))
                     return Conflict(new { message = ReadMessage(response.RootElement) ?? "Robot did not cancel the workflow." });
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 return Conflict(new { message = exception.Message });
             }
@@ -228,7 +227,7 @@ public class JobController(
         {
             try
             {
-                using var response = await tcpClient.SendAsync(task.RuntimeId, new
+                using var response = await robotCommands.SendAsync(task.RuntimeId, new
                 {
                     command = "cancel_workflow",
                     execution_id = executionId
@@ -236,7 +235,7 @@ public class JobController(
                 if (!HasStatus(response.RootElement, "accepted"))
                     return Conflict(new { message = ReadMessage(response.RootElement) ?? "Robot did not cancel the workflow." });
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 return Conflict(new { message = exception.Message });
             }
@@ -303,7 +302,7 @@ public class JobController(
         JsonElement preflightResponse;
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "preflight_workflow",
                 runtime_id = runtimeId,
@@ -312,7 +311,7 @@ public class JobController(
             }, cancellationToken);
             preflightResponse = response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             logger.LogWarning(exception, "Workflow preflight failed for job {JobId} on {RuntimeId}.", id, runtimeId);
             return Conflict(new { message = exception.Message });
@@ -361,7 +360,7 @@ public class JobController(
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "start_workflow",
                 workflow_version = document.Version,
@@ -394,7 +393,7 @@ public class JobController(
             }
             return Accepted(new { jobId = id, executionId, runtimeId, status = "ACCEPTED" });
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             var failedState = new
             {
@@ -501,7 +500,7 @@ public class JobController(
         }
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(runtimeId, new
             {
                 command = "submit_event",
                 execution_id = executionId,
@@ -511,7 +510,7 @@ public class JobController(
             var payload = response.RootElement.Clone();
             return HasStatus(payload, "accepted") ? Accepted(payload) : Conflict(payload);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             return Conflict(new { message = exception.Message });
         }

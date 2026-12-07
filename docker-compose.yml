@@ -1,4 +1,23 @@
 services:
+  mqtt-broker:
+    image: eclipse-mosquitto:2
+    container_name: libot-mqtt-local
+    restart: unless-stopped
+    networks:
+      libot-network:
+        aliases:
+          - mqtt-broker
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mqtt/acl.conf:/mosquitto/config/acl.conf:ro
+      - ./.mqtt/passwords:/mosquitto/config/passwords:ro
+      - ./.mqtt/certs/server.crt:/mosquitto/certs/server.crt:ro
+      - ./.mqtt/certs/server.key:/mosquitto/certs/server.key:ro
+      - ./.mqtt/certs/ca.crt:/mosquitto/certs/ca.crt:ro
+      - ./.mqtt/data:/mosquitto/data
+
   libbot-api:
     build:
       context: .
@@ -10,8 +29,23 @@ services:
     environment:
       ASPNETCORE_URLS: http://+:8080
       Swagger__Enabled: "true"
+      RobotMqtt__Host: mqtt-broker
+      RobotMqtt__Port: "8883"
+      RobotMqtt__UseTls: "true"
+      RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
+      RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
+    depends_on:
+      - mqtt-broker
+    networks:
+      - libot-network
     ports:
       - "5205:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    volumes:
+      - ./.mqtt/certs/ca.crt:/mqtt-certs/ca.crt:ro
     restart: unless-stopped
+
+networks:
+  libot-network:
+    name: libot-network

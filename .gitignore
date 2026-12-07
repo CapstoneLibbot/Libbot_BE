@@ -10,6 +10,7 @@ obj/
 .env
 .env.*
 !.env.example
+.mqtt/
 
 # Python
 __pycache__/

@@ -1,7 +1,6 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.FacilityGuidance;
-using LiBot.Application.Robot;
 using LiBot.Contracts.Workflow;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;

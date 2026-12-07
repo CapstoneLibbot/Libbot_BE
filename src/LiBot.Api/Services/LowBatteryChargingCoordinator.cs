@@ -3,14 +3,12 @@ using System.Text.Json;
 using LiBot.Api.Hubs;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Application.Robot;
 using LiBot.Application.Services.Robot;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
-using LiBot.Infrastructure.Robot;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,10 +22,10 @@ namespace LiBot.Api.Services;
 public sealed class LowBatteryChargingCoordinator(
     IServiceScopeFactory scopeFactory,
     IRobotRuntimeService runtimes,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     IHubContext<RobotHub> hub,
     IConfiguration configuration,
-    ILogger<LowBatteryChargingCoordinator> logger) : BackgroundService
+    ILogger<LowBatteryChargingCoordinator> logger) : BackgroundService, IRobotTelemetryUpdatedHandler
 {
     private const double LowBatteryThreshold = 50;
     private const double RearmBatteryThreshold = 60;
@@ -220,7 +218,7 @@ public sealed class LowBatteryChargingCoordinator(
             JsonElement preflight;
             try
             {
-                using var response = await tcpClient.SendAsync("real", new
+                using var response = await robotCommands.SendAsync("real", new
                 {
                     command = "preflight_workflow",
                     runtime_id = "real",
@@ -229,7 +227,7 @@ public sealed class LowBatteryChargingCoordinator(
                 }, cancellationToken);
                 preflight = response.RootElement.Clone();
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 await NotifyBlockedAsync(episode, battery, $"Robot preflight failed: {exception.Message}", cancellationToken);
                 return;
@@ -347,7 +345,7 @@ public sealed class LowBatteryChargingCoordinator(
             JsonElement dispatchResponse;
             try
             {
-                using var response = await tcpClient.SendAsync("real", new
+                using var response = await robotCommands.SendAsync("real", new
                 {
                     command = "start_auto_charge",
                     workflow_version = storedDocument.Version,
@@ -361,7 +359,7 @@ public sealed class LowBatteryChargingCoordinator(
                 }, cancellationToken);
                 dispatchResponse = response.RootElement.Clone();
             }
-            catch (LiBotTcpException exception)
+            catch (RobotCommandException exception)
             {
                 job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new

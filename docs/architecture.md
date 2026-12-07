@@ -9,7 +9,7 @@ flowchart LR
     Client[Web / Mobile / Robot] --> API[LiBot.Api<br/>HTTP, SignalR, MCP]
     API --> APP[LiBot.Application<br/>Use cases và ports]
     APP --> DOMAIN[LiBot.Domain<br/>Quy tắc nghiệp vụ]
-    INFRA[LiBot.Infrastructure<br/>EF Core, TCP, S3, workers] --> APP
+    INFRA[LiBot.Infrastructure<br/>EF Core, MQTT, S3, workers] --> APP
     INFRA --> DOMAIN
     API -. composition root .-> INFRA
     API --> CONTRACTS[LiBot.Contracts<br/>Giao thức robot/workflow]
@@ -18,7 +18,7 @@ flowchart LR
 
 - `Domain` độc lập với các project còn lại, chứa entity, aggregate, enum và quy tắc nghiệp vụ.
 - `Application` chứa use case, kết quả ứng dụng và interface cho lưu trữ, robot, đồng hồ, thông báo. Tầng này không tham chiếu ASP.NET Core, EF Core hoặc Infrastructure.
-- `Infrastructure` hiện thực các interface của Application bằng EF Core, SQL Server, TCP, S3 và các adapter bên ngoài.
+- `Infrastructure` hiện thực các interface của Application bằng EF Core, SQL Server, MQTT cho robot, S3 và các adapter bên ngoài.
 - `Api` nhận request, kiểm tra/mapping HTTP, gọi Application và chuyển kết quả thành HTTP. Đây cũng là composition root, nơi lắp ráp ứng dụng.
 - `Contracts` chỉ dành cho payload/giao thức được chia sẻ ở ranh giới tiến trình, ví dụ robot runtime; không dùng làm nơi chứa quy tắc nghiệp vụ.
 
@@ -105,9 +105,9 @@ Các đường dẫn, HTTP verbs, response DTO, thông báo lỗi, thứ tự da
 
 Nền tảng đã tách thành bốn project chính, nhưng các ranh giới chưa đồng đều:
 
-1. `LowBatteryChargingCoordinator` ở API vừa là hosted worker, vừa điều phối nghiệp vụ, đọc `LiBotDbContext`, gửi TCP và phát SignalR. Chuyển tiếp theo thành Application use case + repository/runtime/notification ports; giữ hosted service làm adapter nhận sự kiện và gọi use case.
+1. `LowBatteryChargingCoordinator` ở API vừa là hosted worker, vừa điều phối nghiệp vụ, đọc `LiBotDbContext`, gửi lệnh robot và phát SignalR. Chuyển tiếp theo thành Application use case + repository/runtime/notification ports; giữ hosted service làm adapter nhận sự kiện và gọi use case.
 2. Các controller lớn như `WorkflowDataController`, `JobController` và `PatrolActionsController` còn giữ nhiều điều phối và chuyển đổi dữ liệu. Tách theo nhóm use case trước, giữ controller thành adapter HTTP mỏng.
-3. `BookGuidanceService`, `FacilityGuidanceService` và `InventoryWorkflowService` nằm trong Infrastructure nhưng có logic điều phối nghiệp vụ. Chuyển logic quy tắc sang Application; Infrastructure giữ lưu trữ, TCP và runtime registry.
+3. `BookGuidanceService`, `FacilityGuidanceService` và `InventoryWorkflowService` nằm trong Infrastructure nhưng có logic điều phối nghiệp vụ. Chuyển logic quy tắc sang Application; Infrastructure giữ lưu trữ, giao vận robot và runtime registry.
 4. Đăng ký các Application service đã được chuyển về `LiBot.Api.Composition`; Infrastructure vẫn đăng ký một số service điều phối workflow nằm trong chính Infrastructure. Tiếp tục chuyển đăng ký theo module khi dời use case ra khỏi Infrastructure.
 5. Các simulation store tĩnh là dữ liệu trong bộ nhớ của một process. Giữ nguyên cho chế độ mô phỏng hiện tại; khi cần chạy nhiều instance, thay bằng store có phạm vi dùng chung và TTL phù hợp.
 
