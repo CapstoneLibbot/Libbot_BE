@@ -105,8 +105,9 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
                 item.Author,
                 item.Publisher,
                 item.PublicationYear,
+                item.Description,
                 item.Image,
-                Classification = category == null ? null : category.Name
+                Category = category == null ? null : category.Name
             })
             .FirstOrDefaultAsync(cancellationToken);
         if (book is null) return null;
@@ -146,7 +147,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
 
         return new BookGuidanceDetail(
             book.Id, book.Isbn, book.Title, book.Author, book.Publisher, book.PublicationYear,
-            book.Classification, ["VIEW_LOCATION", "START_GUIDANCE", "RATE"], book.Image)
+            book.Category, book.Description, ["VIEW_LOCATION", "START_GUIDANCE", "RATE"], book.Image)
         {
             BookItems = bookItems
         };

@@ -19,6 +19,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RobotMqttOptions _options;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IRobotCameraStreamService _cameraStream;
     private readonly ILogger<RobotMqttClient> _logger;
     private readonly IMqttClient _client;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonDocument>> _pendingCommands = new();
@@ -29,10 +30,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     public RobotMqttClient(
         IOptions<RobotMqttOptions> options,
         IServiceScopeFactory scopeFactory,
+        IRobotCameraStreamService cameraStream,
         ILogger<RobotMqttClient> logger)
     {
         _options = options.Value;
         _scopeFactory = scopeFactory;
+        _cameraStream = cameraStream;
         _logger = logger;
         _client = new MqttClientFactory().CreateMqttClient();
         _client.ApplicationMessageReceivedAsync += HandleMessageAsync;
@@ -161,6 +164,19 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         if (topicParts.Length != 5 || topicParts[0] != "libot" || topicParts[1] != "v1") return;
         var runtimeId = topicParts[2].ToLowerInvariant();
         if (runtimeId is not ("real" or "sim")) return;
+
+        var channel = topicParts[3] + "/" + topicParts[4];
+        if (channel == "robot/camera")
+        {
+            var payloadSequence = args.ApplicationMessage.Payload;
+            if (!payloadSequence.IsEmpty)
+            {
+                var buffer = new byte[payloadSequence.Length];
+                System.Buffers.BuffersExtensions.CopyTo(payloadSequence, buffer);
+                _cameraStream.PublishFrame(runtimeId, buffer);
+            }
+            return;
+        }
 
         try
         {
