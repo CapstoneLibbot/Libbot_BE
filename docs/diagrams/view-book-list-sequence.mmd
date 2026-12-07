@@ -1,4 +1,4 @@
-%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkgColor":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
 sequenceDiagram
 actor Reader
 participant App as Reader App
@@ -7,22 +7,71 @@ participant Service as BookService
 participant Repo as BookRepository
 participant DB as LiBotDbContext
 
-Reader->>+App: Open book list and set filters
-App->>+API: GET /api/books with query parameters
-API->>API: Validate parameters and build BookQuery
-API->>+Service: GetAllAsync(query)
-Service->>Service: Normalize page and pageSize
-Service->>+Repo: SearchAsync(query)
-Repo->>+DB: Count filtered books
-DB-->>-Repo: Total count
-Repo->>+DB: Load sorted page and requested details
-DB-->>-Repo: Book entities and requested details
-Repo->>Repo: Project to BookResponse items
-Repo-->>-Service: Items and totalCount
-Service->>Service: Build paged BookListResponse
-Service-->>-API: BookListResponse
-API->>API: Wrap in BaseResponse
-API-->>App: 200 OK with book list
-App-->>Reader: Display list and page information
-deactivate API
-deactivate App
+Reader->>App: Open book list and set filters
+App->>API: GET /api/books with query parameters
+API->>API: Validate paging values
+alt Page, pageSize, or page offset is invalid
+    API-->>App: 400 Bad Request
+    App-->>Reader: Show paging error
+else Paging values are valid
+    API->>API: Validate sortBy
+    alt sortBy is unsupported
+        API-->>App: 400 Bad Request
+        App-->>Reader: Show sorting error
+    else sortBy is supported
+        API->>API: Validate sortOrder
+        alt sortOrder is not asc or desc
+            API-->>App: 400 Bad Request
+            App-->>Reader: Show sorting error
+        else sortOrder is valid
+            API->>API: Validate expand values
+            alt expand contains an unsupported value
+                API-->>App: 400 Bad Request
+                App-->>Reader: Show expansion error
+            else expand values are valid
+                API->>Service: GetAllAsync(query)
+                Service->>Service: Normalize page and pageSize
+                Service->>Repo: SearchAsync(normalized query)
+                Repo->>Repo: Build filtered book query
+                alt categoryId is supplied
+                    Repo->>DB: Filter by categoryId
+                else categoryId is not supplied
+                    Repo->>Repo: Skip category filter
+                end
+                alt Search text is non-empty
+                    Repo->>DB: Filter ISBN, title, author and publisher by text
+                else Search text is empty
+                    Repo->>Repo: Skip text filter
+                end
+                Repo->>DB: Count filtered books
+                DB-->>Repo: totalCount
+                Repo->>Repo: Select sort column from sortBy switch
+                alt sortOrder is desc
+                    Repo->>DB: Load requested page in descending order
+                else sortOrder is asc
+                    Repo->>DB: Load requested page in ascending order
+                end
+                DB-->>Repo: Page of book entities
+                alt Category is requested
+                    Repo->>DB: Load categories for page
+                    DB-->>Repo: Category details
+                else Category is not requested
+                    Repo->>Repo: Skip category query
+                end
+                alt Items are requested
+                    Repo->>DB: Load items for page
+                    DB-->>Repo: Book items
+                else Items are not requested
+                    Repo->>Repo: Skip items query
+                end
+                Repo->>Repo: Project books with requested details
+                Repo-->>Service: Items and totalCount
+                Service->>Service: Build paged BookListResponse
+                Service-->>API: BookListResponse
+                API->>API: Wrap in BaseResponse
+                API-->>App: 200 OK with book list
+                App-->>Reader: Display list and page information
+            end
+        end
+    end
+end

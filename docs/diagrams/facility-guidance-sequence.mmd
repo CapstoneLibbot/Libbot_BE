@@ -1,65 +1,59 @@
-%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkgColor":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
 sequenceDiagram
 actor Reader
 participant App as Reader App
 participant API as FacilityGuidanceController
 participant Service as FacilityGuidanceService
 participant FacilityRepo as FacilityGuidanceRepository
-participant WorkflowRepo as GuidanceWorkflowRepository
 participant DB as LiBotDbContext
-participant Robot as LiBot Runtime
 
-Reader->>+App: Search destination
-App->>+API: GET /api/facility-guidance/search
-API->>API: Validate search parameters
-API->>+Service: SearchAsync(query, page, pageSize, mapId)
-Service->>+FacilityRepo: SearchAsync(query, exact, page, pageSize, mapId)
-FacilityRepo->>+DB: Find active WAYPOINTs and page results
-DB-->>-FacilityRepo: Destination rows
-FacilityRepo-->>-Service: FacilitySearchResponse
-Service-->>-API: FacilitySearchResponse
-API-->>App: 200 OK with destinations
-App-->>Reader: Show destinations
-deactivate API
-deactivate App
-
-Reader->>+App: Select destination and start guidance
-App->>+API: POST /api/facility-guidance/start
-API->>API: Check runtime and navigation preconditions
-API->>+Service: GetFacilityAsync(facilityId)
-Service->>+FacilityRepo: GetFacilityAsync(facilityId)
-FacilityRepo->>+DB: Load active waypoint, map and floor
-DB-->>-FacilityRepo: Facility location
-FacilityRepo-->>-Service: FacilityGuidanceDetail
-Service-->>-API: FacilityGuidanceDetail
-API->>+Service: StartAsync(request, backendBaseUrl)
-Service->>+WorkflowRepo: GetActiveWorkflowsAsync(FACILITY_GUIDANCE)
-WorkflowRepo->>+DB: Load active workflow with tasks and steps
-DB-->>-WorkflowRepo: Workflow data
-WorkflowRepo-->>-Service: Active workflow
-Service->>Service: Build robot document and create job execution
-Service->>+WorkflowRepo: CreateExecutionAsync(job, task, document, context)
-WorkflowRepo->>+DB: Save job, tasks and steps
-DB-->>-WorkflowRepo: Execution saved
-WorkflowRepo-->>-Service: Execution persisted
-Service->>Service: Load persisted workflow steps
-Note over Service,Robot: Workflow command is sent through LiBotTcpClient.
-Service->>+Robot: start_workflow(jobId, context, steps)
-Robot-->>-Service: Accepted or failed
-alt Guidance started
-    Service->>Service: Register executionId and runtimeId
-    Service-->>API: Start result accepted
-    API-->>App: 202 Accepted with jobId
-    App-->>Reader: Guidance started
-else Robot rejected or unavailable
-    Service->>+WorkflowRepo: Save failed execution state
-    WorkflowRepo->>+DB: Save failed job and task
-    DB-->>-WorkflowRepo: Failure saved
-    WorkflowRepo-->>-Service: Saved
-    Service-->>API: Rejected or unavailable error
-    API-->>App: 422 or 503
-    App-->>Reader: Show error
+Reader->>App: Search destination
+App->>API: GET /api/facility-guidance/search
+API->>API: Validate matchMode
+alt matchMode is not FUZZY or EXACT
+    API-->>App: 400 Bad Request
+    App-->>Reader: Show search parameter error
+else matchMode is valid
+    API->>API: Validate page
+    alt page is less than 1
+        API-->>App: 400 Bad Request
+        App-->>Reader: Show page error
+    else page is valid
+        API->>API: Validate pageSize
+        alt pageSize is less than 1 or greater than 100
+            API-->>App: 400 Bad Request
+            App-->>Reader: Show page size error
+        else pageSize is valid
+            API->>API: Validate page offset
+            alt Page offset exceeds the supported range
+                API-->>App: 400 Bad Request
+                App-->>Reader: Show page range error
+            else Page offset is valid
+                API->>Service: SearchAsync(query, matchMode, page, pageSize, mapId)
+                Service->>Service: Set exact matching when matchMode is EXACT
+                Service->>FacilityRepo: SearchAsync(query, exact, page, pageSize, mapId)
+                FacilityRepo->>DB: Find active WAYPOINTs joined to map and floor
+                alt mapId is set and is not empty
+                    FacilityRepo->>DB: Filter destinations by mapId
+                else mapId is absent or empty
+                    FacilityRepo->>FacilityRepo: Skip map filter
+                end
+                alt Search text is non-empty
+                    alt matchMode is EXACT
+                        FacilityRepo->>DB: Filter by exact endpoint name
+                    else matchMode is FUZZY
+                        FacilityRepo->>DB: Filter endpoint name with LIKE
+                    end
+                else Search text is empty
+                    FacilityRepo->>FacilityRepo: Skip name filter
+                end
+                FacilityRepo->>DB: Count and load sorted destination page
+                DB-->>FacilityRepo: Destinations and totalCount
+                FacilityRepo-->>Service: FacilitySearchResponse
+                Service-->>API: FacilitySearchResponse
+                API-->>App: 200 OK with destinations
+                App-->>Reader: Show destinations
+            end
+        end
+    end
 end
-deactivate Service
-deactivate API
-deactivate App

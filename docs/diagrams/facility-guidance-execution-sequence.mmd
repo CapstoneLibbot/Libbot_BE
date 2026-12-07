@@ -1,0 +1,82 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkgColor":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Reader
+participant App as Reader App
+participant API as FacilityGuidanceController
+participant Service as FacilityGuidanceService
+participant WorkflowRepo as GuidanceWorkflowRepository
+participant JobData as JobDataService
+participant RuntimeRegistry as FacilityGuidanceRuntimeRegistry
+participant DB as LiBotDbContext
+participant Robot as LiBot Runtime
+
+API->>Service: StartAsync(normalized request, backendBaseUrl)
+Service->>WorkflowRepo: GetActiveWorkflowsAsync(FACILITY_GUIDANCE)
+WorkflowRepo->>DB: Load active workflows with tasks and steps
+DB-->>WorkflowRepo: Active workflow collection
+WorkflowRepo-->>Service: Active workflows
+alt More than one active workflow
+    Service-->>API: Workflow configuration exception
+    API-->>App: 500 Internal Server Error
+    App-->>Reader: Show workflow configuration error
+else No active workflow
+    Service-->>API: Result without workflow
+    API-->>App: 500 Internal Server Error
+    App-->>Reader: Show workflow configuration error
+else Exactly one active workflow
+        Service->>Service: Validate task sequences, steps and step configuration JSON
+        alt No tasks, duplicate task sequence, missing step or invalid step configuration
+        Service-->>API: Workflow configuration exception
+        API-->>App: 500 Internal Server Error
+        App-->>Reader: Show workflow configuration error
+        else Tasks, steps and step configurations are valid
+        Service->>Service: BuildRobotDocumentAsync(runtimeId)
+            alt Robot workflow document is missing or invalid
+            Service-->>API: Workflow configuration exception
+            API-->>App: 500 Internal Server Error
+            App-->>Reader: Show workflow configuration error
+        else Robot workflow document is ready
+            Service->>WorkflowRepo: CreateExecutionAsync(job, task, document, context)
+            WorkflowRepo->>DB: Save job, task and workflow steps
+            DB-->>WorkflowRepo: Execution saved
+            WorkflowRepo-->>Service: Execution persisted
+            Service->>JobData: GetRobotWorkflowDocumentAsync(jobId)
+            JobData->>DB: Load persisted workflow steps
+            DB-->>JobData: Steps or missing
+            alt Persisted workflow steps are missing
+                JobData-->>Service: Missing workflow document
+                Service-->>API: Workflow configuration exception
+                API-->>App: 500 Internal Server Error
+                App-->>Reader: Show workflow configuration error
+            else Persisted workflow steps were loaded
+                JobData-->>Service: Robot workflow document
+                Service->>Robot: start_workflow(jobId, context, steps)
+                alt Robot accepts the workflow
+                    Robot-->>Service: Accepted
+                    Service->>RuntimeRegistry: Register executionId and runtimeId
+                    Service-->>API: Accepted result with jobId
+                    API-->>App: 202 Accepted
+                    App-->>Reader: Guidance started
+                else Robot rejects the workflow
+                    Robot-->>Service: Rejected response
+                    Service->>WorkflowRepo: Save failed execution state
+                    WorkflowRepo->>DB: Save failed job and task
+                    DB-->>WorkflowRepo: Failure saved
+                    WorkflowRepo-->>Service: Saved
+                    Service-->>API: Rejected result
+                    API-->>App: 422 Unprocessable Entity
+                    App-->>Reader: Show robot rejection
+                else Robot runtime is unavailable
+                    Robot-->>Service: TCP error
+                    Service->>WorkflowRepo: Save failed execution state
+                    WorkflowRepo->>DB: Save failed job and task
+                    DB-->>WorkflowRepo: Failure saved
+                    WorkflowRepo-->>Service: Saved
+                    Service-->>API: Robot unavailable exception
+                    API-->>App: 503 Service Unavailable
+                    App-->>Reader: Show runtime unavailable
+                end
+            end
+        end
+    end
+end

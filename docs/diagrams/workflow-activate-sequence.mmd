@@ -7,26 +7,49 @@ participant Service as WorkflowManagementService
 participant Repo as WorkflowRepository
 participant DB as LiBotDbContext
 
-Admin->>+UI: Activate a workflow
-UI->>+API: POST /api/workflows/{id}/activate
-API->>+Service: ActivateAsync(id)
-Service->>+Repo: ActivateAsync(id)
-Repo->>+DB: Load workflow and switch active workflow of same type
-DB-->>-Repo: Activated workflow or missing
-Repo-->>-Service: Activation result
+Admin->>UI: Activate a workflow
+UI->>API: POST /api/workflows/{id}/activate
+API->>Service: ActivateAsync(id)
+Service->>Repo: ActivateAsync(id)
+Repo->>DB: Begin serializable transaction and find workflow by ID
+DB-->>Repo: Workflow or missing
 alt Workflow not found
+    Repo-->>Service: false
+else Workflow found
+    Repo->>DB: Find active workflows with the same type
+    DB-->>Repo: Matching active workflows
+    loop For each matching active workflow (zero or more)
+        alt Current workflow ID differs from target ID
+            Repo->>Repo: Deactivate the current workflow
+        else Current workflow is the target
+            Repo->>Repo: Keep the target active
+        end
+    end
+    Repo->>Repo: Set target workflow active
+    Repo->>DB: Save changes and commit transaction
+    DB-->>Repo: Changes committed
+    Repo-->>Service: true
+end
+
+alt Repository activation returned false
     Service-->>API: NotFound
+else Repository activation returned true
+    Service->>Repo: GetByIdAsync(id, tracking: false)
+    Repo->>DB: Load workflow with tasks and steps
+    DB-->>Repo: Workflow aggregate or missing
+    Repo-->>Service: Workflow aggregate or missing
+    alt Aggregate is missing
+        Service-->>API: NotFound
+    else Aggregate was loaded
+        Service->>Service: Map aggregate to WorkflowResponse
+        Service-->>API: Success with activated workflow
+    end
+end
+
+alt result.Status == NotFound
     API-->>UI: 404 Not Found
-else Workflow activated
-    Service->>+Repo: GetByIdAsync(id, tracking: false)
-    Repo->>+DB: Load activated workflow with tasks and steps
-    DB-->>-Repo: Workflow aggregate
-    Repo-->>-Service: WorkflowAggregate
-    Service->>Service: Map to WorkflowResponse
-    Service-->>API: Activated workflow
-    API-->>UI: 200 OK
+    UI-->>Admin: Show workflow not found
+else result.Status is not NotFound
+    API-->>UI: 200 OK with WorkflowResponse
     UI-->>Admin: Show active workflow
 end
-deactivate Service
-deactivate API
-deactivate UI

@@ -7,27 +7,40 @@ participant Service as BookService
 participant Repo as BookRepository
 participant DB as LiBotDbContext
 
-Reader->>+App: Open book detail
-App->>+API: GET /api/books/{id}?expand=category,items
+Reader->>App: Open book detail
+App->>API: GET /api/books/{id}?expand=category,items
 API->>API: Validate expand values
-API->>+Service: GetByIdAsync(id, expand)
-Service->>+Repo: GetByIdAsync(id, expand)
-Repo->>+DB: Find book and requested category/items
-DB-->>-Repo: Book with details or null
-alt Book not found
-    Repo-->>Service: null
-    Service-->>API: null
-    API-->>App: 404 Not Found
-    App-->>Reader: Show book not found
-else Book found
-    Repo->>Repo: Project to BookResponse
-    Repo-->>Service: BookResponse
-    Service-->>API: BookResponse
-    API->>API: Wrap in BaseResponse
-    API-->>App: 200 OK with book detail
-    App-->>Reader: Display book information
+alt Invalid expand value
+    API-->>App: 400 Bad Request
+    App-->>Reader: Show request error
+else Expand values are valid
+    API->>Service: GetByIdAsync(id, expand)
+    Service->>Repo: GetByIdAsync(id, expand)
+    Repo->>DB: Find book by ID
+    DB-->>Repo: Book or missing
+    alt Book not found
+        Repo-->>Service: null
+        Service-->>API: null
+        API-->>App: 404 Not Found
+        App-->>Reader: Show book not found
+    else Book found
+        alt Category is requested
+            Repo->>DB: Load category details
+            DB-->>Repo: Category details
+        else Category is not requested
+            Repo->>Repo: Skip category query
+        end
+        alt Items are requested
+            Repo->>DB: Load book items
+            DB-->>Repo: Book items
+        else Items are not requested
+            Repo->>Repo: Skip items query
+        end
+        Repo->>Repo: Project book and requested details
+        Repo-->>Service: BookResponse
+        Service-->>API: BookResponse
+        API->>API: Wrap in BaseResponse
+        API-->>App: 200 OK with book detail
+        App-->>Reader: Display book information
+    end
 end
-deactivate Repo
-deactivate Service
-deactivate API
-deactivate App

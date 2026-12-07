@@ -7,24 +7,65 @@ participant Service as BookService
 participant Repo as BookRepository
 participant DB as LiBotDbContext
 
-Librarian->>+App: Enter book details and save
-App->>+API: POST /api/books with BookWriteRequest
-API->>+Service: CreateAsync(request)
+Librarian->>App: Enter book details and save
+App->>API: POST /api/books with BookWriteRequest
+API->>Service: CreateAsync(request)
 Service->>Service: Validate required fields
-Service->>+Repo: Check category and ISBN, then create
-Repo->>+DB: Validate references and ISBN, save book
-DB-->>-Repo: Created book or validation error
-Repo-->>-Service: BookResponse or error
-alt Creation rejected
-    Service-->>API: Validation, category, or ISBN error
-    API-->>App: 400, 404, or 409
-    App-->>Librarian: Show creation error
-else Book created
-    Service-->>API: BookResponse
-    API->>API: Build response and Location URL
-    API-->>App: 201 Created
-    App-->>Librarian: Show created book
+alt ISBN, title, author missing or publication year is negative
+    Service-->>API: ArgumentException
+    API-->>App: 400 Bad Request
+    App-->>Librarian: Show validation error
+else Required fields are valid
+    Service->>Service: Validate optional category reference
+    alt Category ID is supplied
+        Service->>Repo: CategoryExistsAsync(categoryId)
+        Repo->>DB: Check category ID
+        DB-->>Repo: Category exists or is missing
+        Repo-->>Service: Exists or missing
+        alt Category is missing
+            Service-->>API: KeyNotFoundException
+            API-->>App: 404 Not Found
+            App-->>Librarian: Show category error
+        else Category exists
+            Service->>Repo: IsbnExistsAsync(isbn)
+            Repo->>DB: Check ISBN uniqueness
+            DB-->>Repo: ISBN exists or is unique
+            Repo-->>Service: Duplicate or unique
+            alt ISBN already exists
+                Service-->>API: InvalidOperationException
+                API-->>App: 409 Conflict
+                App-->>Librarian: Show duplicate ISBN error
+            else ISBN is unique
+                Service->>Repo: CreateAsync(request)
+                Repo->>DB: Insert book and save changes
+                DB-->>Repo: Book saved
+                Repo->>DB: Reload created book
+                DB-->>Repo: Created book
+                Repo-->>Service: BookResponse
+                Service-->>API: BookResponse
+                API-->>App: 201 Created with Location
+                App-->>Librarian: Show created book
+            end
+        end
+    else Category ID is not supplied
+        Service->>Repo: IsbnExistsAsync(isbn)
+        Repo->>DB: Check ISBN uniqueness
+        DB-->>Repo: ISBN exists or is unique
+        Repo-->>Service: Duplicate or unique
+        alt ISBN already exists
+            Service-->>API: InvalidOperationException
+            API-->>App: 409 Conflict
+            App-->>Librarian: Show duplicate ISBN error
+        else ISBN is unique
+            Service->>Repo: CreateAsync(request)
+            Repo->>DB: Insert book and save changes
+            DB-->>Repo: Book saved
+            Repo->>DB: Reload created book
+            DB-->>Repo: Created book
+            Repo-->>Service: BookResponse
+            Service-->>API: BookResponse
+            API-->>App: 201 Created with Location
+            App-->>Librarian: Show created book
+        end
+    end
 end
-deactivate Service
-deactivate API
-deactivate App

@@ -1,0 +1,106 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","secondaryColor":"#ffffff","tertiaryColor":"#ffffff","actorBkgColor":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","loopTextColor":"#000000","noteBkgColor":"#ffffff","noteBorderColor":"#000000","noteTextColor":"#000000","activationBkgColor":"#ffffff","activationBorderColor":"#000000"}}}%%
+sequenceDiagram
+actor Reader
+participant App as Reader App
+participant API as FacilityGuidanceController
+participant Service as FacilityGuidanceService
+participant FacilityRepo as FacilityGuidanceRepository
+participant JobData as JobDataService
+participant Runtimes as RobotRuntimeService
+participant DB as LiBotDbContext
+
+Reader->>App: Select destination and start guidance
+App->>API: POST /api/facility-guidance/start
+API->>API: Validate runtimeId and facilityId
+alt runtimeId or facilityId is missing
+    API-->>App: 400 Bad Request
+    App-->>Reader: Show required field error
+else Required fields are present
+    API->>API: Normalize runtimeId
+    API->>Runtimes: Get runtime by ID
+    Runtimes-->>API: Runtime or missing
+    alt Runtime is not configured
+        API-->>App: 400 Bad Request
+        App-->>Reader: Show runtime configuration error
+    else Runtime is configured
+        alt Runtime is sim
+            API-->>App: 409 Conflict
+            App-->>Reader: Start simulation from the job Run button
+        else Runtime is not sim
+            API->>Service: GetFacilityAsync(facilityId)
+            Service->>FacilityRepo: GetFacilityAsync(facilityId)
+            FacilityRepo->>DB: Load active waypoint with map and floor
+            DB-->>FacilityRepo: Facility or missing
+            FacilityRepo-->>Service: Facility or missing
+            Service-->>API: Facility or missing
+            alt Facility is missing
+                API-->>App: 404 Not Found
+                App-->>Reader: Show facility not found
+            else Facility was found
+                API->>API: Validate endpoint coordinates
+                alt Any endpoint coordinate is not finite
+                    API-->>App: 422 Unprocessable Entity
+                    App-->>Reader: Show invalid destination
+                else Endpoint coordinates are valid
+                    API->>Runtimes: Validate guidance start and arm lease
+                    Runtimes-->>API: Runtime error or valid
+                    alt Runtime validation returns an error
+                        API-->>App: 409 Conflict
+                        App-->>Reader: Show runtime precondition error
+                    else Runtime validation succeeds
+                        API->>API: Parse runtime activeMapId
+                        alt activeMapId is invalid
+                            API-->>App: 409 Conflict
+                            App-->>Reader: Show no active map error
+                        else activeMapId is valid
+                            alt Destination map differs from activeMapId
+                                API-->>App: 409 Conflict
+                                App-->>Reader: Show wrong map error
+                            else Destination is on the active map
+                                API->>JobData: MapExistsAsync(activeMapId)
+                                JobData->>DB: Check active map
+                                DB-->>JobData: Map exists or missing
+                                JobData-->>API: Exists or missing
+                                alt Active map is missing
+                                    API-->>App: 404 Not Found
+                                    App-->>Reader: Show active map not found
+                                else Active map exists
+                                    alt RobotId is empty
+                                        API->>JobData: GetOrCreateRobotIdForMapAsync
+                                        JobData->>DB: Find or create robot for map
+                                        DB-->>JobData: Robot ID
+                                        JobData-->>API: Robot ID
+                                    else RobotId is supplied
+                                        API->>JobData: RobotExistsAsync(robotId)
+                                        JobData->>DB: Check robot ID
+                                        DB-->>JobData: Robot exists or missing
+                                        JobData-->>API: Exists or missing
+                                        alt Supplied robot is missing
+                                            break Robot was not found
+                                                API-->>App: 404 Not Found
+                                                App-->>Reader: Show robot not found
+                                            end
+                                        else Supplied robot exists
+                                            API->>API: Continue with supplied robot ID
+                                        end
+                                    end
+                                    alt BackendBaseUrl is supplied
+                                        API->>API: Use request BackendBaseUrl
+                                    else BackendBaseUrl is absent
+                                        API->>API: Read configured backend base URL
+                                        alt Configured backend URL is available
+                                            API->>API: Use configured backend URL
+                                        else Configured backend URL is absent
+                                            API->>API: Use request origin
+                                        end
+                                    end
+                                    API->>Service: StartAsync(normalized request, backendBaseUrl)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
