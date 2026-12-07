@@ -34,7 +34,8 @@ if (jwtOptions.ExpirationMinutes <= 0)
     throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
 
 var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
-var useLocalDevelopmentAuthentication = builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
+var useLocalDevelopmentAuthentication = builder.Environment.IsDevelopment()
+    && builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
 var authentication = builder.Services.AddAuthentication(
     useLocalDevelopmentAuthentication
         ? DevelopmentAuthenticationHandler.SchemeName
