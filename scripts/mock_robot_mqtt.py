@@ -196,6 +196,7 @@ class MockRobotMqtt:
                 self._log(f"Synced activeMapId from backend: {self.active_map_id}")
         except Exception as exc:
             self._log(f"Could not auto-sync activeMapId: {exc}")
+        self.publish_sample_map()
 
     def _on_disconnect(self, client: mqtt.Client, userdata: Any, disconnect_flags: Any, reason_code: Any, properties: Any) -> None:
         self._ready.clear()
