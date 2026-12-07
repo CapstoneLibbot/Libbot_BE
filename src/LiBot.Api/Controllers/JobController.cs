@@ -39,8 +39,10 @@ public class JobController(
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
+            var status = GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)
+                ?? FormatJobStatus(job.Status);
             items.Add(new JobListItemResponse(job.Id, job.Name,
-                GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status), task?.RuntimeId));
+                status, FormatPriority(job.Priority), task?.RuntimeId));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
@@ -745,8 +747,11 @@ public class JobController(
     private static JobResponse ToResponse(Job job, string? robotName, Guid? robotId, string? runtimeId = null,
         string? statusOverride = null) =>
         new(job.Id, job.WorkflowId, job.Name, job.Description,
-            statusOverride ?? (job.Status == "Pending" ? "QUEUED" : job.Status.ToUpperInvariant()), FormatPriority(job.Priority),
+            statusOverride ?? FormatJobStatus(job.Status), FormatPriority(job.Priority),
             job.CreatedAtUtc, job.StartedAtUtc, job.CompletedAtUtc, robotId, robotName, runtimeId);
+
+    private static string FormatJobStatus(string status) =>
+        status == "Pending" ? "QUEUED" : status.ToUpperInvariant();
 
     private async Task PublishLibrarianWorkflowNotificationAsync(
         Guid jobId,

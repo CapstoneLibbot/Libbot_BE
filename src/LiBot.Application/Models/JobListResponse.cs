@@ -1,6 +1,6 @@
 namespace LiBot.Application.Models;
 
-public record JobListItemResponse(Guid Id, string WorkflowName, string Status, string? RuntimeId);
+public record JobListItemResponse(Guid Id, string WorkflowName, string Status, string Priority, string? RuntimeId);
 
 public record JobListResponse(
     IReadOnlyList<JobListItemResponse> Items,
