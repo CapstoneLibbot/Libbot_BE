@@ -19,6 +19,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RobotMqttOptions _options;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IRobotCameraStreamService _cameraStream;
     private readonly ILogger<RobotMqttClient> _logger;
     private readonly IMqttClient _client;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonDocument>> _pendingCommands = new();
@@ -29,10 +30,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     public RobotMqttClient(
         IOptions<RobotMqttOptions> options,
         IServiceScopeFactory scopeFactory,
+        IRobotCameraStreamService cameraStream,
         ILogger<RobotMqttClient> logger)
     {
         _options = options.Value;
         _scopeFactory = scopeFactory;
+        _cameraStream = cameraStream;
         _logger = logger;
         _client = new MqttClientFactory().CreateMqttClient();
         _client.ApplicationMessageReceivedAsync += HandleMessageAsync;
@@ -162,6 +165,19 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         var runtimeId = topicParts[2].ToLowerInvariant();
         if (runtimeId is not ("real" or "sim")) return;
 
+        var channel = topicParts[3] + "/" + topicParts[4];
+        if (channel == "robot/camera")
+        {
+            var payloadSequence = args.ApplicationMessage.Payload;
+            if (!payloadSequence.IsEmpty)
+            {
+                var buffer = new byte[payloadSequence.Length];
+                System.Buffers.BuffersExtensions.CopyTo(payloadSequence, buffer);
+                _cameraStream.PublishFrame(runtimeId, buffer);
+            }
+            return;
+        }
+
         try
         {
             using var document = JsonDocument.Parse(args.ApplicationMessage.Payload);
@@ -197,7 +213,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                     await DispatchRpcAsync(runtimeId, root, operation, payload);
                     break;
                 case "robot/status":
-                    _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, payload.ToString());
+                    var statusText = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("status", out var ps)
+                        ? ps.GetString()
+                        : root.TryGetProperty("status", out var rs) ? rs.GetString() : null;
+                    _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, statusText ?? payload.ToString());
+                    if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
+                        _cameraStream.EnsureStreamingIfNeeded(runtimeId);
                     break;
             }
         }

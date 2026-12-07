@@ -10,7 +10,8 @@ public sealed record BookGuidanceDetail(
     string Author,
     string? Publisher,
     int? PublicationYear,
-    string? Classification,
+    string? Category,
+    string? Description,
     IReadOnlyList<string> Actions,
     string? Image)
 {

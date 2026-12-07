@@ -8,6 +8,6 @@ public sealed record BookSearchItem(
     string Isbn,
     string Title,
     string Author,
-    string? Classification,
+    string? Category,
     int AvailableCopies,
     string? Image);

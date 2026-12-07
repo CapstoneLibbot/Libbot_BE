@@ -12,4 +12,5 @@ public static class RobotMqttTopics
     public static string RobotTelemetry(string runtimeId) => $"{Root}/{runtimeId}/robot/telemetry";
     public static string RobotMap(string runtimeId) => $"{Root}/{runtimeId}/robot/map";
     public static string RobotStatus(string runtimeId) => $"{Root}/{runtimeId}/robot/status";
+    public static string RobotCamera(string runtimeId) => $"{Root}/{runtimeId}/robot/camera";
 }

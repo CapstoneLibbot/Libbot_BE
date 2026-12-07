@@ -41,7 +41,7 @@ public class JobController(
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
             items.Add(new JobListItemResponse(job.Id, job.Name,
-                GetReportedJobStatus(job, task), task?.RuntimeId));
+                GetReportedJobStatus(job, task), FormatPriority(job.Priority), task?.RuntimeId));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
@@ -74,12 +74,28 @@ public class JobController(
         var runtime = runtimes.Get(runtimeId);
         if (runtimeId is not ("sim" or "real") || runtime is null)
             return BadRequest(new { message = "runtimeId must identify a configured 'sim' or 'real' runtime." });
+        Guid? requestedMapId = null;
+        if (!string.IsNullOrWhiteSpace(request.MapId))
+        {
+            if (!Guid.TryParse(request.MapId, out var parsedMapId))
+                return BadRequest(new { message = "mapId must be a valid GUID." });
+            requestedMapId = parsedMapId;
+        }
+        if (HasMapId(request.InitialContext) && !ReadMapId(request.InitialContext).HasValue)
+            return BadRequest(new { message = "initialContext.map_id must be a valid GUID." });
+        var contextMapId = ReadMapId(request.InitialContext);
+        if (requestedMapId.HasValue && contextMapId.HasValue && requestedMapId != contextMapId)
+            return BadRequest(new { message = "mapId must match initialContext.map_id." });
+        var selectedMapId = requestedMapId ?? contextMapId;
+        if (selectedMapId.HasValue && !await jobData.MapExistsAsync(selectedMapId.Value, cancellationToken))
+            return NotFound("Job map was not found.");
+
         Guid? robotId = Guid.TryParse(request.RobotId, out var suppliedRobotId)
             ? suppliedRobotId
             : null;
         if (robotId is null || robotId == Guid.Empty)
         {
-            var mapId = ReadMapId(request.InitialContext);
+            var mapId = selectedMapId;
             if (mapId is null
                 && Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
                 mapId = activeMapId;
@@ -97,8 +113,22 @@ public class JobController(
         var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
             robotId.Value, workflowId, priority: ParsePriority(request.Priority));
         job.Update(job.Name, job.Description, job.Priority, workflowId);
-        var initialContextJson = request.InitialContext is { ValueKind: JsonValueKind.Object } initialContext
-            ? initialContext.GetRawText()
+        var initialContextValues = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (request.InitialContext is { ValueKind: JsonValueKind.Object } initialContext)
+        {
+            foreach (var property in initialContext.EnumerateObject())
+                initialContextValues[property.Name] = property.Value.Clone();
+        }
+        if (selectedMapId.HasValue)
+        {
+            foreach (var key in initialContextValues.Keys.Where(key =>
+                         string.Equals(key, "map_id", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(key, "mapId", StringComparison.OrdinalIgnoreCase)).ToArray())
+                initialContextValues.Remove(key);
+            initialContextValues["map_id"] = JsonSerializer.SerializeToElement(selectedMapId.Value.ToString("D"));
+        }
+        var initialContextJson = initialContextValues.Count > 0
+            ? JsonSerializer.Serialize(initialContextValues)
             : null;
         RobotWorkflowDocument workflowDocument;
         try
@@ -132,6 +162,14 @@ public class JobController(
                && Guid.TryParse(mapIdElement.GetString(), out var mapId)
             ? mapId
             : null;
+    }
+
+    private static bool HasMapId(JsonElement? initialContext)
+    {
+        if (!initialContext.HasValue || initialContext.Value.ValueKind != JsonValueKind.Object)
+            return false;
+        return initialContext.Value.TryGetProperty("map_id", out _)
+               || initialContext.Value.TryGetProperty("mapId", out _);
     }
 
     /// <summary>Xem trước task/step của workflow trước khi tạo hoặc chạy job.</summary>
@@ -839,8 +877,11 @@ public class JobController(
     private static JobResponse ToResponse(Job job, string? robotName, Guid? robotId, string? runtimeId = null,
         string? statusOverride = null) =>
         new(job.Id, job.WorkflowId, job.Name, job.Description,
-            statusOverride ?? (job.Status == "Pending" ? "QUEUED" : job.Status.ToUpperInvariant()), FormatPriority(job.Priority),
+            statusOverride ?? FormatJobStatus(job.Status), FormatPriority(job.Priority),
             job.CreatedAtUtc, job.StartedAtUtc, job.CompletedAtUtc, robotId, robotName, runtimeId);
+
+    private static string FormatJobStatus(string status) =>
+        status == "Pending" ? "QUEUED" : status.ToUpperInvariant();
 
     private async Task PublishLibrarianWorkflowNotificationAsync(
         Guid jobId,
@@ -1067,7 +1108,7 @@ public class JobController(
     private static int ParsePriority(string? priority) => priority?.ToUpperInvariant() switch
     {
         "LOW" => 1,
-        "MEDIUM" => 2,
+        "MEDIUM" or "NORMAL" => 2,
         "HIGH" => 3,
         "CRITICAL" => 4,
         _ when int.TryParse(priority, out var value) => value,
