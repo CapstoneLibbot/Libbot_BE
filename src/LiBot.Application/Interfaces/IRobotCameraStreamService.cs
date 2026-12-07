@@ -1,0 +1,11 @@
+namespace LiBot.Application.Interfaces;
+
+/// <summary>Manages live JPEG camera frames pushed by robot runtimes over MQTT.</summary>
+public interface IRobotCameraStreamService
+{
+    /// <summary>Publishes the latest JPEG frame for a runtime to all active stream viewers.</summary>
+    void PublishFrame(string runtimeId, ReadOnlyMemory<byte> jpegBytes);
+
+    /// <summary>Subscribes to live JPEG frames for a runtime and triggers on-demand streaming on the robot.</summary>
+    IAsyncEnumerable<ReadOnlyMemory<byte>> SubscribeAsync(string runtimeId, CancellationToken cancellationToken);
+}
