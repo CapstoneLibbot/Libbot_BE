@@ -29,6 +29,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     }
 
     public DbSet<User> Users => Set<User>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<RobotEntity> Robots => Set<RobotEntity>();
@@ -142,6 +143,17 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Property(x => x.Username).HasMaxLength(450);
             entity.Property(x => x.Email).HasMaxLength(450);
             entity.Property(x => x.Status).HasConversion<string>();
+        });
+
+        modelBuilder.Entity<AuthSession>(entity =>
+        {
+            entity.ToTable("AUTH_SESSION");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.TokenHash).HasMaxLength(64).IsFixedLength().IsUnicode(false);
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasIndex(x => x.AccountId).HasDatabaseName("IX_AUTH_SESSION_ACCOUNT_ID");
+            entity.HasIndex(x => x.ExpiresAtUtc).HasDatabaseName("IX_AUTH_SESSION_EXPIRES_AT");
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.Cascade);
         });
 
 
@@ -397,6 +409,11 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<User>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<User>().Property(x => x.UpdatedAtUtc).HasColumnName("updated_at");
         modelBuilder.Entity<User>().Property(x => x.LastLoginAtUtc).HasColumnName("last_login_at");
+        modelBuilder.Entity<AuthSession>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
+        modelBuilder.Entity<AuthSession>().Property(x => x.ExpiresAtUtc).HasColumnName("expires_at");
+        modelBuilder.Entity<AuthSession>().Property(x => x.RevokedAtUtc).HasColumnName("revoked_at");
+        modelBuilder.Entity<AuthSession>().Property(x => x.TokenHash).HasColumnName("token_hash");
+        modelBuilder.Entity<AuthSession>().Property(x => x.ReplacedBySessionId).HasColumnName("replaced_by_session_id");
         modelBuilder.Entity<AuditLog>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Notification>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Zone>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");

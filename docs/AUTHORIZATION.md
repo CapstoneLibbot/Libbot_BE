@@ -16,8 +16,21 @@ Content-Type: application/json
 }
 ```
 
-The `emailOrUsername` value can be the account email or username. The response contains a bearer token and the authenticated user role.
+The `emailOrUsername` value can be the account email or username. The response contains an access token, a refresh token, and the authenticated user role.
 Login returns `400` when the email format is invalid, `401` with a specific message when the account does not exist, the password is wrong, or the account is inactive, and `503`/`504` when the database is unavailable or times out.
+
+### Refresh
+
+```http
+POST /api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "<refresh-token>"
+}
+```
+
+The API rotates the refresh token and returns a new access/refresh token pair. The old refresh token becomes invalid after a successful rotation. Refresh tokens are stored as SHA-256 hashes in `AUTH_SESSION` and expire after `Jwt__RefreshTokenExpirationDays`.
 
 ### Account creation
 
@@ -37,7 +50,7 @@ POST /api/auth/logout
 Authorization: Bearer <access-token>
 ```
 
-JWT access tokens are not stored in the database. The API validates the signature, issuer, audience, and expiration on each request. When a token expires, the user must log in again. Logout is client-side: remove the access token from the client.
+JWT access tokens are not stored in the database. The API validates the signature, issuer, audience, and expiration on each request. The frontend refreshes the access token after a `401` and retries the failed request once. Logout revokes the refresh session; the current access token remains valid until it expires, so the client should remove both tokens.
 
 ### Account administration
 
@@ -65,6 +78,7 @@ Jwt__Key=at-least-32-byte-random-secret
 Jwt__Issuer=LiBot.Api
 Jwt__Audience=LiBot.Clients
 Jwt__ExpirationMinutes=60
+Jwt__RefreshTokenExpirationDays=14
 ```
 
 The key must be at least 32 bytes. Changing it invalidates existing tokens. The production container should receive the values through `/var/www/libbot-api/.env`.

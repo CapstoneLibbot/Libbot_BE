@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddDbContext<LiBotDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IPasswordHasher<LiBot.Domain.Identity.User>, PasswordHasher<LiBot.Domain.Identity.User>>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IAuthSessionService, AuthSessionService>();
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped(typeof(IGenericRepository<>), typeof(EfGenericRepository<>));
         services.AddScoped(typeof(ILibraryResourceRepository<>), typeof(EfLibraryResourceRepository<>));

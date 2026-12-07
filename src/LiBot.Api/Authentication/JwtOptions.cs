@@ -8,4 +8,5 @@ public sealed class JwtOptions
     public string Issuer { get; set; } = "LiBot.Api";
     public string Audience { get; set; } = "LiBot.Clients";
     public int ExpirationMinutes { get; set; } = 60;
+    public int RefreshTokenExpirationDays { get; set; } = 14;
 }
