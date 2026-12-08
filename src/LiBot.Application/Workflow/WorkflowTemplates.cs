@@ -41,35 +41,22 @@ public static class WorkflowTemplates
         CreateReturnAndChargingTemplate(),
         new("search-guide-book", "Tìm và hướng dẫn tới sách", "Dẫn reader tới kệ của bản sách đã chọn và thông báo vị trí.", "SEARCH_AND_GUIDE_TO_BOOK", new[]
         {
-            MakeStep(1, "S10", "PROCESS_DATA", new()
-            {
-                ["action"] = "GET_BOOK_DETAIL",
-                ["payload"] = new { book_id = "${book_id}", book_item_id = "${book_item_id}", runtime_id = "${runtime_id}" },
-                ["output_mapping"] = new { data = "book_detail" },
-                ["transitions"] = new { on_success = "S20" }
-            }),
-            MakeStep(2, "S20", "MOVE", new()
-            {
-                ["target"] = "${book_detail.location.endpoint}",
-                ["speed_mode"] = "SLOW_GUIDE",
-                ["obstacle_policy"] = "WAIT_RESUME",
-                ["timeout_sec"] = 180,
-                ["output_mapping"] = new { move_status = "move_status", final_pose = "current_pose" },
-                ["transitions"] = new { on_success = "S30" }
-            }),
-            MakeStep(3, "S30", "WAIT", new()
-            {
-                ["wait_for"] = "DURATION",
-                ["seconds"] = 2,
-                ["timeout_sec"] = 2,
-                ["transitions"] = new { on_success = "S40" }
-            }),
-            MakeStep(4, "S40", "NOTIFY", new()
-            {
-                ["channel"] = "SPEAKER_TTS",
-                ["message_type"] = "INFO",
-                ["content"] = "Đã đến kệ ${book_detail.location.shelfName}, tầng ${book_detail.location.shelfLevel}. Reader có thể lấy sách ${book_detail.title}."
-            })
+            MakeEnvelopeStep(1, "S1", "MOVE", "Di chuyển đến kệ sách",
+                new() { ["target"] = "${endpoint}", ["speed_mode"] = "SLOW_GUIDE", ["obstacle_policy"] = "WAIT_RESUME", ["timeout_sec"] = 180 },
+                null,
+                new { on_success = "S2", on_error = "S90", on_timeout = "S90" }),
+            MakeEnvelopeStep(2, "S2", "NOTIFY", "Thông báo đã đến kệ sách",
+                new() { ["channel"] = "SPEAKER_TTS", ["message_type"] = "INFO", ["content"] = "Đã đến ${shelf_name}. Đây là vị trí của sách ${book_title}." },
+                null,
+                new { on_success = "S3", on_error = "S90" }),
+            MakeEnvelopeStep(3, "S3", "END", "Kết thúc thành công",
+                new() { ["result_status"] = "SUCCEEDED", ["message"] = "Đã dẫn đến vị trí sách." },
+                null,
+                new { }),
+            MakeEnvelopeStep(4, "S90", "END", "Kết thúc thất bại",
+                new() { ["result_status"] = "FAILED", ["message"] = "Không hoàn thành dẫn đường đến sách." },
+                null,
+                new { })
         }),
         CreateFacilityGuidanceTemplate(),
         new("bookshelf-inventory", "Kiểm kê kệ sách", "Robot quét QR hai tầng mỗi kệ, đối soát trạng thái sách và lập báo cáo.", "BOOKSHELF_INVENTORY", new[]

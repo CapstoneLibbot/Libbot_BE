@@ -6,60 +6,52 @@ public static class FacilityGuidanceWorkflow
 
     public static IReadOnlyList<IReadOnlyDictionary<string, object?>> CreateSteps() =>
     [
-        Step("S10", "PROCESS_DATA", new()
+        Step("S1", "MOVE", "Di chuyển đến khu vực", new()
         {
-            ["action"] = "GET_FACILITY_DETAIL",
-            ["payload"] = new Dictionary<string, object?>
-            {
-                ["facility_id"] = "${facility_id}",
-                ["runtime_id"] = "${runtime_id}"
-            },
-            ["output_mapping"] = new Dictionary<string, object?> { ["data"] = "facility_detail" },
-            ["transitions"] = Success("S20")
-        }),
-        Step("S20", "MOVE", new()
-        {
-            ["target"] = "${facility_detail.location.endpoint}",
+            ["target"] = "${endpoint}",
             ["speed_mode"] = "SLOW_GUIDE",
             ["obstacle_policy"] = "WAIT_RESUME",
-            ["timeout_sec"] = 180,
-            ["output_mapping"] = new Dictionary<string, object?>
-            {
-                ["move_status"] = "move_status",
-                ["final_pose"] = "current_pose"
-            },
-            ["transitions"] = new Dictionary<string, object?>
-            {
-                ["on_success"] = "S30",
-                ["on_error"] = "S60",
-                ["on_timeout"] = "S60"
-            }
-        }),
-        Step("S30", "WAIT", new()
+            ["timeout_sec"] = 180
+        }, new Dictionary<string, object?>
         {
-            ["wait_for"] = "DURATION",
-            ["seconds"] = 2,
-            ["timeout_sec"] = 2,
-            ["transitions"] = Success("S40")
+            ["on_success"] = "S2",
+            ["on_error"] = "S90",
+            ["on_timeout"] = "S90"
         }),
-        Step("S40", "NOTIFY", new()
+        Step("S2", "NOTIFY", "Thông báo đã đến khu vực", new()
         {
             ["channel"] = "SPEAKER_TTS",
             ["message_type"] = "INFO",
-            ["content"] = "Đã đến khu vực ${facility_detail.name}. Mời bạn xem thông tin trên màn hình.",
-            ["transitions"] = Success("S50")
-        }),
-        Step("S50", "END", new() { ["result_status"] = "SUCCEEDED" }),
-        Step("S60", "END", new() { ["result_status"] = "FAILED" })
+            ["content"] = "Đã đến khu vực ${facility_name}. Mời bạn xem thông tin trên màn hình."
+        }, Success("S3")),
+        Step("S3", "END", "Kết thúc thành công", new()
+        {
+            ["result_status"] = "SUCCEEDED",
+            ["message"] = "Đã dẫn đến khu vực."
+        }, new Dictionary<string, object?>()),
+        Step("S90", "END", "Kết thúc thất bại", new()
+        {
+            ["result_status"] = "FAILED",
+            ["message"] = "Không hoàn thành dẫn đường đến khu vực."
+        }, new Dictionary<string, object?>())
     ];
 
-    private static IReadOnlyDictionary<string, object?> Step(string id, string type, Dictionary<string, object?> values)
-    {
-        values["id"] = id;
-        values["name"] = id;
-        values["type"] = type;
-        return values;
-    }
+    private static IReadOnlyDictionary<string, object?> Step(
+        string id,
+        string type,
+        string name,
+        Dictionary<string, object?> parameters,
+        Dictionary<string, object?> transitions) =>
+        new Dictionary<string, object?>
+        {
+            ["id"] = id,
+            ["type"] = type,
+            ["name"] = name,
+            ["params"] = parameters,
+            ["output_mapping"] = new Dictionary<string, object?>(),
+            ["transitions"] = transitions,
+            ["policy"] = new Dictionary<string, object?>()
+        };
 
-    private static Dictionary<string, object?> Success(string next) => new() { ["on_success"] = next, ["on_error"] = "S60" };
+    private static Dictionary<string, object?> Success(string next) => new() { ["on_success"] = next, ["on_error"] = "S90" };
 }

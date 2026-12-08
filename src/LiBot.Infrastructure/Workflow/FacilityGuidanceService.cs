@@ -134,6 +134,25 @@ public sealed class FacilityGuidanceService(
         {
             throw new FacilityGuidanceWorkflowConfigurationException(exception.Message, exception);
         }
+        if (request.FacilityId.HasValue)
+        {
+            var facility = await facilities.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
+            if (facility?.Location.Endpoint is { } endpoint
+                && double.IsFinite(endpoint.X) && double.IsFinite(endpoint.Y) && double.IsFinite(endpoint.Theta))
+            {
+                workflowDocument = GuidanceWorkflowDocumentHelper.PrepareDocument(
+                    workflowDocument,
+                    endpoint.X,
+                    endpoint.Y,
+                    endpoint.Theta,
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["facility_name"] = facility.Name,
+                        ["facility_detail.name"] = facility.Name,
+                        ["endpoint_name"] = endpoint.Name
+                    });
+            }
+        }
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName, runtimeId);
         jobTask.Start();
