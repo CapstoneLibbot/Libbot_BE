@@ -5,6 +5,7 @@ using LiBot.Api.Middleware;
 using LiBot.Api.Composition;
 using LiBot.Api.Services;
 using LiBot.Api.VoiceTools;
+using LiBot.Api.Serialization;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Interfaces;
@@ -133,8 +134,11 @@ builder.Services.AddControllers(options =>
             return new BadRequestObjectResult(BaseResponse<object>.Failure(
                 ApiErrorFormatter.Localize(StatusCodes.Status400BadRequest, message)));
         };
-    });
-builder.Services.AddSignalR();
+    })
+    .AddJsonOptions(options =>
+        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter()));
+builder.Services.AddSignalR().AddJsonProtocol(options =>
+    options.PayloadSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter()));
 builder.Services.AddOptions<VoiceToolsOptions>()
     .Bind(builder.Configuration.GetSection(VoiceToolsOptions.SectionName))
     .Validate(options => !string.IsNullOrWhiteSpace(options.ApiToken),
