@@ -20,9 +20,24 @@ internal static class GuidanceWorkflowDocumentHelper
         string successMessage,
         string failureMessage)
     {
+        var primaryTask = sourceDocument.Tasks.OrderBy(item => item.Sequence).FirstOrDefault()
+            ?? throw new InvalidOperationException("Guidance workflow must contain at least one task.");
+
+        var existingStepIds = sourceDocument.Tasks
+            .OrderBy(task => task.Sequence)
+            .SelectMany(task => task.Steps.OrderBy(step => step.Sequence))
+            .Select(step => step.TaskStepId)
+            .Where(id => id != Guid.Empty)
+            .ToList();
+        if (existingStepIds.Count == 0)
+            throw new InvalidOperationException("Guidance workflow must contain at least one task step.");
+
+        Guid StepIdAt(int index) => existingStepIds[index < existingStepIds.Count ? index : 0];
+
         var steps = new[]
         {
             CreateStep(
+                taskStepId: StepIdAt(0),
                 sequence: 1,
                 id: "S1",
                 type: "MOVE",
@@ -36,6 +51,7 @@ internal static class GuidanceWorkflowDocumentHelper
                 },
                 transitions: new { on_success = "S2", on_error = "S90", on_timeout = "S90" }),
             CreateStep(
+                taskStepId: StepIdAt(1),
                 sequence: 2,
                 id: "S2",
                 type: "NOTIFY",
@@ -48,6 +64,7 @@ internal static class GuidanceWorkflowDocumentHelper
                 },
                 transitions: new { on_success = "S3", on_error = "S90" }),
             CreateStep(
+                taskStepId: StepIdAt(2),
                 sequence: 3,
                 id: "S3",
                 type: "END",
@@ -55,6 +72,7 @@ internal static class GuidanceWorkflowDocumentHelper
                 parameters: new { result_status = "SUCCEEDED", message = successMessage },
                 transitions: new { }),
             CreateStep(
+                taskStepId: StepIdAt(3),
                 sequence: 4,
                 id: "S90",
                 type: "END",
@@ -63,15 +81,13 @@ internal static class GuidanceWorkflowDocumentHelper
                 transitions: new { })
         };
 
-        var primaryTask = sourceDocument.Tasks.OrderBy(item => item.Sequence).FirstOrDefault();
-        var taskId = primaryTask?.WorkflowTaskId ?? Guid.NewGuid();
         var tasks = new[]
         {
             new RobotWorkflowTaskDocument(
-                taskId,
-                Sequence: 1,
-                Name: "GUIDANCE",
-                Description: primaryTask?.Description,
+                primaryTask.WorkflowTaskId,
+                Sequence: primaryTask.Sequence,
+                Name: primaryTask.Name,
+                Description: primaryTask.Description,
                 Steps: steps)
         };
 
@@ -79,6 +95,7 @@ internal static class GuidanceWorkflowDocumentHelper
     }
 
     private static RobotWorkflowStepDocument CreateStep(
+        Guid taskStepId,
         int sequence,
         string id,
         string type,
@@ -97,6 +114,6 @@ internal static class GuidanceWorkflowDocumentHelper
             policy = new { }
         });
 
-        return new RobotWorkflowStepDocument(Guid.NewGuid(), sequence, type, configuration);
+        return new RobotWorkflowStepDocument(taskStepId, sequence, type, configuration);
     }
 }
