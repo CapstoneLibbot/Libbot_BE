@@ -208,7 +208,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHub<RobotHub>("/robotHub");
+app.MapHub<RobotHub>("/robotHub").AllowAnonymous();
 app.MapMcp("/mcp/voice-tools")
     .AllowAnonymous()
     .AddEndpointFilter(async (context, next) =>

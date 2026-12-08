@@ -22,10 +22,12 @@ public sealed class RobotTelemetryController(
 {
     /// <summary>Lấy danh sách runtime robot đã cấu hình cùng trạng thái kết nối.</summary>
     [HttpGet]
+    [AllowAnonymous]
     public ActionResult<IReadOnlyList<RobotRuntimeResponse>> GetAll() => Ok(runtimes.GetAll());
 
     /// <summary>Lấy trạng thái và telemetry mới nhất của một runtime.</summary>
     [HttpGet("{runtimeId}")]
+    [AllowAnonymous]
     public ActionResult<RobotRuntimeResponse> Get(string runtimeId)
     {
         var runtime = runtimes.Get(runtimeId);
@@ -79,6 +81,7 @@ public sealed class RobotTelemetryController(
 
     /// <summary>Xin lease điều khiển runtime khi robot đang kết nối và telemetry còn mới.</summary>
     [HttpPost("{runtimeId}/arm")]
+    [AllowAnonymous]
     public ActionResult<ArmRuntimeResponse> Arm(string runtimeId)
     {
         var lease = runtimes.Arm(runtimeId);
@@ -89,6 +92,7 @@ public sealed class RobotTelemetryController(
 
     /// <summary>Nhả lease điều khiển runtime.</summary>
     [HttpDelete("{runtimeId}/arm")]
+    [AllowAnonymous]
     public IActionResult Disarm(string runtimeId) => runtimes.Disarm(runtimeId) ? NoContent() : NotFound();
 
     /// <summary>Nhận telemetry định kỳ do Pi hoặc runtime gửi lên.</summary>

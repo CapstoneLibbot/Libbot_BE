@@ -19,6 +19,14 @@ public sealed class EndpointController(
     ILibraryResourceService<LibraryEndpoint, EndpointDto> service,
     ILibraryMapService maps) : LibraryResourceController<LibraryEndpoint, EndpointDto>(service)
 {
+    [AllowAnonymous]
+    public override Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
+        base.GetAll(cancellationToken);
+
+    [AllowAnonymous]
+    public override Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken) =>
+        base.GetById(id, cancellationToken);
+
     [HttpPost]
     public override async Task<IActionResult> Create([FromBody] EndpointDto dto, CancellationToken cancellationToken)
     {

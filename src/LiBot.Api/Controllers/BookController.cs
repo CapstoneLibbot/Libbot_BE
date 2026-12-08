@@ -128,6 +128,7 @@ public class BookController : ControllerBase
     }
 
     [HttpGet("categories")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetCategories(CancellationToken cancellationToken) =>
         Ok(new BaseResponse<IReadOnlyList<BookCategoryResourceDto>>(
             await _categoryService.GetAllAsync(cancellationToken)));

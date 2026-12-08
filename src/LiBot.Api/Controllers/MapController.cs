@@ -27,11 +27,13 @@ public class MapController(
 
     /// <summary>Lấy snapshot occupancy mới nhất của robot thật.</summary>
     [HttpGet("/api/robot-runtimes/real/maps/latest")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetLatestRobotMap(CancellationToken cancellationToken) =>
         Ok(await maps.GetLatestRobotMapAsync(cancellationToken));
 
     /// <summary>Lấy chi tiết bản đồ theo ID.</summary>
     [HttpGet("{id:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var map = await maps.GetByIdAsync(id, cancellationToken);
@@ -40,6 +42,7 @@ public class MapController(
 
     /// <summary>Gets the endpoints assigned to a library map.</summary>
     [HttpGet("{id:guid}/endpoints")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetEndpoints(Guid id, CancellationToken cancellationToken)
     {
         if (!await maps.ExistsAsync(id, cancellationToken))
@@ -49,6 +52,7 @@ public class MapController(
 
     /// <summary>Gets the zones assigned to a library map.</summary>
     [HttpGet("{id:guid}/zones")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetZones(Guid id, CancellationToken cancellationToken)
     {
         if (!await maps.ExistsAsync(id, cancellationToken))

@@ -222,6 +222,7 @@ public class JobController(
 
     /// <summary>Hủy job đang chạy và gửi lệnh hủy đến runtime robot.</summary>
     [HttpPost("{id:guid}/cancel")]
+    [AllowAnonymous]
     public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
@@ -332,6 +333,8 @@ public class JobController(
         var initialContext = await ReadInitialContextAsync(id, cancellationToken);
         RestoreLegacyGuidanceQuery(job, initialContext);
         initialContext["job_id"] = id.ToString();
+        initialContext["mission_id"] = id.ToString();
+        initialContext["missionId"] = id.ToString();
         initialContext["task_id"] = id.ToString();
         initialContext["runtime_id"] = runtimeId;
         initialContext["execution_id"] = executionId;

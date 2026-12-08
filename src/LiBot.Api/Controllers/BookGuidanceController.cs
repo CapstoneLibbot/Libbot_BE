@@ -22,6 +22,7 @@ public sealed class BookGuidanceController(
 {
     /// <summary>Tìm đầu sách theo tên, ISBN, tác giả hoặc danh mục.</summary>
     [HttpGet("search")]
+    [AllowAnonymous]
     public async Task<ActionResult<BookSearchResponse>> Search(
         [FromQuery] string? query = null,
         [FromQuery] string? category = null,
@@ -42,6 +43,7 @@ public sealed class BookGuidanceController(
 
     /// <summary>Lấy thông tin sách, các bản sách còn sẵn và vị trí trên kệ.</summary>
     [HttpGet("books/{bookId:guid}")]
+    [AllowAnonymous]
     public async Task<ActionResult<BookGuidanceDetail>> GetBook(Guid bookId, CancellationToken cancellationToken)
     {
         var book = await service.GetBookAsync(bookId, cancellationToken);
@@ -50,6 +52,7 @@ public sealed class BookGuidanceController(
 
     /// <summary>Lưu đánh giá của người dùng sau một nhiệm vụ hướng dẫn sách.</summary>
     [HttpPost("feedback")]
+    [AllowAnonymous]
     public async Task<ActionResult<FeedbackResponse>> SaveFeedback(FeedbackRequest request, CancellationToken cancellationToken)
     {
         if (request.Rating is < 1 or > 5) return BadRequest("Rating must be between 1 and 5.");
@@ -120,6 +123,7 @@ public sealed class BookGuidanceController(
     /// <summary>Bắt đầu nhiệm vụ robot tìm và hướng dẫn đến bản sách đã chọn.</summary>
     /// <remarks>Luồng Gazebo được khởi chạy từ job Run để trạng thái mô phỏng không ghi vào database.</remarks>
     [HttpPost("start")]
+    [AllowAnonymous]
     public async Task<IActionResult> Start(StartBookGuidanceRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.RuntimeId))
@@ -231,6 +235,7 @@ public sealed class BookGuidanceController(
 
     /// <summary>Gửi câu trả lời hoặc sự kiện tương tác cho một lần chạy hướng dẫn.</summary>
     [HttpPost("events")]
+    [AllowAnonymous]
     public async Task<IActionResult> SubmitEvent(BookGuidanceEventRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest("eventType is required.");
@@ -264,6 +269,7 @@ public sealed class BookGuidanceController(
 
     /// <summary>Lấy trạng thái hiện tại của lần chạy hướng dẫn.</summary>
     [HttpGet("executions/{executionId}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetExecution(string executionId, CancellationToken cancellationToken)
     {
         try
@@ -285,6 +291,7 @@ public sealed class BookGuidanceController(
 
     /// <summary>Đánh dấu Job hướng dẫn hoàn thành hoặc thất bại.</summary>
     [HttpPost("jobs/{jobId:guid}/complete")]
+    [AllowAnonymous]
     public async Task<IActionResult> CompleteJob(Guid jobId, CompleteBookGuidanceRequest request, CancellationToken cancellationToken)
     {
         return await service.CompleteTaskAsync(jobId, request, cancellationToken)
