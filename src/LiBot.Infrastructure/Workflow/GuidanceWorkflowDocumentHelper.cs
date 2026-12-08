@@ -1,0 +1,102 @@
+using System.Text.Json;
+using LiBot.Application.Models;
+
+namespace LiBot.Infrastructure.Workflow;
+
+/// <summary>
+/// Builds job-scoped guidance workflow documents with pre-resolved navigation coordinates
+/// and TTS notification content without mutating shared workflow templates.
+/// </summary>
+internal static class GuidanceWorkflowDocumentHelper
+{
+    public static RobotWorkflowDocument CreatePreparedDocument(
+        RobotWorkflowDocument sourceDocument,
+        double x,
+        double y,
+        double theta,
+        string moveStepName,
+        string notifyStepName,
+        string notifyContent,
+        string successMessage,
+        string failureMessage)
+    {
+        var steps = new[]
+        {
+            CreateStep(
+                sequence: 1,
+                id: "S1",
+                type: "MOVE",
+                name: moveStepName,
+                parameters: new
+                {
+                    target = new { x, y, theta },
+                    speed_mode = "SLOW_GUIDE",
+                    obstacle_policy = "WAIT_RESUME",
+                    timeout_sec = 180
+                },
+                transitions: new { on_success = "S2", on_error = "S90", on_timeout = "S90" }),
+            CreateStep(
+                sequence: 2,
+                id: "S2",
+                type: "NOTIFY",
+                name: notifyStepName,
+                parameters: new
+                {
+                    channel = "SPEAKER_TTS",
+                    message_type = "INFO",
+                    content = notifyContent
+                },
+                transitions: new { on_success = "S3", on_error = "S90" }),
+            CreateStep(
+                sequence: 3,
+                id: "S3",
+                type: "END",
+                name: "Kết thúc thành công",
+                parameters: new { result_status = "SUCCEEDED", message = successMessage },
+                transitions: new { }),
+            CreateStep(
+                sequence: 4,
+                id: "S90",
+                type: "END",
+                name: "Kết thúc thất bại",
+                parameters: new { result_status = "FAILED", message = failureMessage },
+                transitions: new { })
+        };
+
+        var primaryTask = sourceDocument.Tasks.OrderBy(item => item.Sequence).FirstOrDefault();
+        var taskId = primaryTask?.WorkflowTaskId ?? Guid.NewGuid();
+        var tasks = new[]
+        {
+            new RobotWorkflowTaskDocument(
+                taskId,
+                Sequence: 1,
+                Name: "GUIDANCE",
+                Description: primaryTask?.Description,
+                Steps: steps)
+        };
+
+        return sourceDocument with { Tasks = tasks };
+    }
+
+    private static RobotWorkflowStepDocument CreateStep(
+        int sequence,
+        string id,
+        string type,
+        string name,
+        object parameters,
+        object transitions)
+    {
+        var configuration = JsonSerializer.SerializeToElement(new
+        {
+            id,
+            type,
+            name,
+            @params = parameters,
+            output_mapping = new { },
+            transitions,
+            policy = new { }
+        });
+
+        return new RobotWorkflowStepDocument(Guid.NewGuid(), sequence, type, configuration);
+    }
+}

@@ -144,6 +144,20 @@ public sealed class BookGuidanceService(
         {
             throw new BookGuidanceWorkflowConfigurationException(exception.Message, exception);
         }
+        var preparedTarget = await ResolveBookGuidanceTargetAsync(request, cancellationToken);
+        if (preparedTarget is { } resolved)
+        {
+            workflowDocument = GuidanceWorkflowDocumentHelper.CreatePreparedDocument(
+                workflowDocument,
+                resolved.Endpoint.X,
+                resolved.Endpoint.Y,
+                resolved.Endpoint.Theta,
+                moveStepName: "Di chuyển đến kệ sách",
+                notifyStepName: "Thông báo đã đến kệ sách",
+                notifyContent: $"Đã đến {resolved.LocationLabel}. Đây là vị trí của sách {resolved.BookTitle}.",
+                successMessage: "Đã dẫn đến vị trí sách.",
+                failureMessage: "Không hoàn thành dẫn đường đến sách.");
+        }
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName, runtimeId);
         jobTask.Start();
@@ -338,6 +352,41 @@ public sealed class BookGuidanceService(
         if (!definition.ContainsKey("name")) definition["name"] = taskName;
         definition["type"] = stepType;
         return definition;
+    }
+
+    private async Task<(NavigationEndpoint Endpoint, string LocationLabel, string BookTitle)?> ResolveBookGuidanceTargetAsync(
+        StartBookGuidanceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.BookId is not { } bookId) return null;
+
+        if (request.BookItemId is { } bookItemId)
+        {
+            var copyTarget = await books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken);
+            if (copyTarget?.Endpoint is { } copyEndpoint
+                && double.IsFinite(copyEndpoint.X) && double.IsFinite(copyEndpoint.Y) && double.IsFinite(copyEndpoint.Theta))
+            {
+                return (copyEndpoint, copyEndpoint.Name, copyTarget.BookTitle);
+            }
+        }
+
+        var book = await books.GetBookAsync(bookId, cancellationToken);
+        if (book is null) return null;
+
+        var matchedItem = book.BookItems.FirstOrDefault(item =>
+            request.EndpointId.HasValue && item.Location?.Endpoint?.EndpointId == request.EndpointId.Value)
+            ?? book.BookItems.FirstOrDefault(item =>
+                string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase)
+                && item.Location?.Endpoint is not null);
+
+        var endpoint = matchedItem?.Location?.Endpoint;
+        if (endpoint is null || !double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
+            return null;
+
+        var locationLabel = !string.IsNullOrWhiteSpace(matchedItem?.Location?.ShelfName)
+            ? matchedItem.Location.ShelfName
+            : endpoint.Name;
+        return (endpoint, locationLabel, book.Title);
     }
 
     private static IReadOnlyDictionary<string, object?> ToStepDictionary(JsonElement step) =>

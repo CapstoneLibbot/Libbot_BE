@@ -134,6 +134,24 @@ public sealed class FacilityGuidanceService(
         {
             throw new FacilityGuidanceWorkflowConfigurationException(exception.Message, exception);
         }
+        if (request.FacilityId.HasValue)
+        {
+            var facility = await facilities.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
+            if (facility?.Location.Endpoint is { } endpoint
+                && double.IsFinite(endpoint.X) && double.IsFinite(endpoint.Y) && double.IsFinite(endpoint.Theta))
+            {
+                workflowDocument = GuidanceWorkflowDocumentHelper.CreatePreparedDocument(
+                    workflowDocument,
+                    endpoint.X,
+                    endpoint.Y,
+                    endpoint.Theta,
+                    moveStepName: "Di chuyển đến khu vực",
+                    notifyStepName: "Thông báo đã đến khu vực",
+                    notifyContent: $"Đã đến khu vực {facility.Name}. Mời bạn xem thông tin trên màn hình.",
+                    successMessage: "Đã dẫn đến khu vực.",
+                    failureMessage: "Không hoàn thành dẫn đường đến khu vực.");
+            }
+        }
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName, runtimeId);
         jobTask.Start();
