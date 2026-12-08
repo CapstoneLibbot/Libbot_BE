@@ -49,11 +49,20 @@ public class WorkflowController(
         }
     }
 
-    /// <summary>Lấy danh sách workflow rút gọn gồm ID, tên và mô tả.</summary>
+    /// <summary>Lấy danh sách workflow phân trang, hỗ trợ tìm kiếm và lọc theo trạng thái.</summary>
     [HttpGet]
-    public async Task<ActionResult<IReadOnlyList<WorkflowSummaryResponse>>> GetAll(
-        CancellationToken cancellationToken) =>
-        Ok(await workflows.GetAllAsync(cancellationToken));
+    public async Task<ActionResult<WorkflowListResponse>> GetAll(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] string? search = null,
+        [FromQuery] LiBot.Domain.Enums.WorkflowStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
+            return BadRequest(new { message = "page must be at least 1 and pageSize must be between 1 and 100." });
+
+        return Ok(await workflows.GetPageAsync(page, pageSize, search, status, cancellationToken));
+    }
 
     /// <summary>Lấy workflow kèm cấu hình để phục vụ màn hình điều phối robot.</summary>
     [HttpGet("dispatch")]

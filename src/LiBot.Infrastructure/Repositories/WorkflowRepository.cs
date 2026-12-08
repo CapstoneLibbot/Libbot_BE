@@ -12,9 +12,61 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
 {
     public async Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllSummariesAsync(CancellationToken cancellationToken) =>
         await db.Workflows.AsNoTracking()
-            .OrderBy(item => item.Name)
-            .Select(item => new WorkflowSummaryResponse(item.Id, item.Name, item.Description))
+            .OrderByDescending(item => item.Status == LiBot.Domain.Enums.WorkflowStatus.Active)
+            .ThenByDescending(item => item.CreateAt)
+            .ThenBy(item => item.Name)
+            .Select(item => new WorkflowSummaryResponse(
+                item.Id,
+                item.Name,
+                item.Description,
+                item.Type,
+                item.Status,
+                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
+                item.CreateAt))
             .ToListAsync(cancellationToken);
+
+    public async Task<(IReadOnlyList<WorkflowSummaryResponse> Items, int TotalCount)> GetPageAsync(
+        int page,
+        int pageSize,
+        string? search,
+        LiBot.Domain.Enums.WorkflowStatus? status,
+        CancellationToken cancellationToken)
+    {
+        var query = db.Workflows.AsNoTracking();
+        if (status.HasValue)
+        {
+            query = query.Where(item => item.Status == status.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(item =>
+                item.Name.Contains(term) ||
+                item.Type.Contains(term) ||
+                (item.Description != null && item.Description.Contains(term)) ||
+                item.Id.ToString().Contains(term));
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderByDescending(item => item.Status == LiBot.Domain.Enums.WorkflowStatus.Active)
+            .ThenByDescending(item => item.CreateAt)
+            .ThenBy(item => item.Name)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(item => new WorkflowSummaryResponse(
+                item.Id,
+                item.Name,
+                item.Description,
+                item.Type,
+                item.Status,
+                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
+                item.CreateAt))
+            .ToListAsync(cancellationToken);
+
+        return (items, totalCount);
+    }
 
     public async Task<IReadOnlyList<WorkflowAggregate>> GetAllAsync(CancellationToken cancellationToken)
     {

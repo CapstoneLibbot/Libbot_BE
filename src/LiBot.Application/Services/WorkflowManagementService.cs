@@ -17,6 +17,18 @@ public sealed class WorkflowManagementService(
     public Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllAsync(CancellationToken cancellationToken) =>
         repository.GetAllSummariesAsync(cancellationToken);
 
+    public async Task<WorkflowListResponse> GetPageAsync(
+        int page,
+        int pageSize,
+        string? search,
+        WorkflowStatus? status,
+        CancellationToken cancellationToken)
+    {
+        var (items, totalCount) = await repository.GetPageAsync(page, pageSize, search, status, cancellationToken);
+        var totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling(totalCount / (double)pageSize);
+        return new WorkflowListResponse(items, page, pageSize, totalCount, totalPages);
+    }
+
     public async Task<IReadOnlyList<WorkflowResponse>> GetAllOperationalAsync(CancellationToken cancellationToken) =>
         (await repository.GetAllAsync(cancellationToken)).Select(ToResponse).ToList();
 
