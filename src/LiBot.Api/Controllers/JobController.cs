@@ -575,6 +575,7 @@ public class JobController(
 
     /// <summary>Nhận callback trạng thái step từ Pi và phát cập nhật realtime qua SignalR.</summary>
     [HttpPost("{id:guid}/execution/events/state")]
+    [AllowAnonymous]
     public async Task<IActionResult> UpdateExecutionState(
         Guid id,
         JobExecutionStateRequest request,
@@ -751,6 +752,7 @@ public class JobController(
 
     /// <summary>Nhận callback kết thúc workflow và cập nhật trạng thái job.</summary>
     [HttpPost("{id:guid}/execution/completed")]
+    [AllowAnonymous]
     public async Task<IActionResult> CompleteExecution(
         Guid id,
         JobExecutionCompletionRequest request,

@@ -38,6 +38,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tìm sách trong bộ dữ liệu fixture dành riêng cho Gazebo.</summary>
     [HttpGet("simulation/books/search")]
+    [AllowAnonymous]
     public async Task<IActionResult> SearchSimulationBooks([FromQuery] string? query, CancellationToken cancellationToken)
     {
         var fixture = new { bookId = SimulationBookId, isbn = "SIM-9780000000001", title = "Robotics and Library Technology", author = "LiBot Simulation", classification = "Simulation fixture", availableCopies = 1, image = (string?)null };
@@ -63,6 +64,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Lấy chi tiết sách mô phỏng và gắn vị trí kệ trong map Gazebo.</summary>
     [HttpGet("simulation/books/{bookId:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetSimulationBook(Guid bookId, CancellationToken cancellationToken)
     {
         var endpoint = await dataService.GetSimulationEndpointAsync(cancellationToken);
@@ -138,6 +140,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tìm địa điểm trong bộ dữ liệu fixture Gazebo.</summary>
     [HttpGet("simulation/facilities/search")]
+    [AllowAnonymous]
     public async Task<IActionResult> SearchSimulationFacilities([FromQuery] string? query, CancellationToken cancellationToken)
     {
         var endpoint = await dataService.GetSimulationEndpointAsync(cancellationToken);
@@ -155,6 +158,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Lấy vị trí chi tiết của địa điểm mô phỏng.</summary>
     [HttpGet("simulation/facilities/{facilityId:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetSimulationFacility(Guid facilityId, CancellationToken cancellationToken)
     {
         if (facilityId != SimulationFacilityId) return NotFound();
@@ -182,6 +186,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Ghi nhận một barcode đã quét trong nhiệm vụ kiểm kê.</summary>
     [HttpPost("inventory/scan")]
+    [AllowAnonymous]
     public async Task<IActionResult> RecordInventoryScan(InventoryScanRequest request, CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code))
@@ -468,6 +473,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tổng hợp các lượt quét và lưu/trả báo cáo kiểm kê.</summary>
     [HttpPost("inventory/reports")]
+    [AllowAnonymous]
     public async Task<IActionResult> FinalizeInventory(InventoryFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
@@ -543,6 +549,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Lưu trạng thái kiểm tra hình ảnh cho một kệ trong nhiệm vụ kiểm kê.</summary>
     [HttpPost("inventory/visual-checks")]
+    [AllowAnonymous]
     public async Task<IActionResult> RecordInventoryVisualCheck(
         InventoryVisualCheckRequest request,
         CancellationToken cancellationToken)
@@ -906,6 +913,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Records a metadata-only simulated endpoint capture.</summary>
     [HttpPost("patrol/captures/simulation")]
+    [AllowAnonymous]
     public IActionResult RecordSimulationPatrolCapture(PatrolSimulationCaptureRequest request)
     {
         if (request.JobId == Guid.Empty || request.EvidenceId == Guid.Empty || request.EndpointId == Guid.Empty
@@ -927,6 +935,7 @@ public sealed class WorkflowDataController(
     }
 
     [HttpPost("patrol/observations")]
+    [AllowAnonymous]
     public async Task<IActionResult> RecordPatrolObservation(PatrolObservationRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
@@ -953,6 +962,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tổng hợp quan sát và lưu/trả báo cáo tuần tra.</summary>
     [HttpPost("patrol/reports")]
+    [AllowAnonymous]
     public async Task<IActionResult> FinalizePatrol(PatrolFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
