@@ -41,7 +41,7 @@ public class JobController(
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
             items.Add(new JobListItemResponse(job.Id, job.Name,
-                GetReportedJobStatus(job, task), FormatPriority(job.Priority), task?.RuntimeId));
+                GetReportedJobStatus(job, task), FormatPriority(job.Priority), task?.RuntimeId, job.CreatedAtUtc));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
