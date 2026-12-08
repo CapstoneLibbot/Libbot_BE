@@ -119,9 +119,7 @@ public sealed class WorkflowManagementService(
 
     private static WorkflowResponse ToResponse(LiBot.Application.Workflow.WorkflowAggregate aggregate)
     {
-        var flatSteps = new List<WorkflowStepResponse>();
         var tasks = new List<WorkflowTaskResponse>();
-        var globalSequence = 1;
         foreach (var task in aggregate.Tasks.OrderBy(item => item.SequenceNumber))
         {
             var taskSteps = aggregate.Steps.TryGetValue(task.Id, out var values)
@@ -134,14 +132,12 @@ public sealed class WorkflowManagementService(
                 var stepName = ReadStepName(configuration) ?? (taskSteps.Count == 1 ? task.Name : $"{task.Name} {step.SequenceNo}");
                 responses.Add(new WorkflowStepResponse(step.Id, step.SequenceNo, step.StepType, stepName,
                     configuration, step.Description));
-                flatSteps.Add(new WorkflowStepResponse(step.Id, globalSequence++, step.StepType, stepName,
-                    configuration, step.Description));
             }
             tasks.Add(new WorkflowTaskResponse(task.Id, task.SequenceNumber, task.Name, task.Description, responses));
         }
         var workflow = aggregate.Workflow;
         return new WorkflowResponse(workflow.Id, workflow.Name, workflow.Description, workflow.Type,
-            workflow.IsActive, tasks, flatSteps);
+            workflow.IsActive, tasks);
     }
 
     private static string? ReadStepName(System.Text.Json.JsonElement? configuration) =>
