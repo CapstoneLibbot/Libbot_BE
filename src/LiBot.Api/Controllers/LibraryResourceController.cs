@@ -15,12 +15,12 @@ public abstract class LibraryResourceController<TEntity, TDto>(ILibraryResourceS
 
     /// <summary>Lấy toàn bộ tài nguyên của nhóm hiện tại.</summary>
     [HttpGet]
-    public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
+    public virtual async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
         Ok(await _service.GetAllAsync(cancellationToken));
 
     /// <summary>Lấy chi tiết tài nguyên theo ID.</summary>
     [HttpGet("{id:guid}")]
-    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
+    public virtual async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var entity = await _service.GetByIdAsync(id, cancellationToken);
         return entity is null ? NotFound() : Ok(entity);

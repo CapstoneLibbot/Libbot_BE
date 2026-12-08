@@ -20,6 +20,7 @@ public sealed class FacilityGuidanceController(
 {
     /// <summary>Tìm khu vực hoặc địa điểm theo tên (tùy chọn lọc theo mapId).</summary>
     [HttpGet("search")]
+    [AllowAnonymous]
     public async Task<ActionResult<FacilitySearchResponse>> Search(
         [FromQuery] string? query = null,
         [FromQuery] string matchMode = "FUZZY",
@@ -46,6 +47,7 @@ public sealed class FacilityGuidanceController(
 
     /// <summary>Lấy vị trí và thông tin điều hướng của một địa điểm.</summary>
     [HttpGet("facilities/{facilityId:guid}")]
+    [AllowAnonymous]
     public async Task<ActionResult<FacilityGuidanceDetail>> GetFacility(
         Guid facilityId,
         CancellationToken cancellationToken)
@@ -56,6 +58,7 @@ public sealed class FacilityGuidanceController(
 
     /// <summary>Lưu đánh giá sau nhiệm vụ hướng dẫn đến địa điểm.</summary>
     [HttpPost("feedback")]
+    [AllowAnonymous]
     public async Task<ActionResult<FacilityFeedbackResponse>> SaveFeedback(
         FacilityFeedbackRequest request,
         CancellationToken cancellationToken)
@@ -128,6 +131,7 @@ public sealed class FacilityGuidanceController(
     /// <summary>Bắt đầu nhiệm vụ robot hướng dẫn đến địa điểm đã tìm được.</summary>
     /// <remarks>Luồng Gazebo được khởi chạy qua job Run để giữ trạng thái mô phỏng tạm thời.</remarks>
     [HttpPost("start")]
+    [AllowAnonymous]
     public async Task<IActionResult> Start(
         StartFacilityGuidanceRequest request,
         CancellationToken cancellationToken)
@@ -217,6 +221,7 @@ public sealed class FacilityGuidanceController(
 
     /// <summary>Gửi sự kiện tương tác cho lần chạy hướng dẫn địa điểm.</summary>
     [HttpPost("events")]
+    [AllowAnonymous]
     public async Task<IActionResult> SubmitEvent(
         FacilityGuidanceEventRequest request,
         CancellationToken cancellationToken)
@@ -255,6 +260,7 @@ public sealed class FacilityGuidanceController(
 
     /// <summary>Lấy trạng thái lần chạy hướng dẫn địa điểm.</summary>
     [HttpGet("executions/{executionId}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetExecution(
         string executionId,
         CancellationToken cancellationToken)
@@ -281,6 +287,7 @@ public sealed class FacilityGuidanceController(
 
     /// <summary>Đánh dấu Job hướng dẫn địa điểm hoàn thành hoặc thất bại.</summary>
     [HttpPost("jobs/{jobId:guid}/complete")]
+    [AllowAnonymous]
     public async Task<IActionResult> CompleteJob(
         Guid jobId,
         CompleteFacilityGuidanceRequest request,
