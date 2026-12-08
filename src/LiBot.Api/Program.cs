@@ -249,6 +249,32 @@ app.MapMcp("/mcp/voice-tools")
         return await next(context);
     });
 
+using (var scope = app.Services.CreateScope())
+{
+    try
+    {
+        var wfService = scope.ServiceProvider.GetRequiredService<LiBot.Application.Interfaces.IWorkflowManagementService>();
+        var operational = await wfService.GetAllOperationalAsync(CancellationToken.None);
+        var activeInventory = operational
+            .Where(w => w.IsActive && string.Equals(w.Type, "BOOKSHELF_INVENTORY", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var hasNewSweep = activeInventory.Any(w => w.Tasks.Any(t => t.Steps.Any(s =>
+            string.Equals(s.Name, "SWEEP_AND_SCAN_SHELF", StringComparison.OrdinalIgnoreCase))));
+        if (!hasNewSweep)
+        {
+            foreach (var oldWf in activeInventory)
+                await wfService.UpdateStatusAsync(oldWf.Id, "INACTIVE", CancellationToken.None);
+            var created = await wfService.CreateFromTemplateAsync("bookshelf-inventory", null, CancellationToken.None);
+            if (created.Value is not null)
+                await wfService.ActivateAsync(created.Value.Id, CancellationToken.None);
+        }
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Skipped automatic BOOKSHELF_INVENTORY workflow template sync.");
+    }
+}
+
 app.Run();
 
 static bool TokensMatch(string presentedToken, string configuredToken)
