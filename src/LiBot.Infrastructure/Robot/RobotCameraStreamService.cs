@@ -19,10 +19,17 @@ public sealed class RobotCameraStreamService(
         if (jpegBytes.IsEmpty) return;
         if (!_runtimes.TryGetValue(runtimeId, out var state)) return;
         state.LastFrame = jpegBytes;
+        state.LastFrameUtc = DateTimeOffset.UtcNow;
         foreach (var subscriber in state.Subscribers.Values)
         {
             subscriber.Writer.TryWrite(jpegBytes);
         }
+    }
+
+    public void EnsureStreamingIfNeeded(string runtimeId)
+    {
+        if (_runtimes.TryGetValue(runtimeId, out var state) && !state.Subscribers.IsEmpty)
+            _ = SendStreamToggleAsync(runtimeId, start: true);
     }
 
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> SubscribeAsync(
@@ -42,7 +49,8 @@ public sealed class RobotCameraStreamService(
         lock (state.CountLock)
         {
             state.Subscribers[subscriptionId] = channel;
-            if (state.Subscribers.Count == 1)
+            if (state.Subscribers.Count == 1
+                || DateTimeOffset.UtcNow - state.LastFrameUtc > TimeSpan.FromSeconds(3))
                 shouldStart = true;
         }
 
@@ -100,5 +108,6 @@ public sealed class RobotCameraStreamService(
         public object CountLock { get; } = new();
         public ConcurrentDictionary<Guid, Channel<ReadOnlyMemory<byte>>> Subscribers { get; } = new();
         public ReadOnlyMemory<byte> LastFrame { get; set; } = ReadOnlyMemory<byte>.Empty;
+        public DateTimeOffset LastFrameUtc { get; set; } = DateTimeOffset.MinValue;
     }
 }

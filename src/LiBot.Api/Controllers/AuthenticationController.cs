@@ -19,6 +19,7 @@ namespace LiBot.Api.Controllers;
 [Route("api/auth")]
 public sealed class AuthenticationController(
     IAuthenticationService authentication,
+    IAuthSessionService authSessions,
     IOptions<JwtOptions> options) : ControllerBase
 {
     [AllowAnonymous]
@@ -72,13 +73,96 @@ public sealed class AuthenticationController(
         }
 
         var user = result.User!;
-        var jwt = options.Value;
         var now = DateTime.UtcNow;
+        RefreshTokenIssue refreshToken;
+        try
+        {
+            refreshToken = await authSessions.IssueAsync(
+                user.Id,
+                now,
+                now.AddDays(options.Value.RefreshTokenExpirationDays),
+                cancellationToken);
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Could not save the login session."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Could not save the login session."));
+        }
+        catch (TimeoutException)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout,
+                BaseResponse<object>.Failure("Saving the login session timed out."));
+        }
+
+        return Ok(new BaseResponse<object>(CreateTokenResponse(
+            user, refreshToken.SessionId, refreshToken.Token, refreshToken.ExpiresAtUtc, now)));
+    }
+
+    [AllowAnonymous]
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh(
+        [FromBody] RefreshTokenRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+            return Unauthorized(BaseResponse<object>.Failure("Refresh token is invalid or expired."));
+
+        var now = DateTime.UtcNow;
+        RefreshTokenRotation? rotation;
+        try
+        {
+            rotation = await authSessions.RotateAsync(
+                request.RefreshToken,
+                now,
+                now.AddDays(options.Value.RefreshTokenExpirationDays),
+                cancellationToken);
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Could not refresh the login session."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Could not refresh the login session."));
+        }
+        catch (TimeoutException)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout,
+                BaseResponse<object>.Failure("Refreshing the login session timed out."));
+        }
+
+        if (rotation is null)
+            return Unauthorized(BaseResponse<object>.Failure("Refresh token is invalid or expired."));
+
+        return Ok(new BaseResponse<object>(CreateTokenResponse(
+            rotation.User,
+            rotation.SessionId,
+            rotation.RefreshToken,
+            rotation.RefreshTokenExpiresAtUtc,
+            now)));
+    }
+
+    private object CreateTokenResponse(
+        AuthenticatedUser user,
+        Guid sessionId,
+        string refreshToken,
+        DateTime refreshTokenExpiresAtUtc,
+        DateTime now)
+    {
+        var jwt = options.Value;
         var expires = now.AddMinutes(jwt.ExpirationMinutes);
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+            new Claim("sid", sessionId.ToString("D")),
             new Claim(ClaimTypes.Name, user.Username ?? user.Email),
             new Claim(ClaimTypes.Email, user.Email),
             new Claim("full_name", user.FullName),
@@ -95,11 +179,13 @@ public sealed class AuthenticationController(
             expires: expires,
             signingCredentials: credentials);
 
-        return Ok(new BaseResponse<object>(new
+        return new
         {
             accessToken = new JwtSecurityTokenHandler().WriteToken(token),
+            refreshToken,
             tokenType = "Bearer",
             expiresAtUtc = expires,
+            refreshTokenExpiresAtUtc,
             user = new
             {
                 id = user.Id,
@@ -108,7 +194,7 @@ public sealed class AuthenticationController(
                 user.FullName,
                 role = user.Role
             }
-        }));
+        };
     }
 
     [Authorize]
@@ -124,6 +210,12 @@ public sealed class AuthenticationController(
 
     [Authorize]
     [HttpPost("logout")]
-    public IActionResult Logout() => Ok(BaseResponse<object>.SuccessMessage(
-        "Đã đăng xuất. Hãy xóa access token ở client."));
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        if (Guid.TryParse(User.FindFirstValue("sid"), out var sessionId))
+            await authSessions.RevokeSessionAsync(sessionId, DateTime.UtcNow, cancellationToken);
+
+        return Ok(BaseResponse<object>.SuccessMessage(
+            "Logged out. Remove the access and refresh tokens from the client."));
+    }
 }

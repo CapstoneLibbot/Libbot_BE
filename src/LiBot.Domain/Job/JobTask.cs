@@ -77,7 +77,7 @@ public class JobTask : Entity
                 Status = status switch
                 {
                     "QUEUED" => "Pending",
-                    "ACCEPTED" or "RUNNING" or "WAITING" => "Running",
+                    "ACCEPTED" or "RUNNING" or "WAITING" or "CANCEL_REQUESTED" => "Running",
                     "SUCCEEDED" or "COMPLETED" => "Completed",
                     "FAILED" => "Failed",
                     "CANCELLED" => "Cancelled",

@@ -9,6 +9,8 @@ public sealed class JobDataService(IJobDataRepository repository) : IJobDataServ
 {
     public Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
         CancellationToken cancellationToken) => repository.GetJobsPageAsync(page, pageSize, cancellationToken);
+    public Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken) =>
+        repository.GetRunningJobIdsAsync(cancellationToken);
     public Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken) => repository.GetJobAsync(id, tracking, cancellationToken);
     public Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken) => repository.GetTaskAsync(jobId, tracking, cancellationToken);
     public Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken) => repository.GetWorkflowAsync(id, tracking, cancellationToken);

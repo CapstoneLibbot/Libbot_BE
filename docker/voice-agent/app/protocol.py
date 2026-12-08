@@ -130,8 +130,13 @@ def extract_tool_events(
         execution_id = _safe_str(result.get("executionId"))
         guidance_kind = _safe_str(result.get("guidanceKind"), default_kind)
         start_status = _safe_str(result.get("startStatus"))
+        if not start_status and job_id:
+            error_code = _safe_str(result.get("errorCode"))
+            start_status = "ACCEPTED" if not error_code else "FAILED"
         destination_id = _safe_str(result.get("destinationId"))
-        destination_name = _safe_str(result.get("destinationName"))
+        destination_name = _safe_str(
+            result.get("destinationName") or result.get("title") or result.get("name")
+        )
         runtime_id = _safe_str(result.get("runtimeId"))
 
         if (

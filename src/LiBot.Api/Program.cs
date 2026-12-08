@@ -32,9 +32,12 @@ if (string.IsNullOrWhiteSpace(jwtOptions.Key) || Encoding.UTF8.GetByteCount(jwtO
     throw new InvalidOperationException("Jwt:Key must be configured with at least 32 bytes.");
 if (jwtOptions.ExpirationMinutes <= 0)
     throw new InvalidOperationException("Jwt:ExpirationMinutes must be greater than zero.");
+if (jwtOptions.RefreshTokenExpirationDays <= 0)
+    throw new InvalidOperationException("Jwt:RefreshTokenExpirationDays must be greater than zero.");
 
 var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
-var useLocalDevelopmentAuthentication = builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
+var useLocalDevelopmentAuthentication = builder.Environment.IsDevelopment()
+    && builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
 var authentication = builder.Services.AddAuthentication(
     useLocalDevelopmentAuthentication
         ? DevelopmentAuthenticationHandler.SchemeName
@@ -60,6 +63,22 @@ else
             ClockSkew = TimeSpan.Zero,
             RoleClaimType = ClaimTypes.Role,
             NameClaimType = ClaimTypes.Name
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken)
+                    && context.HttpContext.Request.Path.StartsWithSegments(
+                        "/robotHub",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Token = accessToken;
+                }
+
+                return Task.CompletedTask;
+            }
         };
     });
 }

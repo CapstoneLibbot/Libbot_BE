@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Api.Hubs;
 using LiBot.Application.Models;
 using LiBot.Application.Interfaces;
@@ -39,10 +40,8 @@ public class JobController(
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
-            var status = GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)
-                ?? FormatJobStatus(job.Status);
             items.Add(new JobListItemResponse(job.Id, job.Name,
-                status, FormatPriority(job.Priority), task?.RuntimeId));
+                GetReportedJobStatus(job, task), FormatPriority(job.Priority), task?.RuntimeId));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
@@ -57,7 +56,7 @@ public class JobController(
         var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
         var robot = await jobData.GetRobotNameAsync(job.RobotId, cancellationToken);
         return Ok(ToResponse(job, robot, job.RobotId, task?.RuntimeId,
-            GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)));
+            GetReportedJobStatus(job, task)));
     }
 
     /// <summary>Tạo job gắn với workflow và runtime được chọn.</summary>
@@ -264,28 +263,43 @@ public class JobController(
             await hub.Clients.All.SendAsync("JobStepChanged", cancelledState, cancellationToken);
             return NoContent();
         }
-        if (task?.ExecutionId is string executionId && job.Status == "Running")
+
+        if (job.Status == "Cancelled") return NoContent();
+        if (job.Status is "Completed" or "Failed")
+            return Conflict(new { message = "A completed or failed job cannot be cancelled." });
+
+        if (job.Status == "Running" && task?.ExecutionId is not null)
         {
-            try
+            var state = ParseExecutionState(task.ExecutionState) ?? new JsonObject();
+            if (!string.Equals(ReadStateString(state, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
             {
-                using var response = await robotCommands.SendAsync(task.RuntimeId, new
-                {
-                    command = "cancel_workflow",
-                    execution_id = executionId
-                }, cancellationToken);
-                if (!HasStatus(response.RootElement, "accepted"))
-                    return Conflict(new { message = ReadMessage(response.RootElement) ?? "Robot did not cancel the workflow." });
+                var now = DateTimeOffset.UtcNow;
+                state["jobId"] = id.ToString();
+                state["executionId"] = task.ExecutionId;
+                state["runtimeId"] = task.RuntimeId;
+                state["status"] = "CANCEL_REQUESTED";
+                state["cancelReason"] = "user";
+                state["cancelMessage"] = null;
+                state["cancelRequestedAt"] = now;
+                state["updatedAt"] = now;
+                task.UpdateExecutionState(state.ToJsonString());
+                await jobData.SaveChangesAsync(cancellationToken);
             }
-            catch (RobotCommandException exception)
-            {
-                return Conflict(new { message = exception.Message });
-            }
+
+            return Accepted(state);
         }
+
         try { job.Cancel(); }
         catch (InvalidOperationException exception) { return Conflict(exception.Message); }
         if (task is not null)
-            task.UpdateExecutionState(JsonSerializer.Serialize(new { jobId = id, executionId = task.ExecutionId,
-                runtimeId = task.RuntimeId, status = "CANCELLED", updatedAt = DateTime.UtcNow }));
+            task.UpdateExecutionState(JsonSerializer.Serialize(new
+            {
+                jobId = id,
+                executionId = task.ExecutionId,
+                runtimeId = task.RuntimeId,
+                status = "CANCELLED",
+                updatedAt = DateTime.UtcNow
+            }));
         await jobData.SetJobTaskStatusesAsync(id, "Cancelled", cancellationToken);
         await jobData.SaveChangesAsync(cancellationToken);
         await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = "CANCELLED" }, cancellationToken);
@@ -629,10 +643,67 @@ public class JobController(
             && !string.Equals(task.RuntimeId, request.RuntimeId, StringComparison.OrdinalIgnoreCase))
             return Conflict(new { message = "Runtime id does not match the assigned job runtime." });
 
+        var existingExecutionState = ParseExecutionState(task.ExecutionState);
+        var cancellationPending = string.Equals(ReadStateString(existingExecutionState, "status"),
+            "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase);
+        var normalizedRequestStatus = request.Status.Trim().ToUpperInvariant();
+        var terminalRequest = normalizedRequestStatus is "SUCCEEDED" or "COMPLETED" or "FAILED" or "CANCELLED";
+        if (cancellationPending && !terminalRequest)
+            return Accepted(existingExecutionState);
+
         if (string.Equals(request.Status, "ACCEPTED", StringComparison.OrdinalIgnoreCase))
         {
             if (job.Status == "Pending") job.Start();
             if (!task.StartedAtUtc.HasValue) task.Start();
+        }
+
+        if (terminalRequest)
+        {
+            var cancelForTimeout = cancellationPending
+                && string.Equals(ReadStateString(existingExecutionState, "cancelReason"), "timeout", StringComparison.OrdinalIgnoreCase);
+            var terminalStatus = normalizedRequestStatus == "CANCELLED" && cancelForTimeout
+                ? "FAILED"
+                : normalizedRequestStatus is "SUCCEEDED" or "COMPLETED" ? "COMPLETED" : normalizedRequestStatus;
+            var terminalError = cancelForTimeout
+                ? ReadStateString(existingExecutionState, "cancelMessage") ?? request.Error
+                : request.Error;
+
+            if (job.Status is not ("Completed" or "Failed" or "Cancelled"))
+            {
+                if (terminalStatus == "CANCELLED") job.Cancel();
+                else if (terminalStatus == "COMPLETED") job.Complete();
+                else job.Fail();
+            }
+            try { task.Complete(); } catch (InvalidOperationException) { }
+
+            var terminalState = new
+            {
+                jobId = id,
+                executionId = task.ExecutionId,
+                runtimeId = task.RuntimeId,
+                status = terminalStatus,
+                currentStep = request.StepId,
+                stepRunId = request.StepRunId,
+                currentStepName = request.StepName,
+                currentStepType = request.StepType,
+                expectedEventType = request.ExpectedEventType,
+                allowedValues = request.AllowedValues ?? [],
+                expectedBookId = request.ExpectedBookId,
+                result = stepResult,
+                error = terminalError,
+                updatedAt = DateTime.UtcNow
+            };
+            task.UpdateExecutionState(JsonSerializer.Serialize(terminalState));
+            var taskStatus = terminalStatus switch
+            {
+                "CANCELLED" => "Cancelled",
+                "COMPLETED" => "Completed",
+                _ => "Failed",
+            };
+            await jobData.SetJobTaskStatusesAsync(id, taskStatus, cancellationToken);
+            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
+            await hub.Clients.All.SendAsync("JobStepChanged", terminalState, cancellationToken);
+            return Accepted(terminalState);
         }
 
         var state = new
@@ -741,31 +812,52 @@ public class JobController(
             && !string.Equals(task.ExecutionId, request.ExecutionId, StringComparison.Ordinal))
             return Conflict(new { message = "Execution id does not match the active job." });
 
+        if (job.Status is "Completed" or "Failed" or "Cancelled")
+        {
+            var persistedState = ParseExecutionState(task.ExecutionState);
+            return Accepted(persistedState ?? new JsonObject
+            {
+                ["jobId"] = id.ToString(),
+                ["executionId"] = task.ExecutionId,
+                ["runtimeId"] = task.RuntimeId,
+                ["status"] = job.Status.ToUpperInvariant()
+            });
+        }
+
+        var existingState = ParseExecutionState(task.ExecutionState);
+        var cancelForTimeout = string.Equals(ReadStateString(existingState, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(ReadStateString(existingState, "cancelReason"), "timeout", StringComparison.OrdinalIgnoreCase);
         var cancelled = normalizedStatus == "CANCELLED";
         var succeeded = normalizedStatus is "SUCCEEDED" or "COMPLETED";
-        if (job.Status is not ("Completed" or "Failed" or "Cancelled"))
-        {
-            if (cancelled) job.Cancel();
-            else if (succeeded) job.Complete();
-            else job.Fail();
-        }
+        var terminalStatus = cancelled && cancelForTimeout ? "FAILED"
+            : cancelled ? "CANCELLED"
+            : succeeded ? "SUCCEEDED"
+            : "FAILED";
+        var terminalError = cancelForTimeout
+            ? ReadStateString(existingState, "cancelMessage") ?? request.Message
+            : request.Message;
+        if (terminalStatus == "CANCELLED") job.Cancel();
+        else if (terminalStatus == "SUCCEEDED") job.Complete();
+        else job.Fail();
         try { task.Complete(); } catch (InvalidOperationException) { }
-        var state = new
+        var state = existingState ?? new JsonObject();
+        state["jobId"] = id.ToString();
+        state["executionId"] = task.ExecutionId;
+        state["runtimeId"] = task.RuntimeId;
+        state["status"] = terminalStatus;
+        state["currentStep"] = null;
+        state["currentStepType"] = null;
+        state["error"] = terminalError;
+        state["updatedAt"] = DateTimeOffset.UtcNow;
+        task.UpdateExecutionState(state.ToJsonString());
+        var finalTaskStatus = terminalStatus switch
         {
-            jobId = id,
-            executionId = task.ExecutionId,
-            runtimeId = task.RuntimeId,
-            status = cancelled ? "CANCELLED" : succeeded ? "SUCCEEDED" : "FAILED",
-            currentStep = (string?)null,
-            currentStepType = (string?)null,
-            error = request.Message,
-            updatedAt = DateTime.UtcNow
+            "CANCELLED" => "Cancelled",
+            "SUCCEEDED" => "Completed",
+            _ => "Failed"
         };
-        task.UpdateExecutionState(JsonSerializer.Serialize(state));
-        await jobData.SetJobTaskStatusesAsync(id, cancelled ? "Cancelled" : succeeded ? "Completed" : "Failed",
-            cancellationToken);
-        await jobData.SaveChangesAsync(cancellationToken);
-        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = state.status }, cancellationToken);
+        await jobData.SetJobTaskStatusesAsync(id, finalTaskStatus, cancellationToken);
+        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
     }
@@ -898,6 +990,29 @@ public class JobController(
             ? snapshot.Status
             : jobStatus == "Running" ? "RUNNING" : "QUEUED";
     }
+
+    private static string GetReportedJobStatus(Job job, JobTask? task)
+    {
+        if (job.Status == "Running"
+            && string.Equals(ReadExecutionStateString(task?.ExecutionState, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
+            return "CANCEL_REQUESTED";
+
+        return GetTransientSimulationStatus(job.Id, task?.RuntimeId, job.Status)
+            ?? (job.Status == "Pending" ? "QUEUED" : job.Status.ToUpperInvariant());
+    }
+
+    private static JsonObject? ParseExecutionState(string? executionState)
+    {
+        if (string.IsNullOrWhiteSpace(executionState)) return null;
+        try { return JsonNode.Parse(executionState) as JsonObject; }
+        catch (JsonException) { return null; }
+    }
+
+    private static string? ReadStateString(JsonObject? state, string propertyName) =>
+        state?[propertyName] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static string? ReadExecutionStateString(string? executionState, string propertyName) =>
+        ReadStateString(ParseExecutionState(executionState), propertyName);
 
     private async Task AdoptSimulationExecutionIfNeededAsync(
         Guid jobId,

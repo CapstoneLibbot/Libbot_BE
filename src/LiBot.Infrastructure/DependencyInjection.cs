@@ -4,6 +4,7 @@ using LiBot.Application.Services.Robot;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Application.Workflow.FacilityGuidance;
+using LiBot.Infrastructure.BackgroundJobs;
 using LiBot.Infrastructure.Persistence;
 using LiBot.Infrastructure.Repositories;
 using LiBot.Infrastructure.Robot;
@@ -27,6 +28,7 @@ public static class DependencyInjection
         services.AddDbContext<LiBotDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IPasswordHasher<LiBot.Domain.Identity.User>, PasswordHasher<LiBot.Domain.Identity.User>>();
         services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<IAuthSessionService, AuthSessionService>();
         services.AddScoped<IAccountService, AccountService>();
         services.AddScoped(typeof(IGenericRepository<>), typeof(EfGenericRepository<>));
         services.AddScoped(typeof(ILibraryResourceRepository<>), typeof(EfLibraryResourceRepository<>));
@@ -70,6 +72,7 @@ public static class DependencyInjection
         services.AddSingleton<RobotRuntimeService>();
         services.AddSingleton<IRobotRuntimeService>(provider => provider.GetRequiredService<RobotRuntimeService>());
         services.AddHostedService(provider => provider.GetRequiredService<RobotRuntimeService>());
+        services.AddHostedService<JobTimeoutMonitor>();
 
         return services;
     }

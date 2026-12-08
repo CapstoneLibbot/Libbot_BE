@@ -17,7 +17,10 @@ import io
 import json
 import math
 import os
+import platform
+import shutil
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -59,6 +62,8 @@ class MockRobotMqtt:
         initial_battery: float,
         map_id: Optional[str] = None,
         step_mode: bool = False,
+        use_webcam: bool = False,
+        always_stream_camera: bool = False,
     ) -> None:
         self.runtime_id = runtime_id.strip().lower()
         if self.runtime_id not in {"real", "sim"}:
@@ -104,6 +109,8 @@ class MockRobotMqtt:
         self._nav_cancel_event = threading.Event()
         self._camera_stop_event: Optional[threading.Event] = None
         self.step_mode = step_mode
+        self.use_webcam = use_webcam
+        self.always_stream_camera = always_stream_camera
 
         client_id = os.getenv("LIBOT_MQTT_CLIENT_ID", f"libot-{self.runtime_id}-mock")
         self._client = mqtt.Client(
@@ -176,6 +183,8 @@ class MockRobotMqtt:
         self._log("Connected & subscribed to backend/command + backend/rpc-reply.")
         if self.active_map_id is None:
             threading.Thread(target=self._sync_latest_map_id, daemon=True).start()
+        if self.always_stream_camera:
+            self.start_camera_stream(fps=8)
 
     def _sync_latest_map_id(self) -> None:
         try:
@@ -187,6 +196,7 @@ class MockRobotMqtt:
                 self._log(f"Synced activeMapId from backend: {self.active_map_id}")
         except Exception as exc:
             self._log(f"Could not auto-sync activeMapId: {exc}")
+        self.publish_sample_map()
 
     def _on_disconnect(self, client: mqtt.Client, userdata: Any, disconnect_flags: Any, reason_code: Any, properties: Any) -> None:
         self._ready.clear()
@@ -414,20 +424,13 @@ class MockRobotMqtt:
 
         if cmd == "start_camera_stream":
             fps = max(1, min(int(payload.get("fps", 8)), 15))
-            if self._camera_stop_event is not None and not self._camera_stop_event.is_set():
-                return {"status": "accepted", "streaming": True}
-            self._camera_stop_event = threading.Event()
-            threading.Thread(
-                target=self._camera_stream_loop,
-                args=(self._camera_stop_event, fps),
-                daemon=True,
-            ).start()
+            self.start_camera_stream(fps=fps)
             return {"status": "accepted", "streaming": True, "fps": fps}
 
         if cmd == "stop_camera_stream":
-            if self._camera_stop_event is not None:
-                self._camera_stop_event.set()
-            return {"status": "accepted", "streaming": False}
+            if not self.always_stream_camera:
+                self.stop_camera_stream()
+            return {"status": "accepted", "streaming": self.always_stream_camera}
 
         return {"status": "error", "message": f"Unsupported mock command '{cmd}'."}
 
@@ -673,6 +676,75 @@ class MockRobotMqtt:
                 self._publish_json(self._topic("robot/telemetry"), self._envelope("telemetry", payload), qos=0)
             time.sleep(interval)
 
+    def start_camera_stream(self, fps: int = 8) -> None:
+        if self._camera_stop_event is not None and not self._camera_stop_event.is_set():
+            return
+        self._camera_stop_event = threading.Event()
+        target = self._webcam_stream_loop if self.use_webcam else self._camera_stream_loop
+        threading.Thread(
+            target=target,
+            args=(self._camera_stop_event, fps),
+            daemon=True,
+        ).start()
+        self._log(f"Camera stream started (mode={'webcam' if self.use_webcam else 'mock'}, fps={fps}).")
+
+    def stop_camera_stream(self) -> None:
+        if self._camera_stop_event is not None and not self._camera_stop_event.is_set():
+            self._camera_stop_event.set()
+            self._log("Camera stream stopped.")
+
+    def _webcam_stream_loop(self, stop_ev: threading.Event, fps: int) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self._log("ffmpeg not found; falling back to mock camera.")
+            self._camera_stream_loop(stop_ev, fps)
+            return
+        if platform.system() == "Darwin":
+            cmd = [ffmpeg, "-f", "avfoundation", "-framerate", "30", "-video_size", "640x480", "-i", "0", "-vf", f"fps={fps}", "-f", "mjpeg", "-q:v", "6", "-"]
+        else:
+            cmd = [ffmpeg, "-f", "v4l2", "-video_size", "640x480", "-i", "/dev/video0", "-vf", f"fps={fps}", "-f", "mjpeg", "-q:v", "6", "-"]
+
+        proc = None
+        frames = 0
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            buf = bytearray()
+            assert proc.stdout is not None
+            while not stop_ev.is_set() and not self._stop_event.is_set():
+                chunk = proc.stdout.read(4096)
+                if not chunk:
+                    err = proc.stderr.read().decode("utf-8", errors="ignore").strip() if proc.stderr else ""
+                    if err:
+                        self._log(f"ffmpeg exited: {err.splitlines()[-1]}")
+                    break
+                buf.extend(chunk)
+                while True:
+                    soi = buf.find(b"\xff\xd8")
+                    if soi == -1:
+                        buf.clear()
+                        break
+                    eoi = buf.find(b"\xff\xd9", soi + 2)
+                    if eoi == -1:
+                        if soi > 0:
+                            del buf[:soi]
+                        break
+                    jpeg = bytes(buf[soi : eoi + 2])
+                    del buf[: eoi + 2]
+                    if self._ready.is_set():
+                        self._client.publish(self._topic("robot/camera"), jpeg, qos=0, retain=False)
+                        frames += 1
+                        if frames == 1:
+                            self._log(f"Webcam streaming live ({len(jpeg)} bytes/frame).")
+            if frames == 0 and not stop_ev.is_set():
+                self._log("Webcam produced 0 frames; falling back to mock camera.")
+                self._camera_stream_loop(stop_ev, fps)
+        except Exception as exc:
+            self._log(f"Webcam error ({exc}); falling back to mock camera.")
+            self._camera_stream_loop(stop_ev, fps)
+        finally:
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+
     def _camera_stream_loop(self, stop_ev: threading.Event, fps: int) -> None:
         from PIL import Image, ImageDraw
         interval = 1.0 / fps
@@ -688,6 +760,10 @@ class MockRobotMqtt:
                 with self._lock:
                     d.text((32, 108), f"Pose: x={self.pose['x']:.2f}, y={self.pose['y']:.2f}, yaw={self.pose['yaw']:.2f}", fill=(200, 240, 200))
                     d.text((32, 144), f"Battery: {self.battery:.1f}%  |  Nav: {self.navigation_state}", fill=(255, 230, 150))
+                # Moving live indicator bar
+                bx = 32 + ((frame_no * 18) % 540)
+                d.rectangle([32, 290, 608, 306], outline=(81, 163, 233), width=1)
+                d.rectangle([bx, 292, bx + 36, 304], fill=(80, 230, 160))
                 buf = io.BytesIO()
                 img.save(buf, format="JPEG", quality=65)
                 self._client.publish(self._topic("robot/camera"), buf.getvalue(), qos=0, retain=False)
@@ -769,7 +845,7 @@ class MockRobotMqtt:
 
 def run_interactive_cli(robot: MockRobotMqtt) -> None:
     print(
-        "\nInteractive commands: help | status | n (next step) | auto | step on|off | battery <0-100> | pose <x> <y> [yaw] | map | rpc <op> [json] | quit\n",
+        "\nInteractive commands: help | status | n (next step) | auto | step on|off | cam on|off | battery <0-100> | pose <x> <y> [yaw] | map | rpc <op> [json] | quit\n",
         flush=True,
     )
     for raw in sys.stdin:
@@ -782,7 +858,14 @@ def run_interactive_cli(robot: MockRobotMqtt) -> None:
             if cmd in {"quit", "exit"}:
                 break
             elif cmd == "help":
-                print("  status | n (next step) | auto | step on|off | battery <0-100> | pose <x> <y> [yaw] | map | rpc <op> [json] | quit", flush=True)
+                print("  status | n (next step) | auto | step on|off | cam on|off | battery <0-100> | pose <x> <y> [yaw] | map | rpc <op> [json] | quit", flush=True)
+            elif cmd == "cam" and len(parts) >= 2:
+                if parts[1].lower() in {"on", "1", "true", "start"}:
+                    robot.always_stream_camera = True
+                    robot.start_camera_stream(fps=8)
+                else:
+                    robot.always_stream_camera = False
+                    robot.stop_camera_stream()
             elif cmd in {"n", "next"}:
                 if not robot.advance_step(auto_finish=False):
                     print("  No active workflow waiting for next step.", flush=True)
@@ -852,6 +935,8 @@ def main() -> None:
     parser.add_argument("--battery", type=float, default=85.0, help="Initial battery percentage.")
     parser.add_argument("--map-id", default=None, help="Initial activeMapId (auto-fetched from maps.latest if omitted).")
     parser.add_argument("--step", action="store_true", help="Pause at each workflow step; type 'n' to advance.")
+    parser.add_argument("--camera", action="store_true", help="Start camera streaming immediately on connect.")
+    parser.add_argument("--webcam", action="store_true", help="Stream real Mac/Linux webcam via ffmpeg instead of mock canvas.")
     args = parser.parse_args()
 
     dotenv = load_dotenv_file(Path(args.env_file))
@@ -885,6 +970,8 @@ def main() -> None:
         initial_battery=args.battery,
         map_id=args.map_id,
         step_mode=args.step,
+        use_webcam=args.webcam,
+        always_stream_camera=args.camera,
     )
     robot.start()
     try:

@@ -213,7 +213,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                     await DispatchRpcAsync(runtimeId, root, operation, payload);
                     break;
                 case "robot/status":
-                    _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, payload.ToString());
+                    var statusText = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("status", out var ps)
+                        ? ps.GetString()
+                        : root.TryGetProperty("status", out var rs) ? rs.GetString() : null;
+                    _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, statusText ?? payload.ToString());
+                    if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
+                        _cameraStream.EnsureStreamingIfNeeded(runtimeId);
                     break;
             }
         }
