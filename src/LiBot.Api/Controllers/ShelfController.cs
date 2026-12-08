@@ -4,7 +4,9 @@ using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
+using ShelfDeleteResult = LiBot.Application.Models.Shelf.ShelfDeleteResult;
 
 namespace LiBot.Api.Controllers;
 
@@ -13,7 +15,8 @@ namespace LiBot.Api.Controllers;
 [Route("api/shelves")]
 public sealed class ShelfController(
     ILibraryResourceService<Shelf, ShelfDto> service,
-    ILibraryResourceService<LibraryEndpoint, EndpointDto> endpoints)
+    ILibraryResourceService<LibraryEndpoint, EndpointDto> endpoints,
+    IShelfService shelfOperations)
     : LibraryResourceController<Shelf, ShelfDto>(service)
 {
     [HttpPost]
@@ -34,6 +37,32 @@ public sealed class ShelfController(
             return BadRequest(new { message = "Endpoint was not found." });
 
         return await base.Update(id, dto, cancellationToken);
+    }
+
+    [HttpDelete("{id:guid}")]
+    public override async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await shelfOperations.DeleteAsync(id, cancellationToken);
+            return result switch
+            {
+                ShelfDeleteResult.Deleted => NoContent(),
+                ShelfDeleteResult.NotFound => NotFound(new { message = "Kệ không tồn tại." }),
+                ShelfDeleteResult.HasInventoryReferences => Conflict(new
+                {
+                    message = "Không thể xóa kệ vì sách hoặc báo cáo kiểm kê đang tham chiếu tới tầng của kệ. Hãy chuyển dữ liệu liên quan hoặc ngưng hoạt động kệ."
+                }),
+                _ => StatusCode(StatusCodes.Status500InternalServerError)
+            };
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new
+            {
+                message = "Không thể xóa kệ vì dữ liệu khác vẫn đang tham chiếu tới kệ hoặc tầng của kệ."
+            });
+        }
     }
 
     [HttpPatch("{id:guid}/status")]

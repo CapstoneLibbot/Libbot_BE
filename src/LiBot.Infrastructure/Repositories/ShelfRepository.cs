@@ -60,13 +60,34 @@ public class ShelfRepository(LiBotDbContext db) : IShelfRepository
         return await GetByIdAsync(id, expand, cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<ShelfDeleteResult> DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
+        await using var transaction = await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, cancellationToken);
         var entity = await db.Shelves.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
-        if (entity is null) return false;
+        if (entity is null) return ShelfDeleteResult.NotFound;
+
+        var levels = await db.ShelfLevels.Where(item => item.ShelfId == id).ToListAsync(cancellationToken);
+        var levelIds = levels.Select(item => item.Id).ToArray();
+        if (levelIds.Length > 0)
+        {
+            var booksUseLevels = await db.BookItems.AnyAsync(item =>
+                (item.ExpectedShelfLevelId.HasValue && levelIds.Contains(item.ExpectedShelfLevelId.Value))
+                || (item.CurrentShelfLevelId.HasValue && levelIds.Contains(item.CurrentShelfLevelId.Value)),
+                cancellationToken);
+            var reportsUseLevels = await db.InventoryReportDetails.AnyAsync(item =>
+                (item.ExpectedShelfLevelId.HasValue && levelIds.Contains(item.ExpectedShelfLevelId.Value))
+                || levelIds.Contains(item.DetectedShelfLevelId), cancellationToken);
+            if (booksUseLevels || reportsUseLevels)
+                return ShelfDeleteResult.HasInventoryReferences;
+
+            db.ShelfLevels.RemoveRange(levels);
+        }
+
         db.Shelves.Remove(entity);
         await db.SaveChangesAsync(cancellationToken);
-        return true;
+        await transaction.CommitAsync(cancellationToken);
+        return ShelfDeleteResult.Deleted;
     }
 
     public async Task<(IReadOnlyList<ShelfLevelResponse> Items, int TotalCount)> SearchLevelsAsync(ShelfLevelQuery query, CancellationToken cancellationToken)

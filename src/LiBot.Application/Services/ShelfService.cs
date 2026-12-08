@@ -31,7 +31,8 @@ public class ShelfService(IShelfRepository repository) : IShelfService
         return await repository.UpdateAsync(id, request, expand, cancellationToken);
     }
 
-    public Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken) => repository.DeleteAsync(id, cancellationToken);
+    public Task<ShelfDeleteResult> DeleteAsync(Guid id, CancellationToken cancellationToken) =>
+        repository.DeleteAsync(id, cancellationToken);
 
     public async Task<ShelfLevelListResponse> GetLevelsAsync(ShelfLevelQuery query, CancellationToken cancellationToken)
     {
