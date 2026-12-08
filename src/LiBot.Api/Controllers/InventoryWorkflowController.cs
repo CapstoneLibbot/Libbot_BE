@@ -79,4 +79,45 @@ public sealed class InventoryWorkflowController(
         var report = await inventoryWorkflow.GetReportAsync(jobId, runtimeId, cancellationToken);
         return report is null ? NotFound(new { message = "No inventory report exists for this job." }) : Ok(report);
     }
+
+    [HttpPost("reports/{jobId:guid}/accept")]
+    public Task<IActionResult> AcceptReport(
+        Guid jobId,
+        [FromBody] InventoryReportReviewRequest? request,
+        CancellationToken cancellationToken = default) =>
+        ReviewReportCoreAsync(jobId, accept: true, request?.Note, cancellationToken);
+
+    [HttpPost("reports/{jobId:guid}/reject")]
+    public Task<IActionResult> RejectReport(
+        Guid jobId,
+        [FromBody] InventoryReportReviewRequest? request,
+        CancellationToken cancellationToken = default) =>
+        ReviewReportCoreAsync(jobId, accept: false, request?.Note, cancellationToken);
+
+    private async Task<IActionResult> ReviewReportCoreAsync(
+        Guid jobId,
+        bool accept,
+        string? note,
+        CancellationToken cancellationToken)
+    {
+        if (jobId == Guid.Empty)
+            return BadRequest(new { message = "A valid jobId is required." });
+
+        var reviewedBy = User.Identity?.Name ?? "admin";
+        try
+        {
+            var result = await inventoryWorkflow.ReviewReportAsync(jobId, accept, reviewedBy, note, cancellationToken);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+    }
+
+    public sealed record InventoryReportReviewRequest(string? Note);
 }

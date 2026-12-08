@@ -12,6 +12,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
     private const string ScanEventType = "INVENTORY_SCAN";
     private const string VisualCheckEventType = "INVENTORY_VISUAL_CHECK";
     private const string TiltObservationEventType = "INVENTORY_TILT_OBSERVATION";
+    private const string ReportReviewEventType = "INVENTORY_REPORT_REVIEW";
     private const string IdempotencyEventType = "INVENTORY_ACTION_IDEMPOTENCY";
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ActionLocks = new(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -76,9 +77,63 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var unknown = TryGet(root, "totalUnknown", out value) && value.TryGetInt32(out var count) ? count : 0;
         var visualStatus = ReadOptionalString(root, "visualCheckStatus") ?? "UNAVAILABLE";
         var leaningCount = TryGet(root, "totalLeaningBookDetections", out value) && value.TryGetInt32(out count) ? count : 0;
+
+        var reviewEvents = await repository.GetJobEventDataAsync(jobId, ReportReviewEventType, cancellationToken);
+        var latestReview = ReadLatestReview(reviewEvents);
+        var mergedDetails = MergeReviewIntoDetails(details, latestReview);
+
         return new InventoryWorkflowReportResponse(record.ReportId, jobId, "INVENTORY", "real",
             record.TotalShelves, record.TotalBooksScanned, record.TotalAvailable, record.TotalMisplaced,
-            record.TotalMissing, unknown, visualStatus, leaningCount, details, record.CreatedAtUtc);
+            record.TotalMissing, unknown, visualStatus, leaningCount, mergedDetails, record.CreatedAtUtc);
+    }
+
+    public async Task<InventoryReportReviewResult> ReviewReportAsync(
+        Guid jobId,
+        bool accept,
+        string reviewedBy,
+        string? note,
+        CancellationToken cancellationToken)
+    {
+        var record = await repository.GetInventoryReportAsync(jobId, cancellationToken)
+            ?? throw new KeyNotFoundException("No inventory report exists for this job.");
+
+        var reviewEvents = await repository.GetJobEventDataAsync(jobId, ReportReviewEventType, cancellationToken);
+        var existingReview = ReadLatestReview(reviewEvents);
+        if (existingReview is not null && string.Equals(existingReview.Status, "ACCEPTED", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Inventory report has already been accepted.");
+
+        var appliedUpdates = 0;
+        if (accept)
+        {
+            using var doc = JsonDocument.Parse(record.Data);
+            if (TryGet(doc.RootElement, new[] { "pendingBookUpdates", "pending_book_updates" }, out var pendingEl)
+                && pendingEl.ValueKind == JsonValueKind.Array)
+            {
+                var updates = new List<InventoryBookItemUpdate>();
+                foreach (var item in pendingEl.EnumerateArray())
+                {
+                    var bookId = ReadGuid(item, "bookItemId", "book_item_id");
+                    var actualLevelId = ReadOptionalGuid(item, "actualShelfLevelId", "actual_shelf_level_id");
+                    var status = ReadOptionalString(item, "status");
+                    updates.Add(new InventoryBookItemUpdate(bookId, actualLevelId, status));
+                }
+                if (updates.Count > 0)
+                    appliedUpdates = await repository.UpdateBookItemsAsync(updates, cancellationToken);
+            }
+        }
+
+        var statusValue = accept ? "ACCEPTED" : "REJECTED";
+        var reviewedAt = DateTimeOffset.UtcNow;
+        var reviewPayload = JsonSerializer.Serialize(new
+        {
+            status = statusValue,
+            reviewedBy,
+            reviewedAtUtc = reviewedAt,
+            appliedUpdates,
+            note
+        });
+        await repository.AppendJobStepDataAsync(jobId, ReportReviewEventType, reviewPayload, cancellationToken);
+        return new InventoryReportReviewResult(jobId, statusValue, reviewedBy, reviewedAt, appliedUpdates, note);
     }
 
     private async Task<(object Data, int AffectedRecords)> ResolveScopeAsync(
@@ -171,12 +226,20 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 expected.ExpectedShelfLevelId, null, "MISSING", true, false, true));
         }
 
-        var affected = updates.Count == 0 ? 0 : await repository.UpdateBookItemsAsync(updates, cancellationToken);
+        var applyImmediately = TryGet(request.Payload, "apply_immediately", out var applyEl)
+            && applyEl.ValueKind == JsonValueKind.True;
+        var affected = applyImmediately && updates.Count > 0
+            ? await repository.UpdateBookItemsAsync(updates, cancellationToken)
+            : 0;
+        var missingQrBooks = TryGet(request.Payload, "missing_qr_books", out var missingQrEl) && missingQrEl.ValueKind == JsonValueKind.Array
+            ? missingQrEl.Clone()
+            : JsonDocument.Parse("[]").RootElement.Clone();
         var scanEvent = new
         {
             shelf_id = shelf.ShelfId,
             shelf_code = shelf.ShelfCode,
             scanned_items = scans,
+            missing_qr_books = missingQrBooks,
             verified_book_items = verified,
             scanned_at = DateTime.UtcNow
         };
@@ -208,10 +271,12 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 item.ActualShelfLevelId,
                 item.Missing ? "Missing" : "Misplaced"))
             .ToArray();
-        var affected = simulation || updates.Length == 0
+        var applyImmediately = TryGet(payload, "apply_immediately", out var applyEl)
+            && applyEl.ValueKind == JsonValueKind.True;
+        var affected = simulation || !applyImmediately || updates.Length == 0
             ? 0
             : await repository.UpdateBookItemsAsync(updates, cancellationToken);
-        return (new { updated_book_items = updates.Length, update_status = true, update_location = true }, affected);
+        return (new { updated_book_items = updates.Length, pending_review = !applyImmediately, update_status = true, update_location = true }, affected);
     }
 
     private async Task<(object Data, int AffectedRecords)> GenerateReportAsync(
@@ -291,12 +356,13 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         .Select(item => item!)
         .ToArray();
 
-        if (!simulation && updates.Length > 0)
-            await repository.UpdateBookItemsAsync(updates, cancellationToken);
-
+        var missingQrBooks = ReadMissingQrBooks(scans, shelves);
         var details = new
         {
+            review_status = "PENDING_REVIEW",
             visual_check_status = visualCheckStatus,
+            missing_qr_count = missingQrBooks.Count,
+            missing_qr_books = missingQrBooks,
             shelves = shelves.Select(shelf => new
             {
                 shelf_id = shelf.ShelfId,
@@ -337,6 +403,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             totalUnknown = unknownCodes.Length,
             visualCheckStatus,
             totalLeaningBookDetections = leaningObservations.Count,
+            pendingBookUpdates = updates,
             details
         });
         var reportId = simulation
@@ -597,6 +664,80 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         return false;
     }
 
+    private static ReportReviewRecord? ReadLatestReview(IReadOnlyList<string?> events)
+    {
+        ReportReviewRecord? latest = null;
+        foreach (var json in events)
+        {
+            if (string.IsNullOrWhiteSpace(json)) continue;
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var status = ReadOptionalString(root, "status");
+            if (string.IsNullOrWhiteSpace(status)) continue;
+            var reviewedBy = ReadOptionalString(root, "reviewedBy", "reviewed_by") ?? "admin";
+            var note = ReadOptionalString(root, "note");
+            var reviewedAt = TryGet(root, new[] { "reviewedAtUtc", "reviewed_at_utc" }, out var dtEl)
+                && dtEl.TryGetDateTimeOffset(out var dt)
+                ? dt
+                : DateTimeOffset.UtcNow;
+            latest = new ReportReviewRecord(status, reviewedBy, reviewedAt, note);
+        }
+        return latest;
+    }
+
+    private static JsonElement MergeReviewIntoDetails(JsonElement details, ReportReviewRecord? review)
+    {
+        var dict = new Dictionary<string, object?>();
+        if (details.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in details.EnumerateObject())
+                dict[prop.Name] = prop.Value.Clone();
+        }
+        dict["review_status"] = review?.Status ?? "PENDING_REVIEW";
+        if (review is not null)
+        {
+            dict["reviewed_by"] = review.ReviewedBy;
+            dict["reviewed_at_utc"] = review.ReviewedAtUtc;
+            dict["review_note"] = review.Note;
+        }
+        return JsonSerializer.SerializeToElement(dict, JsonOptions);
+    }
+
+    private static List<object> ReadMissingQrBooks(
+        IReadOnlyList<string> eventData,
+        IReadOnlyList<InventoryShelfScopeRecord> shelves)
+    {
+        var shelfById = shelves.ToDictionary(s => s.ShelfId);
+        var list = new List<object>();
+        foreach (var json in eventData)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var shelfId = ReadGuid(root, "shelf_id", "shelfId");
+            if (!shelfById.TryGetValue(shelfId, out var shelf)) continue;
+            if (!TryGet(root, new[] { "missing_qr_books", "missingQrBooks" }, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (var item in arr.EnumerateArray())
+            {
+                var levelNumber = TryGet(item, new[] { "level_number", "levelNumber" }, out var lvlEl) && lvlEl.TryGetInt32(out var lvl)
+                    ? lvl : 1;
+                var isTilted = TryGet(item, new[] { "is_tilted", "isTilted" }, out var tiltEl) && tiltEl.ValueKind == JsonValueKind.True;
+                var tiltDeg = TryGet(item, new[] { "tilt_angle_deg", "tiltAngleDeg" }, out var degEl) && degEl.TryGetDouble(out var deg)
+                    ? deg : 0.0;
+                list.Add(new
+                {
+                    shelf_id = shelf.ShelfId,
+                    shelf_code = shelf.ShelfCode,
+                    level_number = levelNumber,
+                    is_tilted = isTilted,
+                    tilt_angle_deg = tiltDeg
+                });
+            }
+        }
+        return list;
+    }
+
+    private sealed record ReportReviewRecord(string Status, string ReviewedBy, DateTimeOffset ReviewedAtUtc, string? Note);
     private sealed record CachedResponse(string Fingerprint, InventoryWorkflowActionResponse Response);
     private sealed record FlatScan(Guid ShelfId, string QrCode, Guid ActualShelfLevelId);
     private sealed record TiltObservation(
