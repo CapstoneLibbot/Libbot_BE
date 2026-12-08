@@ -140,16 +140,17 @@ public sealed class FacilityGuidanceService(
             if (facility?.Location.Endpoint is { } endpoint
                 && double.IsFinite(endpoint.X) && double.IsFinite(endpoint.Y) && double.IsFinite(endpoint.Theta))
             {
-                workflowDocument = GuidanceWorkflowDocumentHelper.CreatePreparedDocument(
+                workflowDocument = GuidanceWorkflowDocumentHelper.PrepareDocument(
                     workflowDocument,
                     endpoint.X,
                     endpoint.Y,
                     endpoint.Theta,
-                    moveStepName: "Di chuyển đến khu vực",
-                    notifyStepName: "Thông báo đã đến khu vực",
-                    notifyContent: $"Đã đến khu vực {facility.Name}. Mời bạn xem thông tin trên màn hình.",
-                    successMessage: "Đã dẫn đến khu vực.",
-                    failureMessage: "Không hoàn thành dẫn đường đến khu vực.");
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["facility_name"] = facility.Name,
+                        ["facility_detail.name"] = facility.Name,
+                        ["endpoint_name"] = endpoint.Name
+                    });
             }
         }
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,

@@ -147,16 +147,19 @@ public sealed class BookGuidanceService(
         var preparedTarget = await ResolveBookGuidanceTargetAsync(request, cancellationToken);
         if (preparedTarget is { } resolved)
         {
-            workflowDocument = GuidanceWorkflowDocumentHelper.CreatePreparedDocument(
+            workflowDocument = GuidanceWorkflowDocumentHelper.PrepareDocument(
                 workflowDocument,
                 resolved.Endpoint.X,
                 resolved.Endpoint.Y,
                 resolved.Endpoint.Theta,
-                moveStepName: "Di chuyển đến kệ sách",
-                notifyStepName: "Thông báo đã đến kệ sách",
-                notifyContent: $"Đã đến {resolved.LocationLabel}. Đây là vị trí của sách {resolved.BookTitle}.",
-                successMessage: "Đã dẫn đến vị trí sách.",
-                failureMessage: "Không hoàn thành dẫn đường đến sách.");
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["shelf_name"] = resolved.LocationLabel,
+                    ["endpoint_name"] = resolved.Endpoint.Name,
+                    ["book_title"] = resolved.BookTitle,
+                    ["book_detail.location.shelfName"] = resolved.LocationLabel,
+                    ["book_detail.title"] = resolved.BookTitle
+                });
         }
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName, runtimeId);

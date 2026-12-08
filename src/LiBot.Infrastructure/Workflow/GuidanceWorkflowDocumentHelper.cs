@@ -1,119 +1,94 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Application.Models;
 
 namespace LiBot.Infrastructure.Workflow;
 
 /// <summary>
-/// Builds job-scoped guidance workflow documents with pre-resolved navigation coordinates
-/// and TTS notification content without mutating shared workflow templates.
+/// Resolves navigation coordinates and notification placeholders in a job-scoped copy
+/// of the workflow loaded from the database, preserving any custom steps configured by admins.
 /// </summary>
 internal static class GuidanceWorkflowDocumentHelper
 {
-    public static RobotWorkflowDocument CreatePreparedDocument(
+    public static RobotWorkflowDocument PrepareDocument(
         RobotWorkflowDocument sourceDocument,
         double x,
         double y,
         double theta,
-        string moveStepName,
-        string notifyStepName,
-        string notifyContent,
-        string successMessage,
-        string failureMessage)
+        IReadOnlyDictionary<string, string> placeholders)
     {
-        var primaryTask = sourceDocument.Tasks.OrderBy(item => item.Sequence).FirstOrDefault()
-            ?? throw new InvalidOperationException("Guidance workflow must contain at least one task.");
+        var updatedTasks = new List<RobotWorkflowTaskDocument>(sourceDocument.Tasks.Count);
 
-        var existingStepIds = sourceDocument.Tasks
-            .OrderBy(task => task.Sequence)
-            .SelectMany(task => task.Steps.OrderBy(step => step.Sequence))
-            .Select(step => step.TaskStepId)
-            .Where(id => id != Guid.Empty)
-            .ToList();
-        if (existingStepIds.Count == 0)
-            throw new InvalidOperationException("Guidance workflow must contain at least one task step.");
-
-        Guid StepIdAt(int index) => existingStepIds[index < existingStepIds.Count ? index : 0];
-
-        var steps = new[]
+        foreach (var task in sourceDocument.Tasks.OrderBy(item => item.Sequence))
         {
-            CreateStep(
-                taskStepId: StepIdAt(0),
-                sequence: 1,
-                id: "S1",
-                type: "MOVE",
-                name: moveStepName,
-                parameters: new
-                {
-                    target = new { x, y, theta },
-                    speed_mode = "SLOW_GUIDE",
-                    obstacle_policy = "WAIT_RESUME",
-                    timeout_sec = 180
-                },
-                transitions: new { on_success = "S2", on_error = "S90", on_timeout = "S90" }),
-            CreateStep(
-                taskStepId: StepIdAt(1),
-                sequence: 2,
-                id: "S2",
-                type: "NOTIFY",
-                name: notifyStepName,
-                parameters: new
-                {
-                    channel = "SPEAKER_TTS",
-                    message_type = "INFO",
-                    content = notifyContent
-                },
-                transitions: new { on_success = "S3", on_error = "S90" }),
-            CreateStep(
-                taskStepId: StepIdAt(2),
-                sequence: 3,
-                id: "S3",
-                type: "END",
-                name: "Kết thúc thành công",
-                parameters: new { result_status = "SUCCEEDED", message = successMessage },
-                transitions: new { }),
-            CreateStep(
-                taskStepId: StepIdAt(3),
-                sequence: 4,
-                id: "S90",
-                type: "END",
-                name: "Kết thúc thất bại",
-                parameters: new { result_status = "FAILED", message = failureMessage },
-                transitions: new { })
-        };
+            var updatedSteps = new List<RobotWorkflowStepDocument>(task.Steps.Count);
+            foreach (var step in task.Steps.OrderBy(item => item.Sequence))
+            {
+                var updatedConfig = ResolveStepConfiguration(step.Type, step.Configuration, x, y, theta, placeholders);
+                updatedSteps.Add(step with { Configuration = updatedConfig });
+            }
 
-        var tasks = new[]
-        {
-            new RobotWorkflowTaskDocument(
-                primaryTask.WorkflowTaskId,
-                Sequence: primaryTask.Sequence,
-                Name: primaryTask.Name,
-                Description: primaryTask.Description,
-                Steps: steps)
-        };
+            updatedTasks.Add(task with { Steps = updatedSteps });
+        }
 
-        return sourceDocument with { Tasks = tasks };
+        return sourceDocument with { Tasks = updatedTasks };
     }
 
-    private static RobotWorkflowStepDocument CreateStep(
-        Guid taskStepId,
-        int sequence,
-        string id,
-        string type,
-        string name,
-        object parameters,
-        object transitions)
+    private static JsonElement ResolveStepConfiguration(
+        string stepType,
+        JsonElement configuration,
+        double x,
+        double y,
+        double theta,
+        IReadOnlyDictionary<string, string> placeholders)
     {
-        var configuration = JsonSerializer.SerializeToElement(new
-        {
-            id,
-            type,
-            name,
-            @params = parameters,
-            output_mapping = new { },
-            transitions,
-            policy = new { }
-        });
+        var root = JsonNode.Parse(configuration.GetRawText()) as JsonObject;
+        if (root is null) return configuration;
 
-        return new RobotWorkflowStepDocument(taskStepId, sequence, type, configuration);
+        var container = root["params"] as JsonObject ?? root;
+        var normalizedType = stepType.Trim().ToUpperInvariant();
+
+        if (normalizedType == "MOVE")
+        {
+            var targetNode = container["target"];
+            var isPlaceholder = targetNode is null
+                || (targetNode is JsonValue value
+                    && value.TryGetValue<string>(out var targetText)
+                    && (string.IsNullOrWhiteSpace(targetText) || targetText.Contains("${", StringComparison.Ordinal)));
+
+            if (isPlaceholder)
+            {
+                container["target"] = new JsonObject
+                {
+                    ["x"] = x,
+                    ["y"] = y,
+                    ["theta"] = theta
+                };
+            }
+        }
+        else if (normalizedType == "NOTIFY")
+        {
+            ResolveTextField(container, "content", placeholders);
+            ResolveTextField(container, "message", placeholders);
+        }
+
+        return JsonSerializer.SerializeToElement(root);
+    }
+
+    private static void ResolveTextField(
+        JsonObject container,
+        string fieldName,
+        IReadOnlyDictionary<string, string> placeholders)
+    {
+        if (container[fieldName] is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrEmpty(text))
+            return;
+
+        var resolved = text;
+        foreach (var (key, replacement) in placeholders)
+        {
+            resolved = resolved.Replace($"${{{key}}}", replacement, StringComparison.OrdinalIgnoreCase);
+        }
+
+        container[fieldName] = resolved;
     }
 }
