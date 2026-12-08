@@ -9,5 +9,7 @@ public interface IWorkflowDocumentService
     WorkflowTemplateResponse? GetTemplate(string templateId);
     string? ValidateSteps(IReadOnlyList<WorkflowStepWriteRequest> steps);
     string? ValidateTasks(IReadOnlyList<WorkflowTaskWriteRequest> tasks);
+    string? ValidateTasksForWorkflowType(string workflowType, IReadOnlyList<WorkflowTaskWriteRequest> tasks);
+    string? ValidateStructurePreserved(WorkflowAggregate existing, IReadOnlyList<WorkflowTaskWriteRequest> updatedTasks);
     Task<RobotWorkflowDocument?> BuildRobotDocumentAsync(Guid workflowId, string runtimeId, CancellationToken cancellationToken);
 }

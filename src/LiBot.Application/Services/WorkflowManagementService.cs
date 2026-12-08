@@ -1,6 +1,7 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Workflow;
+using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Workflow;
 
@@ -43,12 +44,17 @@ public sealed class WorkflowManagementService(
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             return Invalid<WorkflowResponse>("Workflow name is required.");
+        if (!WorkflowTypeCatalog.TryNormalize(request.Type, out var normalizedType))
+            return Invalid<WorkflowResponse>($"Unsupported workflow type '{request.Type}'.");
+        if (WorkflowTypeCatalog.IsSystemWorkflow(normalizedType))
+            return Invalid<WorkflowResponse>($"System workflow '{normalizedType}' must be created from its built-in template.");
+
         var tasks = request.Tasks ?? [];
-        var validationError = documents.ValidateTasks(tasks);
+        var validationError = documents.ValidateTasksForWorkflowType(normalizedType, tasks);
         if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
 
         var workflow = new WorkflowDefinition(request.Name, request.Description ?? string.Empty);
-        workflow.SetType(request.Type ?? "GENERAL");
+        workflow.SetType(normalizedType);
         workflow.SetActive(request.IsActive ?? true);
         await repository.CreateAsync(workflow, tasks, cancellationToken);
         var aggregate = await repository.GetByIdAsync(workflow.Id, tracking: false, cancellationToken);
@@ -82,15 +88,28 @@ public sealed class WorkflowManagementService(
     {
         if (string.IsNullOrWhiteSpace(request.Name))
             return Invalid<WorkflowResponse>("Workflow name is required.");
-        var tasks = request.Tasks ?? [];
-        var validationError = documents.ValidateTasks(tasks);
-        if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
         var aggregate = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
         if (aggregate is null) return NotFound<WorkflowResponse>();
 
         var workflow = aggregate.Workflow;
+        var requestedType = string.IsNullOrWhiteSpace(request.Type) ? workflow.Type : request.Type;
+        if (!WorkflowTypeCatalog.TryNormalize(requestedType, out var normalizedType))
+            return Invalid<WorkflowResponse>($"Unsupported workflow type '{request.Type}'.");
+
+        var tasks = request.Tasks ?? [];
+        if (WorkflowTypeCatalog.IsSystemWorkflow(workflow.Type))
+        {
+            if (!string.Equals(workflow.Type, normalizedType, StringComparison.OrdinalIgnoreCase))
+                return Invalid<WorkflowResponse>($"Cannot change workflow type of system workflow '{workflow.Type}'.");
+            var structureError = documents.ValidateStructurePreserved(aggregate, tasks);
+            if (structureError is not null) return Invalid<WorkflowResponse>(structureError);
+        }
+
+        var validationError = documents.ValidateTasksForWorkflowType(workflow.Type, tasks);
+        if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
+
         workflow.Update(request.Name, request.Description ?? string.Empty);
-        workflow.SetType(request.Type ?? workflow.Type);
+        workflow.SetType(normalizedType);
         workflow.SetActive(request.IsActive ?? workflow.IsActive);
         if (!await repository.UpdateAsync(workflow, tasks, cancellationToken))
             return Conflict<WorkflowResponse>("This workflow has job history and its steps cannot be replaced.");

@@ -16,6 +16,10 @@ public class WorkflowController(
     IWorkflowManagementService workflows,
     IWorkflowDocumentService documents) : ControllerBase
 {
+    /// <summary>Lấy metadata về các loại workflow và danh sách step được phép dùng.</summary>
+    [HttpGet("metadata")]
+    public ActionResult<WorkflowMetadataResponse> GetMetadata() => Ok(WorkflowTypeCatalog.GetMetadata());
+
     /// <summary>Lấy danh sách mẫu workflow dựng sẵn.</summary>
     [HttpGet("templates")]
     public ActionResult<IReadOnlyList<WorkflowTemplateResponse>> GetTemplates() => Ok(workflows.GetTemplates());
