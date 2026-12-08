@@ -165,6 +165,31 @@ public sealed class RobotTelemetryController(
         }
     }
 
+    /// <summary>Chụp và phân tích kệ sách (tầng 1/2, sách, độ nghiêng, QR) trực tiếp từ camera robot.</summary>
+    [HttpPost("{runtimeId}/camera/inspect-shelf")]
+    public async Task<IActionResult> InspectShelf(
+        string runtimeId,
+        CancellationToken cancellationToken,
+        [FromQuery] bool withOverlay = true)
+    {
+        if (runtimes.Get(runtimeId) is null)
+            return NotFound(new { message = "Robot runtime was not found." });
+
+        try
+        {
+            using var response = await robotCommands.SendAsync(runtimeId, new
+            {
+                command = "inspect_shelf",
+                with_overlay = withOverlay
+            }, cancellationToken);
+            return Content(response.RootElement.GetRawText(), "application/json");
+        }
+        catch (RobotCommandException exception)
+        {
+            return StatusCode(502, new { message = exception.Message });
+        }
+    }
+
     /// <summary>Send linear/angular velocity to a robot in manual control mode.</summary>
     [HttpPost("{runtimeId}/manual-velocity")]
     public async Task<IActionResult> ManualVelocity(string runtimeId, ManualVelocityRequest request, CancellationToken cancellationToken)
