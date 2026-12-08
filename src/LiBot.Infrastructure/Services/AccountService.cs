@@ -1,5 +1,6 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Identity;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
@@ -19,23 +20,16 @@ public sealed class AccountService(
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var normalizedSearch = query.Search?.Trim();
-        var normalizedRole = string.IsNullOrWhiteSpace(query.Role)
-            ? null
-            : AuthRoles.Supported.First(role =>
-                string.Equals(role, query.Role.Trim(), StringComparison.OrdinalIgnoreCase));
-        var normalizedStatus = query.Status?.Trim();
-
         var usersQuery = db.Users.AsNoTracking().AsQueryable();
         if (!string.IsNullOrWhiteSpace(normalizedSearch))
             usersQuery = usersQuery.Where(user =>
                 user.Email.Contains(normalizedSearch)
                 || (user.Username != null && user.Username.Contains(normalizedSearch))
                 || user.FullName.Contains(normalizedSearch));
-        if (!string.IsNullOrWhiteSpace(normalizedRole))
-            usersQuery = usersQuery.Where(user => user.Role == normalizedRole);
-        if (!string.IsNullOrWhiteSpace(normalizedStatus)
-            && Enum.TryParse<UserStatus>(normalizedStatus, true, out var status))
-            usersQuery = usersQuery.Where(user => user.Status == status);
+        if (query.Role.HasValue)
+            usersQuery = usersQuery.Where(user => user.Role == query.Role.Value.ToString());
+        if (query.Status.HasValue)
+            usersQuery = usersQuery.Where(user => user.Status == query.Status.Value);
 
         var descending = string.Equals(query.SortOrder, "desc", StringComparison.OrdinalIgnoreCase);
         usersQuery = query.SortBy.ToLowerInvariant() switch
@@ -69,11 +63,11 @@ public sealed class AccountService(
         AccountCreateRequest request,
         CancellationToken cancellationToken)
     {
-        ValidateRequest(request.Email, request.FullName, request.Password, request.Role, null);
+        ValidateRequest(request.Email, request.FullName, request.Password, request.Role, request.Status);
         await EnsureUniqueAsync(request.Email, request.Username, null, cancellationToken);
 
         var user = new User(request.Email, request.FullName, request.Username, null,
-            NormalizeRole(request.Role), request.Phone);
+            request.Role.ToString(), request.Phone, request.Status);
         user.UpdatePasswordHash(passwordHasher.HashPassword(user, request.Password));
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
@@ -92,8 +86,7 @@ public sealed class AccountService(
 
         await EnsureUniqueAsync(request.Email, request.Username, id, cancellationToken);
         user.UpdateProfile(request.Email, request.FullName, request.Username,
-            NormalizeRole(request.Role), request.Phone,
-            request.Status is null ? user.Status : ParseStatus(request.Status));
+            request.Role.ToString(), request.Phone, request.Status ?? user.Status);
         if (!string.IsNullOrWhiteSpace(request.Password))
             user.UpdatePasswordHash(passwordHasher.HashPassword(user, request.Password));
 
@@ -134,8 +127,8 @@ public sealed class AccountService(
         string email,
         string fullName,
         string? password,
-        string role,
-        string? status,
+        Role role,
+        AccountStatus? status,
         bool passwordRequired = true)
     {
         if (string.IsNullOrWhiteSpace(email)) throw new ArgumentException("Email là bắt buộc.");
@@ -146,22 +139,11 @@ public sealed class AccountService(
             throw new ArgumentException("Mật khẩu là bắt buộc.");
         if (!string.IsNullOrWhiteSpace(password) && password.Length < 8)
             throw new ArgumentException("Mật khẩu phải có ít nhất 8 ký tự.");
-        _ = NormalizeRole(role);
-        if (status is not null) _ = ParseStatus(status);
+        if (!Enum.IsDefined(typeof(Role), role))
+            throw new ArgumentException("Role phải là Admin (1) hoặc Librarian (2).");
+        if (status.HasValue && !Enum.IsDefined(typeof(AccountStatus), status.Value))
+            throw new ArgumentException("Status phải là Active (1) hoặc Inactive (2).");
     }
-
-    private static string NormalizeRole(string role)
-    {
-        var normalized = role.Trim();
-        var valid = AuthRoles.Supported.FirstOrDefault(item =>
-            string.Equals(item, normalized, StringComparison.OrdinalIgnoreCase));
-        return valid ?? throw new ArgumentException("Role phải là Admin, Librarian, Reader hoặc Robot.");
-    }
-
-    private static UserStatus ParseStatus(string status) =>
-        Enum.TryParse<UserStatus>(status, true, out var parsed)
-            ? parsed
-            : throw new ArgumentException("Status phải là Active, Inactive hoặc Locked.");
 
     private static AccountResponse ToResponse(User user) => new(
         user.Id, user.Email, user.FullName, user.Username, user.Role, user.Phone,

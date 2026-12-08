@@ -1,3 +1,5 @@
+using LiBot.Domain.Enums;
+
 namespace LiBot.Domain.Identity;
 
 public class User
@@ -9,8 +11,8 @@ public class User
     public string Email { get; private set; }
     public string FullName { get; private set; }
     public string? Phone { get; private set; }
-    public UserStatus Status { get; private set; }
-    public bool IsActive => Status == UserStatus.Active;
+    public AccountStatus Status { get; private set; }
+    public bool IsActive => Status == AccountStatus.Active;
     [System.ComponentModel.DataAnnotations.Schema.Column("CreatedAt")]
     public DateTime CreatedAtUtc { get; private set; } = DateTime.UtcNow;
     [System.ComponentModel.DataAnnotations.Schema.Column("UpdatedAt")]
@@ -19,7 +21,7 @@ public class User
     public DateTime? LastLoginAtUtc { get; private set; }
 
     public User(string email, string fullName, string? username = null, string? passwordHash = null,
-        string? role = null, string? phone = null, UserStatus status = UserStatus.Active)
+        string? role = null, string? phone = null, AccountStatus status = AccountStatus.Active)
     {
         if (string.IsNullOrWhiteSpace(email))
             throw new ArgumentException("Email is required.", nameof(email));
@@ -38,13 +40,7 @@ public class User
 
     public void Deactivate()
     {
-        Status = UserStatus.Inactive;
-        UpdatedAtUtc = DateTime.UtcNow;
-    }
-
-    public void Lock()
-    {
-        Status = UserStatus.Locked;
+        Status = AccountStatus.Inactive;
         UpdatedAtUtc = DateTime.UtcNow;
     }
 
@@ -68,7 +64,7 @@ public class User
         string? username,
         string role,
         string? phone,
-        UserStatus status)
+        AccountStatus status)
     {
         if (string.IsNullOrWhiteSpace(email))
             throw new ArgumentException("Email is required.", nameof(email));

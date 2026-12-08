@@ -1,21 +1,25 @@
+using System.Text.Json.Serialization;
+using LiBot.Domain.Enums;
+
 namespace LiBot.Application.Models.Authentication;
 
 public sealed record AccountCreateRequest(
     string Email,
     string FullName,
     string Password,
-    string Role,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] Role Role,
     string? Username = null,
-    string? Phone = null);
+    string? Phone = null,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] AccountStatus Status = AccountStatus.Active);
 
 public sealed record AccountUpdateRequest(
     string Email,
     string FullName,
-    string Role,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] Role Role,
     string? Username = null,
     string? Phone = null,
     string? Password = null,
-    string? Status = null);
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] AccountStatus? Status = null);
 
 public sealed record AccountResponse(
     Guid Id,

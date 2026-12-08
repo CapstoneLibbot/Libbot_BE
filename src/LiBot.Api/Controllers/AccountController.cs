@@ -2,6 +2,7 @@ using LiBot.Api.Authentication;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -21,8 +22,8 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         [FromQuery] string? search = null,
-        [FromQuery] string? role = null,
-        [FromQuery] string? status = null,
+        [FromQuery] Role? role = null,
+        [FromQuery] AccountStatus? status = null,
         [FromQuery] string sortBy = "email",
         [FromQuery] string sortOrder = "asc",
         CancellationToken cancellationToken = default)
@@ -36,13 +37,12 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
                 "sortBy phải là email, fullName, username, role, status hoặc created."));
         if (!new[] { "asc", "desc" }.Contains(sortOrder.ToLowerInvariant()))
             return BadRequest(BaseResponse<object>.Failure("sortOrder phải là asc hoặc desc."));
-        if (!string.IsNullOrWhiteSpace(role) && !AuthRoles.Supported.Contains(
-                role.Trim(), StringComparer.OrdinalIgnoreCase))
+        if (role.HasValue && !Enum.IsDefined(typeof(Role), role.Value))
             return BadRequest(BaseResponse<object>.Failure(
-                "role phải là Admin, Librarian, Reader hoặc Robot."));
-        if (!string.IsNullOrWhiteSpace(status) && !Enum.TryParse<UserStatus>(status, true, out _))
+                "role phải là Admin (1) hoặc Librarian (2)."));
+        if (status.HasValue && !Enum.IsDefined(typeof(AccountStatus), status.Value))
             return BadRequest(BaseResponse<object>.Failure(
-                "status phải là Active, Inactive hoặc Locked."));
+                "status phải là Active (1) hoặc Inactive (2)."));
 
         var response = await accounts.GetAllAsync(
             new AccountQuery(page, pageSize, search, role, status, sortBy, sortOrder),
