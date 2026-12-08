@@ -12,9 +12,61 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
 {
     public async Task<IReadOnlyList<WorkflowSummaryResponse>> GetAllSummariesAsync(CancellationToken cancellationToken) =>
         await db.Workflows.AsNoTracking()
-            .OrderBy(item => item.Name)
-            .Select(item => new WorkflowSummaryResponse(item.Id, item.Name, item.Description))
+            .OrderByDescending(item => item.Status == LiBot.Domain.Enums.WorkflowStatus.Active)
+            .ThenByDescending(item => item.CreateAt)
+            .ThenBy(item => item.Name)
+            .Select(item => new WorkflowSummaryResponse(
+                item.Id,
+                item.Name,
+                item.Description,
+                item.Type,
+                item.Status,
+                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
+                item.CreateAt))
             .ToListAsync(cancellationToken);
+
+    public async Task<(IReadOnlyList<WorkflowSummaryResponse> Items, int TotalCount)> GetPageAsync(
+        int page,
+        int pageSize,
+        string? search,
+        LiBot.Domain.Enums.WorkflowStatus? status,
+        CancellationToken cancellationToken)
+    {
+        var query = db.Workflows.AsNoTracking();
+        if (status.HasValue)
+        {
+            query = query.Where(item => item.Status == status.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(item =>
+                item.Name.Contains(term) ||
+                item.Type.Contains(term) ||
+                (item.Description != null && item.Description.Contains(term)) ||
+                item.Id.ToString().Contains(term));
+        }
+
+        var totalCount = await query.CountAsync(cancellationToken);
+        var items = await query
+            .OrderByDescending(item => item.Status == LiBot.Domain.Enums.WorkflowStatus.Active)
+            .ThenByDescending(item => item.CreateAt)
+            .ThenBy(item => item.Name)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(item => new WorkflowSummaryResponse(
+                item.Id,
+                item.Name,
+                item.Description,
+                item.Type,
+                item.Status,
+                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
+                item.CreateAt))
+            .ToListAsync(cancellationToken);
+
+        return (items, totalCount);
+    }
 
     public async Task<IReadOnlyList<WorkflowAggregate>> GetAllAsync(CancellationToken cancellationToken)
     {
@@ -64,6 +116,12 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
         CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (await TryUpdateStepsInPlaceAsync(workflow.Id, tasks, cancellationToken))
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
         if (!await CanReplaceStepsAsync(workflow.Id, cancellationToken)) return false;
         await db.SaveChangesAsync(cancellationToken);
         await ReplaceStepsAsync(workflow.Id, tasks, cancellationToken);
@@ -126,19 +184,75 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
             await db.SaveChangesAsync(cancellationToken);
             foreach (var step in taskDraft.Steps.OrderBy(item => item.Sequence))
             {
-                var configuration = step.Configuration?.GetRawText();
-                var configObject = string.IsNullOrWhiteSpace(configuration)
-                    ? new JsonObject()
-                    : JsonNode.Parse(configuration) as JsonObject
-                      ?? throw new InvalidOperationException($"Step '{step.Name}' configuration must be a JSON object.");
-                configObject["id"] ??= string.IsNullOrWhiteSpace(step.Id) ? Guid.NewGuid().ToString("N") : step.Id;
-                configObject["name"] ??= step.Name;
-                configObject["type"] ??= step.Type;
-                configuration = configObject.ToJsonString();
+                var configuration = NormalizeStepConfiguration(step);
                 db.TaskSteps.Add(new TaskStep(task.Id, step.Type, configuration, step.Sequence, step.Description));
             }
         }
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> TryUpdateStepsInPlaceAsync(
+        Guid workflowId,
+        IReadOnlyList<WorkflowTaskWriteRequest> incomingTasks,
+        CancellationToken cancellationToken)
+    {
+        var existingTasks = await db.WorkflowTasks
+            .Where(item => item.WorkflowId == workflowId)
+            .OrderBy(item => item.SequenceNumber)
+            .ToListAsync(cancellationToken);
+        var orderedIncoming = incomingTasks.OrderBy(item => item.Sequence).ToList();
+        if (existingTasks.Count != orderedIncoming.Count) return false;
+
+        var taskIds = existingTasks.Select(item => item.Id).ToArray();
+        var existingStepsByTask = (await db.TaskSteps
+                .Where(item => taskIds.Contains(item.WorkflowTaskId))
+                .OrderBy(item => item.SequenceNo)
+                .ToListAsync(cancellationToken))
+            .GroupBy(item => item.WorkflowTaskId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+
+        for (var i = 0; i < existingTasks.Count; i++)
+        {
+            var existingTask = existingTasks[i];
+            var incomingTask = orderedIncoming[i];
+            if (existingTask.SequenceNumber != incomingTask.Sequence) return false;
+
+            var existingSteps = existingStepsByTask.GetValueOrDefault(existingTask.Id) ?? [];
+            var orderedSteps = incomingTask.Steps.OrderBy(item => item.Sequence).ToList();
+            if (existingSteps.Count != orderedSteps.Count) return false;
+
+            for (var j = 0; j < existingSteps.Count; j++)
+            {
+                if (!string.Equals(existingSteps[j].StepType, orderedSteps[j].Type.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+        }
+
+        for (var i = 0; i < existingTasks.Count; i++)
+        {
+            var existingSteps = existingStepsByTask[existingTasks[i].Id];
+            var orderedSteps = orderedIncoming[i].Steps.OrderBy(item => item.Sequence).ToList();
+            for (var j = 0; j < existingSteps.Count; j++)
+            {
+                var step = orderedSteps[j];
+                existingSteps[j].Update(step.Type, NormalizeStepConfiguration(step), step.Description);
+            }
+        }
+
+        return true;
+    }
+
+    private static string NormalizeStepConfiguration(WorkflowStepWriteRequest step)
+    {
+        var configuration = step.Configuration?.GetRawText();
+        var configObject = string.IsNullOrWhiteSpace(configuration)
+            ? new JsonObject()
+            : JsonNode.Parse(configuration) as JsonObject
+              ?? throw new InvalidOperationException($"Step '{step.Name}' configuration must be a JSON object.");
+        configObject["id"] ??= string.IsNullOrWhiteSpace(step.Id) ? Guid.NewGuid().ToString("N") : step.Id;
+        configObject["name"] ??= step.Name;
+        configObject["type"] ??= step.Type;
+        return configObject.ToJsonString();
     }
 
     private async Task<bool> CanReplaceStepsAsync(Guid workflowId, CancellationToken cancellationToken)

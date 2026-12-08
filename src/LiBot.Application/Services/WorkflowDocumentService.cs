@@ -10,7 +10,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 {
     private static readonly HashSet<string> SupportedTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "MOVE", "SCAN", "PROCESS_DATA", "EVALUATE", "DISPLAY", "WAIT", "NOTIFY", "END"
+        "MOVE", "SCAN", "PROCESS_DATA", "EVALUATE", "DISPLAY", "WAIT", "NOTIFY", "OPEN_CAMERA", "CAPTURE_IMAGE", "END"
     };
 
     public IReadOnlyList<WorkflowTemplateResponse> GetTemplates() => WorkflowTemplates.All;
@@ -137,6 +137,24 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                     return $"NOTIFY step '{ids[index]}' has unsupported channel '{channel}'.";
             }
 
+            if (string.Equals(step.Type, "OPEN_CAMERA", StringComparison.OrdinalIgnoreCase))
+            {
+                if (stepConfiguration.TryGetProperty("fps", out var fpsElement))
+                {
+                    if (fpsElement.ValueKind != JsonValueKind.Number || !fpsElement.TryGetInt32(out var fps) || fps is < 1 or > 30)
+                        return $"OPEN_CAMERA step '{ids[index]}' fps must be an integer between 1 and 30.";
+                }
+            }
+
+            if (string.Equals(step.Type, "CAPTURE_IMAGE", StringComparison.OrdinalIgnoreCase))
+            {
+                if (stepConfiguration.TryGetProperty("filename_prefix", out var prefixElement)
+                    && (prefixElement.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(prefixElement.GetString())))
+                {
+                    return $"CAPTURE_IMAGE step '{ids[index]}' filename_prefix must be a non-empty string.";
+                }
+            }
+
             if (string.Equals(step.Type, "END", StringComparison.OrdinalIgnoreCase))
             {
                 var status = ReadString(stepConfiguration, "result_status") ?? ReadString(stepConfiguration, "status") ?? "SUCCEEDED";
@@ -173,6 +191,57 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             flattened.AddRange(task.Steps.OrderBy(item => item.Sequence).Select(step => step with { Sequence = sequence++ }));
         }
         return ValidateSteps(flattened);
+    }
+
+    public string? ValidateTasksForWorkflowType(string workflowType, IReadOnlyList<WorkflowTaskWriteRequest> tasks)
+    {
+        var taskError = ValidateTasks(tasks);
+        if (taskError is not null) return taskError;
+
+        if (!WorkflowTypeCatalog.IsSystemWorkflow(workflowType))
+        {
+            var disallowed = tasks
+                .SelectMany(task => task.Steps)
+                .Select(step => step.Type?.Trim().ToUpperInvariant() ?? string.Empty)
+                .FirstOrDefault(type => !WorkflowTypeCatalog.IsCustomStepAllowed(type));
+            if (disallowed is not null)
+            {
+                return $"Custom workflows only support basic steps ({string.Join(", ", WorkflowTypeCatalog.CustomAllowedStepTypes)}). Step type '{disallowed}' is not allowed.";
+            }
+        }
+
+        return null;
+    }
+
+    public string? ValidateStructurePreserved(WorkflowAggregate existing, IReadOnlyList<WorkflowTaskWriteRequest> updatedTasks)
+    {
+        var existingTasks = existing.Tasks.OrderBy(task => task.SequenceNumber).ToList();
+        var incomingTasks = updatedTasks.OrderBy(task => task.Sequence).ToList();
+        if (existingTasks.Count != incomingTasks.Count)
+            return $"System workflow '{existing.Workflow.Type}' has a fixed structure and cannot add or remove tasks/steps.";
+
+        for (var i = 0; i < existingTasks.Count; i++)
+        {
+            var existingTask = existingTasks[i];
+            var incomingTask = incomingTasks[i];
+            if (existingTask.SequenceNumber != incomingTask.Sequence)
+                return $"System workflow '{existing.Workflow.Type}' cannot reorder task sequence {existingTask.SequenceNumber}.";
+
+            var existingSteps = (existing.Steps.GetValueOrDefault(existingTask.Id) ?? [])
+                .OrderBy(step => step.SequenceNo)
+                .ToList();
+            var incomingSteps = incomingTask.Steps.OrderBy(step => step.Sequence).ToList();
+            if (existingSteps.Count != incomingSteps.Count)
+                return $"System workflow '{existing.Workflow.Type}' has a fixed structure and cannot add or remove steps.";
+
+            for (var j = 0; j < existingSteps.Count; j++)
+            {
+                if (!string.Equals(existingSteps[j].StepType, incomingSteps[j].Type?.Trim(), StringComparison.OrdinalIgnoreCase))
+                    return $"System workflow '{existing.Workflow.Type}' cannot change step type '{existingSteps[j].StepType}' to '{incomingSteps[j].Type}'. Only step parameters may be updated.";
+            }
+        }
+
+        return null;
     }
 
     public async Task<RobotWorkflowDocument?> BuildRobotDocumentAsync(
