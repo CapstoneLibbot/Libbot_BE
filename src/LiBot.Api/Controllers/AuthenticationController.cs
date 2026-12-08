@@ -7,6 +7,7 @@ using LiBot.Api.Authentication;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
+using LiBot.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,7 @@ namespace LiBot.Api.Controllers;
 public sealed class AuthenticationController(
     IAuthenticationService authentication,
     IAuthSessionService authSessions,
+    IAccountService accounts,
     IOptions<JwtOptions> options) : ControllerBase
 {
     [AllowAnonymous]
@@ -199,14 +201,72 @@ public sealed class AuthenticationController(
 
     [Authorize]
     [HttpGet("me")]
-    public IActionResult Me() => Ok(new BaseResponse<object>(new
+    public async Task<IActionResult> Me(CancellationToken cancellationToken)
     {
-        id = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub),
-        username = User.Identity?.Name,
-        email = User.FindFirstValue(ClaimTypes.Email),
-        role = User.FindFirstValue(ClaimTypes.Role),
-        fullName = User.FindFirstValue("full_name")
-    }));
+        var userId = GetCurrentUserId();
+        if (userId is null)
+            return Unauthorized(BaseResponse<object>.Failure("Không xác định được tài khoản hiện tại."));
+
+        var account = await accounts.GetByIdAsync(userId.Value, cancellationToken);
+        return account is null
+            ? NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản hiện tại."))
+            : Ok(new BaseResponse<AccountResponse>(account));
+    }
+
+    [Authorize]
+    [HttpPut("me")]
+    public async Task<IActionResult> UpdateMe(
+        [FromBody] AccountProfileUpdateRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId is null)
+            return Unauthorized(BaseResponse<object>.Failure("Không xác định được tài khoản hiện tại."));
+
+        try
+        {
+            var currentAccount = await accounts.GetByIdAsync(userId.Value, cancellationToken);
+            if (currentAccount is null)
+                return NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản hiện tại."));
+
+            if (!Enum.TryParse<Role>(currentAccount.Role, true, out var role)
+                || !Enum.TryParse<AccountStatus>(currentAccount.Status, true, out var status))
+                return Conflict(BaseResponse<object>.Failure("Vai trò hoặc trạng thái tài khoản không hợp lệ."));
+
+            var updatedAccount = await accounts.UpdateAsync(
+                userId.Value,
+                new AccountUpdateRequest(
+                    request.Email,
+                    request.FullName,
+                    role,
+                    request.Username,
+                    request.Phone,
+                    Status: status),
+                cancellationToken);
+
+            return updatedAccount is null
+                ? NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản hiện tại."))
+                : Ok(new BaseResponse<AccountResponse>(updatedAccount));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(BaseResponse<object>.Failure(exception.Message));
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(BaseResponse<object>.Failure(exception.Message));
+        }
+        catch (DbException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể truy cập cơ sở dữ liệu tài khoản."));
+        }
+        catch (DbUpdateException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                BaseResponse<object>.Failure("Không thể cập nhật tài khoản trong cơ sở dữ liệu."));
+        }
+    }
 
     [Authorize]
     [HttpPost("logout")]
@@ -217,5 +277,12 @@ public sealed class AuthenticationController(
 
         return Ok(BaseResponse<object>.SuccessMessage(
             "Logged out. Remove the access and refresh tokens from the client."));
+    }
+
+    private Guid? GetCurrentUserId()
+    {
+        var idClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        return Guid.TryParse(idClaim, out var userId) ? userId : null;
     }
 }

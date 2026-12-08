@@ -7,6 +7,7 @@ using LiBot.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
+using System.IdentityModel.Tokens.Jwt;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,10 +15,11 @@ namespace LiBot.Api.Controllers;
 
 [ApiController]
 [Route("api/accounts")]
-[Authorize(Policy = AuthPolicies.AdminOnly)]
+[Authorize]
 public sealed class AccountController(IAccountService accounts) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<ActionResult<BaseResponse<AccountListResponse>>> GetAll(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
@@ -53,6 +55,10 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
+        if (!User.IsInRole(AuthRoles.Admin) && !IsCurrentUser(id))
+            return StatusCode(StatusCodes.Status403Forbidden,
+                BaseResponse<object>.Failure("Chỉ được xem thông tin tài khoản của chính mình."));
+
         var account = await accounts.GetByIdAsync(id, cancellationToken);
         return account is null
             ? NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản."))
@@ -92,6 +98,7 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<IActionResult> Update(
         Guid id,
         [FromBody] AccountUpdateRequest request,
@@ -125,14 +132,22 @@ public sealed class AccountController(IAccountService accounts) : ControllerBase
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
-        if (Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var currentUserId)
-            && currentUserId == id)
+        if (IsCurrentUser(id))
             return Conflict(BaseResponse<object>.Failure("Không thể xóa tài khoản Admin đang đăng nhập."));
 
         return await accounts.DeleteAsync(id, cancellationToken)
             ? Ok(BaseResponse<object>.SuccessMessage("Account deleted successfully."))
             : NotFound(BaseResponse<object>.Failure("Không tìm thấy tài khoản."));
+    }
+
+    private bool IsCurrentUser(Guid id)
+    {
+        var currentUserIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        return Guid.TryParse(currentUserIdClaim, out var currentUserId)
+            && currentUserId == id;
     }
 }

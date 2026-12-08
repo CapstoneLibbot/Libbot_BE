@@ -21,6 +21,12 @@ public sealed record AccountUpdateRequest(
     string? Password = null,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] AccountStatus? Status = null);
 
+public sealed record AccountProfileUpdateRequest(
+    string Email,
+    string FullName,
+    string? Username = null,
+    string? Phone = null);
+
 public sealed record AccountResponse(
     Guid Id,
     string Email,

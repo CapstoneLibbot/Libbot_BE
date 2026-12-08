@@ -43,6 +43,10 @@ GET /api/auth/me
 Authorization: Bearer <access-token>
 ```
 
+The response contains the authenticated account's full profile. `PUT /api/auth/me`
+updates only that account's email, full name, username, and phone; role and status
+are preserved by the API.
+
 ### Logout
 
 ```http
@@ -83,11 +87,12 @@ Jwt__RefreshTokenExpirationDays=14
 
 The key must be at least 32 bytes. Changing it invalidates existing tokens. The production container should receive the values through `/var/www/libbot-api/.env`.
 
-For local development only, `Auth__DevelopmentBypass=true` disables API
-authentication and role policies when the API runs with
-`ASPNETCORE_ENVIRONMENT=Development`. Any client that can reach this development
-API can access its endpoints. Do not expose it to untrusted networks or enable
-this setting in production.
+For local development only, `Auth__DevelopmentBypass=true` enables a local
+development identity for requests without a bearer token when the API runs with
+`ASPNETCORE_ENVIRONMENT=Development`. Requests carrying a bearer token still use
+JWT authentication and role policies. Any client that can reach this development
+API without a bearer token can access its endpoints. Do not expose it to untrusted
+networks or enable this setting in production.
 
 ## Protected API groups
 

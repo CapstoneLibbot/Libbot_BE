@@ -39,80 +39,74 @@ if (jwtOptions.RefreshTokenExpirationDays <= 0)
 var jwtSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.Key));
 var useLocalDevelopmentAuthentication = builder.Environment.IsDevelopment()
     && builder.Configuration.GetValue<bool>("Auth:DevelopmentBypass");
+const string developmentOrBearerScheme = "DevelopmentOrBearer";
 var authentication = builder.Services.AddAuthentication(
     useLocalDevelopmentAuthentication
-        ? DevelopmentAuthenticationHandler.SchemeName
+        ? developmentOrBearerScheme
         : JwtBearerDefaults.AuthenticationScheme);
 if (useLocalDevelopmentAuthentication)
 {
+    authentication.AddPolicyScheme(
+        developmentOrBearerScheme,
+        developmentOrBearerScheme,
+        options =>
+        {
+            options.ForwardDefaultSelector = context =>
+                context.Request.Headers.Authorization.ToString().StartsWith(
+                    "Bearer ", StringComparison.OrdinalIgnoreCase)
+                    ? JwtBearerDefaults.AuthenticationScheme
+                    : DevelopmentAuthenticationHandler.SchemeName;
+        });
     authentication.AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions,
         DevelopmentAuthenticationHandler>(DevelopmentAuthenticationHandler.SchemeName, _ => { });
 }
-else
-{
-    authentication.AddJwtBearer(options =>
-    {
-        options.TokenValidationParameters = new TokenValidationParameters
-        {
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = jwtSigningKey,
-            ValidateIssuer = true,
-            ValidIssuer = jwtOptions.Issuer,
-            ValidateAudience = true,
-            ValidAudience = jwtOptions.Audience,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero,
-            RoleClaimType = ClaimTypes.Role,
-            NameClaimType = ClaimTypes.Name
-        };
-        options.Events = new JwtBearerEvents
-        {
-            OnMessageReceived = context =>
-            {
-                var accessToken = context.Request.Query["access_token"];
-                if (!string.IsNullOrEmpty(accessToken)
-                    && context.HttpContext.Request.Path.StartsWithSegments(
-                        "/robotHub",
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    context.Token = accessToken;
-                }
 
-                return Task.CompletedTask;
+authentication.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuerSigningKey = true,
+        IssuerSigningKey = jwtSigningKey,
+        ValidateIssuer = true,
+        ValidIssuer = jwtOptions.Issuer,
+        ValidateAudience = true,
+        ValidAudience = jwtOptions.Audience,
+        ValidateLifetime = true,
+        ClockSkew = TimeSpan.Zero,
+        RoleClaimType = ClaimTypes.Role,
+        NameClaimType = ClaimTypes.Name
+    };
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            var accessToken = context.Request.Query["access_token"];
+            if (!string.IsNullOrEmpty(accessToken)
+                && context.HttpContext.Request.Path.StartsWithSegments(
+                    "/robotHub",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                context.Token = accessToken;
             }
-        };
-    });
-}
+
+            return Task.CompletedTask;
+        }
+    };
+});
 builder.Services.AddAuthorization(options =>
 {
-    if (useLocalDevelopmentAuthentication)
-    {
-        var localDevelopmentPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-            .RequireAssertion(_ => true)
-            .Build();
-        options.DefaultPolicy = localDevelopmentPolicy;
-        options.FallbackPolicy = localDevelopmentPolicy;
-        options.AddPolicy(AuthPolicies.LibraryRead, localDevelopmentPolicy);
-        options.AddPolicy(AuthPolicies.AdminOnly, localDevelopmentPolicy);
-        options.AddPolicy(AuthPolicies.LibraryManagement, localDevelopmentPolicy);
-        options.AddPolicy(AuthPolicies.Robot, localDevelopmentPolicy);
-        options.AddPolicy(AuthPolicies.RobotOrLibrarian, localDevelopmentPolicy);
-    }
-    else
-    {
-        options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-            .RequireAuthenticatedUser()
-            .Build();
-        options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
-            AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
-        options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
-        options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
-            AuthRoles.Librarian, AuthRoles.Admin));
-        options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
-            AuthRoles.Robot, AuthRoles.Admin));
-        options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
-            AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
-    }
+    options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+    options.AddPolicy(AuthPolicies.LibraryRead, policy => policy.RequireRole(
+        AuthRoles.Reader, AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
+        AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
+        AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
 });
 
 builder.Services.AddControllers(options =>
