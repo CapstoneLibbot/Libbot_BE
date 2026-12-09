@@ -55,6 +55,7 @@ public sealed class WorkflowManagementService(
 
         var workflow = new WorkflowDefinition(request.Name, request.Description ?? string.Empty);
         workflow.SetType(normalizedType);
+        workflow.SetCode(null);
         workflow.SetActive(request.IsActive ?? true);
         await repository.CreateAsync(workflow, tasks, cancellationToken);
         var aggregate = await repository.GetByIdAsync(workflow.Id, tracking: false, cancellationToken);
@@ -77,6 +78,7 @@ public sealed class WorkflowManagementService(
         var workflow = new WorkflowDefinition(
             string.IsNullOrWhiteSpace(request?.Name) ? template.Name : request.Name!, template.Description);
         workflow.SetType(template.Type);
+        workflow.SetCode(template.Code);
         workflow.SetActive(true);
         await repository.CreateAsync(workflow, tasks, cancellationToken);
         var aggregate = await repository.GetByIdAsync(workflow.Id, tracking: false, cancellationToken);
@@ -168,7 +170,7 @@ public sealed class WorkflowManagementService(
         }
         var workflow = aggregate.Workflow;
         return new WorkflowResponse(workflow.Id, workflow.Name, workflow.Description, workflow.Type,
-            workflow.IsActive, tasks);
+            workflow.Code, workflow.IsActive, tasks);
     }
 
     private static string? ReadStepName(System.Text.Json.JsonElement? configuration) =>

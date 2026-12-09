@@ -164,7 +164,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
                 jobTask.Name, jobTask.Description, stepDocuments));
         }
 
-        return new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Type,
+        return new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code ?? workflow.Type,
             jobTasks[0].RuntimeId, taskDocuments);
     }
 

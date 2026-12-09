@@ -8,4 +8,5 @@ public sealed record WorkflowTemplateResponse(
     string Name,
     string Description,
     string Type,
+    string? Code,
     IReadOnlyList<WorkflowTemplateStep> Steps);

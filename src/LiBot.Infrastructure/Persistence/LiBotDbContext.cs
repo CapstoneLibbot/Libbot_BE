@@ -342,6 +342,8 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("WORKFLOW");
             entity.HasKey(x => x.Id);
             entity.Ignore(x => x.IsActive);
+            entity.Property(x => x.Type).HasMaxLength(50);
+            entity.Property(x => x.Code).HasMaxLength(100);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
         });
         modelBuilder.Entity<WorkflowTask>(entity =>

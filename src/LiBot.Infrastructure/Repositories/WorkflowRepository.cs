@@ -20,6 +20,7 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
                 item.Name,
                 item.Description,
                 item.Type,
+                item.Code,
                 item.Status,
                 item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
                 item.CreateAt))
@@ -44,6 +45,7 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
             query = query.Where(item =>
                 item.Name.Contains(term) ||
                 item.Type.Contains(term) ||
+                (item.Code != null && item.Code.Contains(term)) ||
                 (item.Description != null && item.Description.Contains(term)) ||
                 item.Id.ToString().Contains(term));
         }
@@ -60,6 +62,7 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
                 item.Name,
                 item.Description,
                 item.Type,
+                item.Code,
                 item.Status,
                 item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
                 item.CreateAt))
@@ -136,12 +139,15 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
         var workflow = await db.Workflows.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (workflow is null) return false;
 
-        var activeWorkflows = await db.Workflows
-            .Where(item => item.Type == workflow.Type && item.Status == Domain.Enums.WorkflowStatus.Active)
-            .ToListAsync(cancellationToken);
-        foreach (var activeWorkflow in activeWorkflows)
-            if (activeWorkflow.Id != workflow.Id)
-                activeWorkflow.SetActive(false);
+        if (!string.IsNullOrWhiteSpace(workflow.Code))
+        {
+            var activeWorkflows = await db.Workflows
+                .Where(item => item.Code == workflow.Code && item.Status == Domain.Enums.WorkflowStatus.Active)
+                .ToListAsync(cancellationToken);
+            foreach (var activeWorkflow in activeWorkflows)
+                if (activeWorkflow.Id != workflow.Id)
+                    activeWorkflow.SetActive(false);
+        }
 
         workflow.SetActive(true);
         await db.SaveChangesAsync(cancellationToken);

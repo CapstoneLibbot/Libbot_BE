@@ -122,7 +122,7 @@ public sealed class LowBatteryChargingCoordinator(
             var jobData = scope.ServiceProvider.GetRequiredService<IJobDataRepository>();
 
             var chargingWorkflowId = await db.Workflows.AsNoTracking()
-                .Where(item => item.Type == "ROBOT_RETURN_AND_CHARGING" && item.Status == WorkflowStatus.Active)
+                .Where(item => item.Code == LiBot.Domain.Workflow.SystemWorkflowCodes.RobotReturnAndCharging && item.Status == WorkflowStatus.Active)
                 .Select(item => (Guid?)item.Id)
                 .FirstOrDefaultAsync(cancellationToken);
 

@@ -1,4 +1,5 @@
 using LiBot.Domain.Enums;
+using LiBot.Domain.Workflow;
 
 namespace LiBot.Application.Workflow;
 
@@ -9,9 +10,15 @@ public sealed record WorkflowTypeMetadataResponse(
     bool IsStructureLocked,
     IReadOnlyList<string> AllowedStepTypes);
 
+public sealed record SystemWorkflowMetadataResponse(
+    string Code,
+    string Label,
+    IReadOnlyList<string> AllowedStepTypes);
+
 public sealed record WorkflowMetadataResponse(
     IReadOnlyList<WorkflowTypeMetadataResponse> WorkflowTypes,
-    IReadOnlyList<string> CustomAllowedStepTypes);
+    IReadOnlyList<string> CustomAllowedStepTypes,
+    IReadOnlyList<SystemWorkflowMetadataResponse> SystemWorkflows);
 
 public static class WorkflowTypeCatalog
 {
@@ -25,17 +32,23 @@ public static class WorkflowTypeCatalog
         "END",
     ];
 
+    public static readonly IReadOnlyList<string> SystemAllowedStepTypes =
+    [
+        "PROCESS_DATA",
+        "EVALUATE",
+        "MOVE",
+        "SCAN",
+        "WAIT",
+        "DISPLAY",
+        "NOTIFY",
+        "END",
+    ];
+
     private static readonly HashSet<string> CustomAllowedSet =
         new(CustomAllowedStepTypes, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly HashSet<string> SystemTypeCodes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        nameof(WorkflowType.SEARCH_AND_GUIDE_TO_BOOK),
-        nameof(WorkflowType.SEARCH_AND_GUIDE_TO_FACILITY),
-        nameof(WorkflowType.BOOKSHELF_INVENTORY),
-        nameof(WorkflowType.LIBRARY_PATROL),
-        nameof(WorkflowType.ROBOT_RETURN_AND_CHARGING),
-    };
+    private static readonly HashSet<string> SystemCodeSet =
+        new(SystemWorkflowCodes.All, StringComparer.OrdinalIgnoreCase);
 
     public static bool TryNormalize(string? rawType, out string normalizedType)
     {
@@ -57,7 +70,11 @@ public static class WorkflowTypeCatalog
     }
 
     public static bool IsSystemWorkflow(string? type) =>
-        !string.IsNullOrWhiteSpace(type) && SystemTypeCodes.Contains(type.Trim());
+        !string.IsNullOrWhiteSpace(type) &&
+        string.Equals(type.Trim(), nameof(WorkflowType.SYSTEM), StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsSystemCode(string? code) =>
+        !string.IsNullOrWhiteSpace(code) && SystemCodeSet.Contains(code.Trim());
 
     public static bool IsCustomStepAllowed(string? stepType) =>
         !string.IsNullOrWhiteSpace(stepType) && CustomAllowedSet.Contains(stepType.Trim());
@@ -67,11 +84,15 @@ public static class WorkflowTypeCatalog
             WorkflowTypes:
             [
                 new(nameof(WorkflowType.GENERAL), "Quy trình tùy chỉnh", IsSystem: false, IsStructureLocked: false, CustomAllowedStepTypes),
-                new(nameof(WorkflowType.SEARCH_AND_GUIDE_TO_BOOK), "Tìm và hướng dẫn tới sách", IsSystem: true, IsStructureLocked: true, ["MOVE", "NOTIFY", "END"]),
-                new(nameof(WorkflowType.SEARCH_AND_GUIDE_TO_FACILITY), "Tìm và hướng dẫn đến khu vực", IsSystem: true, IsStructureLocked: true, ["MOVE", "NOTIFY", "END"]),
-                new(nameof(WorkflowType.BOOKSHELF_INVENTORY), "Kiểm kê kệ sách", IsSystem: true, IsStructureLocked: true, ["PROCESS_DATA", "EVALUATE", "MOVE", "SCAN", "NOTIFY", "END"]),
-                new(nameof(WorkflowType.LIBRARY_PATROL), "Tuần tra thư viện", IsSystem: true, IsStructureLocked: true, ["PROCESS_DATA", "EVALUATE", "MOVE", "NOTIFY", "END"]),
-                new(nameof(WorkflowType.ROBOT_RETURN_AND_CHARGING), "Đưa robot về trạm sạc", IsSystem: true, IsStructureLocked: true, ["MOVE", "WAIT", "DISPLAY", "NOTIFY", "END"]),
+                new(nameof(WorkflowType.SYSTEM), "Quy trình hệ thống", IsSystem: true, IsStructureLocked: true, SystemAllowedStepTypes),
             ],
-            CustomAllowedStepTypes: CustomAllowedStepTypes);
+            CustomAllowedStepTypes: CustomAllowedStepTypes,
+            SystemWorkflows:
+            [
+                new(SystemWorkflowCodes.SearchAndGuideToBook, "Tìm và hướng dẫn tới sách", ["MOVE", "NOTIFY", "END"]),
+                new(SystemWorkflowCodes.SearchAndGuideToFacility, "Tìm và hướng dẫn đến khu vực", ["MOVE", "NOTIFY", "END"]),
+                new(SystemWorkflowCodes.BookshelfInventory, "Kiểm kê kệ sách", ["PROCESS_DATA", "EVALUATE", "MOVE", "SCAN", "NOTIFY", "END"]),
+                new(SystemWorkflowCodes.LibraryPatrol, "Tuần tra thư viện", ["PROCESS_DATA", "EVALUATE", "MOVE", "NOTIFY", "END"]),
+                new(SystemWorkflowCodes.RobotReturnAndCharging, "Đưa robot về trạm sạc", ["MOVE", "WAIT", "DISPLAY", "NOTIFY", "END"]),
+            ]);
 }

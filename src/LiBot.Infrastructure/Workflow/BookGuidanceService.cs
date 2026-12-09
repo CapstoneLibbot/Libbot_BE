@@ -71,12 +71,12 @@ public sealed class BookGuidanceService(
 
     public async Task<BookGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Type, cancellationToken);
+        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
             throw new BookGuidanceWorkflowConfigurationException(
-                $"More than one active workflow has type '{BookGuidanceWorkflow.Type}'.");
+                $"More than one active workflow has type '{BookGuidanceWorkflow.Code}'.");
         }
 
         var workflow = activeWorkflows.SingleOrDefault();
@@ -182,7 +182,7 @@ public sealed class BookGuidanceService(
             ["runtime_id"] = runtimeId,
             ["task_id"] = job.Id.ToString(),
             ["backend_base_url"] = backendBaseUrl,
-            ["workflow_type"] = BookGuidanceWorkflow.Type
+            ["workflow_type"] = BookGuidanceWorkflow.Code
         };
         var initialContext = JsonSerializer.Serialize(contextValues);
         await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
