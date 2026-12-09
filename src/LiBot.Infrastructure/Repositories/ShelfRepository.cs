@@ -77,7 +77,7 @@ public class ShelfRepository(LiBotDbContext db) : IShelfRepository
                 cancellationToken);
             var reportsUseLevels = await db.InventoryReportDetails.AnyAsync(item =>
                 (item.ExpectedShelfLevelId.HasValue && levelIds.Contains(item.ExpectedShelfLevelId.Value))
-                || levelIds.Contains(item.DetectedShelfLevelId), cancellationToken);
+                || (item.DetectedShelfLevelId.HasValue && levelIds.Contains(item.DetectedShelfLevelId.Value)), cancellationToken);
             if (booksUseLevels || reportsUseLevels)
                 return ShelfDeleteResult.HasInventoryReferences;
 

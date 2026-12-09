@@ -289,8 +289,8 @@ public sealed class BookLendingService(
         BookLendingResult<TSource> result) =>
         new(result.Failure, Message: result.Message);
 
-    private static HashSet<Guid> NormalizeIds(IEnumerable<Guid> ids) =>
-        ids.Where(id => id != Guid.Empty).ToHashSet();
+    private static HashSet<Guid> NormalizeIds(IEnumerable<Guid>? ids) =>
+        (ids ?? Array.Empty<Guid>()).Where(id => id != Guid.Empty).ToHashSet();
 
     private static string? NormalizeLoanStatus(string? status)
     {

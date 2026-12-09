@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LiBot.Domain.Inventory;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
