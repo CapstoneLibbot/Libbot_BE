@@ -6,7 +6,8 @@ public class WorkflowDefinition
     public Guid Id { get; private set; } = Guid.NewGuid();
     public string Name { get; private set; }
     public string? Description { get; private set; }
-    public string Type { get; private set; } = "GENERAL";
+    public string Type { get; private set; } = nameof(WorkflowType.GENERAL);
+    public string? Code { get; private set; }
     public WorkflowStatus Status { get; private set; } = WorkflowStatus.Draft;
     public DateTime CreateAt { get; private set; } = DateTime.UtcNow;
     public bool IsActive => Status == WorkflowStatus.Active;
@@ -28,7 +29,9 @@ public class WorkflowDefinition
         Description = description?.Trim();
     }
 
-    public void SetType(string type) => Type = string.IsNullOrWhiteSpace(type) ? "GENERAL" : type.Trim();
+    public void SetType(string type) => Type = string.IsNullOrWhiteSpace(type) ? nameof(WorkflowType.GENERAL) : type.Trim().ToUpperInvariant();
+
+    public void SetCode(string? code) => Code = string.IsNullOrWhiteSpace(code) ? null : code.Trim().ToUpperInvariant();
 
     public void SetActive(bool isActive) => Status = isActive ? WorkflowStatus.Active : WorkflowStatus.Inactive;
 

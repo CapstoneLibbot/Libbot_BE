@@ -116,7 +116,7 @@ public sealed class FacilityGuidanceController(
         if (loadedWorkflow is null)
         {
             return WorkflowConfigurationProblem(
-                $"No active workflow with type '{FacilityGuidanceWorkflow.Type}' was found.");
+                $"No active workflow with type '{FacilityGuidanceWorkflow.Code}' was found.");
         }
 
         return Ok(new
@@ -187,7 +187,7 @@ public sealed class FacilityGuidanceController(
             if (result.Workflow is null)
             {
                 return WorkflowConfigurationProblem(
-                    $"No active workflow with type '{FacilityGuidanceWorkflow.Type}' was found.");
+                    $"No active workflow with type '{FacilityGuidanceWorkflow.Code}' was found.");
             }
 
             if (!result.IsAccepted)

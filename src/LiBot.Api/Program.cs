@@ -250,7 +250,7 @@ using (var scope = app.Services.CreateScope())
         var wfService = scope.ServiceProvider.GetRequiredService<LiBot.Application.Interfaces.IWorkflowManagementService>();
         var operational = await wfService.GetAllOperationalAsync(CancellationToken.None);
         var activeInventory = operational
-            .Where(w => w.IsActive && string.Equals(w.Type, "BOOKSHELF_INVENTORY", StringComparison.OrdinalIgnoreCase))
+            .Where(w => w.IsActive && string.Equals(w.Code, LiBot.Domain.Workflow.SystemWorkflowCodes.BookshelfInventory, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var hasNewSweep = activeInventory.Any(w => w.Tasks.Any(t => t.Steps.Any(s =>
             string.Equals(s.Name, "SWEEP_AND_SCAN_SHELF", StringComparison.OrdinalIgnoreCase))));

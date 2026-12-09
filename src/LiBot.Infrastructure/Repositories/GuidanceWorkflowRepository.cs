@@ -15,7 +15,7 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
     {
         var workflows = await db.Workflows
             .AsNoTracking()
-            .Where(item => item.Type == workflowType && item.Status == WorkflowStatus.Active)
+            .Where(item => item.Code == workflowType && item.Status == WorkflowStatus.Active)
             .OrderBy(item => item.Id)
             .Take(2)
             .ToListAsync(cancellationToken);
@@ -47,7 +47,7 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
 
             snapshots.Add(new GuidanceWorkflowSnapshot(
                 workflow.Id,
-                workflow.Type,
+                workflow.Code ?? workflow.Type,
                 workflow.Name,
                 tasks.Select(task => new GuidanceWorkflowTaskSnapshot(
                     task.Id,

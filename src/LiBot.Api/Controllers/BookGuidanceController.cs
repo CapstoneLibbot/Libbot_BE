@@ -108,7 +108,7 @@ public sealed class BookGuidanceController(
         if (loadedWorkflow is null)
         {
             return WorkflowConfigurationProblem(
-                $"No active workflow with type '{BookGuidanceWorkflow.Type}' was found.");
+                $"No active workflow with type '{BookGuidanceWorkflow.Code}' was found.");
         }
 
         return Ok(new
@@ -206,7 +206,7 @@ public sealed class BookGuidanceController(
             if (result.Workflow is null)
             {
                 return WorkflowConfigurationProblem(
-                    $"No active workflow with type '{BookGuidanceWorkflow.Type}' was found.");
+                    $"No active workflow with type '{BookGuidanceWorkflow.Code}' was found.");
             }
 
             if (!result.IsAccepted)

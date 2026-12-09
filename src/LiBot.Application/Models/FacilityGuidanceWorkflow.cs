@@ -2,7 +2,8 @@ namespace LiBot.Application.Models;
 
 public static class FacilityGuidanceWorkflow
 {
-    public const string Type = "SEARCH_AND_GUIDE_TO_FACILITY";
+    public const string Type = "SYSTEM";
+    public const string Code = "SEARCH_AND_GUIDE_TO_FACILITY";
 
     public static IReadOnlyList<IReadOnlyDictionary<string, object?>> CreateSteps() =>
     [

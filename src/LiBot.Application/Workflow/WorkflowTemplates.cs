@@ -39,7 +39,7 @@ public static class WorkflowTemplates
     public static readonly IReadOnlyList<WorkflowTemplateResponse> All =
     [
         CreateReturnAndChargingTemplate(),
-        new("search-guide-book", "Tìm và hướng dẫn tới sách", "Dẫn reader tới kệ của bản sách đã chọn và thông báo vị trí.", "SEARCH_AND_GUIDE_TO_BOOK", new[]
+        new("search-guide-book", "Tìm và hướng dẫn tới sách", "Dẫn reader tới kệ của bản sách đã chọn và thông báo vị trí.", "SYSTEM", "SEARCH_AND_GUIDE_TO_BOOK", new[]
         {
             MakeEnvelopeStep(1, "S1", "MOVE", "Di chuyển đến kệ sách",
                 new() { ["target"] = "${endpoint}", ["speed_mode"] = "SLOW_GUIDE", ["obstacle_policy"] = "WAIT_RESUME", ["timeout_sec"] = 180 },
@@ -59,7 +59,7 @@ public static class WorkflowTemplates
                 new { })
         }),
         CreateFacilityGuidanceTemplate(),
-        new("bookshelf-inventory", "Kiểm kê kệ sách", "Robot quét QR hai tầng mỗi kệ, đối soát trạng thái sách và lập báo cáo.", "BOOKSHELF_INVENTORY", new[]
+        new("bookshelf-inventory", "Kiểm kê kệ sách", "Robot quét QR hai tầng mỗi kệ, đối soát trạng thái sách và lập báo cáo.", "SYSTEM", "BOOKSHELF_INVENTORY", new[]
         {
             MakeEnvelopeStep(1, "I10", "PROCESS_DATA", "RESOLVE_INVENTORY_SCOPE",
                 new() { ["action"] = "RESOLVE_INVENTORY_SCOPE", ["payload"] = new { floor_id = "${floor_id}", map_id = "${map_id}", scope_type = "SHELVES", target_shelves = "${target_shelves}" } },
@@ -117,7 +117,7 @@ public static class WorkflowTemplates
             MakeEnvelopeStep(15, "I910", "END", "INVENTORY_FAILED",
                 new() { ["result_status"] = "FAILED", ["message"] = "Inventory workflow failed." }, null, new { })
         }),
-        new("library-patrol", "Library Patrol", "Patrol an ordered set of active map endpoints, capture endpoint evidence, classify observations, record route coverage and notify librarians.", "LIBRARY_PATROL", new[]
+        new("library-patrol", "Library Patrol", "Patrol an ordered set of active map endpoints, capture endpoint evidence, classify observations, record route coverage and notify librarians.", "SYSTEM", "LIBRARY_PATROL", new[]
         {
             MakeEnvelopeStep(1, "P10", "PROCESS_DATA", "PATROL_SCOPE",
                 new() { ["action"] = "PATROL_SCOPE", ["payload"] = new { job_id = "${job_id}", runtime_id = "${runtime_id}", execution_id = "${execution_id}", map_id = "${map_id}", floor_id = "${floor_id}", scope_type = "${scope_type}", target_endpoints = "${target_endpoints}" } },
@@ -169,7 +169,7 @@ public static class WorkflowTemplates
             MakeEnvelopeStep(13, "P99", "END", "PATROL_FAILED",
                 new() { ["result_status"] = "FAILED", ["message"] = "Library patrol did not complete." }, null, new { })
         }),
-        new("misplaced-book-detection", "Phát hiện sách sai vị trí", "Quét barcode tại kệ và ghi nhận các bản sao sai kệ.", "MISPLACED_BOOK_DETECTION", new[]
+        new("misplaced-book-detection", "Phát hiện sách sai vị trí", "Quét barcode tại kệ và ghi nhận các bản sao sai kệ.", "GENERAL", "MISPLACED_BOOK_DETECTION", new[]
         {
             MakeStep(1, "M10", "MOVE", new() { ["endpoint_name"] = "Kệ A3", ["transitions"] = new { on_success = "M20", on_error = "M80" } }),
             MakeStep(2, "M20", "SCAN", new() { ["sensor"] = "camera", ["device"] = "imx500", ["output_key"] = "scanned_code", ["timeout_sec"] = 15, ["transitions"] = new { on_success = "M30", on_timeout = "M40", on_error = "M80" } }),
@@ -188,7 +188,7 @@ public static class WorkflowTemplates
     private static WorkflowTemplateResponse CreateReturnAndChargingTemplate() =>
         new("robot-return-charging", "Robot Return & Charging",
             "Return the physical robot to the active map charger when the battery is low and wait for librarian confirmation.",
-            "ROBOT_RETURN_AND_CHARGING", new[]
+            "SYSTEM", "ROBOT_RETURN_AND_CHARGING", new[]
             {
                 MakeStep(1, "C10", "EVALUATE", new()
                 {
@@ -267,6 +267,7 @@ public static class WorkflowTemplates
             "Tìm và hướng dẫn đến facility",
             "Dẫn người đọc đến địa điểm đã chọn và thông báo khi đến nơi.",
             FacilityGuidanceWorkflow.Type,
+            FacilityGuidanceWorkflow.Code,
             steps);
     }
 }

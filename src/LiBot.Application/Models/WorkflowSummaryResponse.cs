@@ -7,6 +7,7 @@ public sealed record WorkflowSummaryResponse(
     string Name,
     string? Description,
     string Type,
+    string? Code,
     WorkflowStatus Status,
     bool IsActive,
     DateTime CreatedAt);

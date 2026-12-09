@@ -370,7 +370,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             1,
             workflow.Id,
             workflow.Name,
-            workflow.Type,
+            workflow.Code ?? workflow.Type,
             runtimeId.ToLowerInvariant(),
             exportedTasks);
     }

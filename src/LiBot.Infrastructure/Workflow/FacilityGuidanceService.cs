@@ -61,12 +61,12 @@ public sealed class FacilityGuidanceService(
 
     public async Task<FacilityGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Type, cancellationToken);
+        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
             throw new FacilityGuidanceWorkflowConfigurationException(
-                $"More than one active workflow has type '{FacilityGuidanceWorkflow.Type}'.");
+                $"More than one active workflow has type '{FacilityGuidanceWorkflow.Code}'.");
         }
 
         var workflow = activeWorkflows.SingleOrDefault();
@@ -172,7 +172,7 @@ public sealed class FacilityGuidanceService(
             ["runtime_id"] = runtimeId,
             ["task_id"] = job.Id.ToString(),
             ["backend_base_url"] = backendBaseUrl,
-            ["workflow_type"] = FacilityGuidanceWorkflow.Type
+            ["workflow_type"] = FacilityGuidanceWorkflow.Code
         };
         var initialContext = JsonSerializer.Serialize(contextValues);
         await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
