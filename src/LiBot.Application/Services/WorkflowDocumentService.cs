@@ -200,13 +200,84 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
         if (!WorkflowTypeCatalog.IsSystemWorkflow(workflowType))
         {
-            var disallowed = tasks
-                .SelectMany(task => task.Steps)
+            var customSteps = tasks.SelectMany(task => task.Steps).ToList();
+            var disallowed = customSteps
                 .Select(step => step.Type?.Trim().ToUpperInvariant() ?? string.Empty)
                 .FirstOrDefault(type => !WorkflowTypeCatalog.IsCustomStepAllowed(type));
             if (disallowed is not null)
             {
                 return $"Custom workflows only support basic steps ({string.Join(", ", WorkflowTypeCatalog.CustomAllowedStepTypes)}). Step type '{disallowed}' is not allowed.";
+            }
+
+            foreach (var step in customSteps)
+            {
+                var customError = ValidateCustomStepParameters(step);
+                if (customError is not null) return customError;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ValidateCustomStepParameters(WorkflowStepWriteRequest step)
+    {
+        if (step.Configuration is not { ValueKind: JsonValueKind.Object } config)
+            return null;
+
+        var stepConfig = config.TryGetProperty("params", out var parameters) && parameters.ValueKind == JsonValueKind.Object
+            ? parameters
+            : config;
+        var stepType = step.Type?.Trim().ToUpperInvariant() ?? string.Empty;
+
+        switch (stepType)
+        {
+            case "MOVE":
+            {
+                var speed = ReadString(stepConfig, "speed_mode") ?? ReadString(stepConfig, "speed");
+                if (!string.IsNullOrWhiteSpace(speed) &&
+                    speed.ToUpperInvariant() is not ("NORMAL" or "SLOW_GUIDE" or "PATROL"))
+                {
+                    return $"MOVE step '{step.Name}' has unsupported speed_mode '{speed}'. Allowed: NORMAL, SLOW_GUIDE, PATROL.";
+                }
+
+                var policy = ReadString(stepConfig, "obstacle_policy");
+                if (!string.IsNullOrWhiteSpace(policy) &&
+                    policy.ToUpperInvariant() is not ("WAIT_RESUME" or "WAIT" or "REROUTE" or "DETECT_AND_WAIT"))
+                {
+                    return $"MOVE step '{step.Name}' has unsupported obstacle_policy '{policy}'. Allowed: WAIT_RESUME, REROUTE, DETECT_AND_WAIT.";
+                }
+                break;
+            }
+            case "WAIT":
+            {
+                var waitFor = ReadString(stepConfig, "wait_for") ?? "DURATION";
+                if (!string.Equals(waitFor, "DURATION", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"Custom WAIT step '{step.Name}' only supports wait_for 'DURATION'.";
+                }
+
+                var hasSeconds = stepConfig.TryGetProperty("seconds", out var secEl) ||
+                                 stepConfig.TryGetProperty("duration_sec", out secEl);
+                if (!hasSeconds || !IsFiniteNumber(secEl) || secEl.GetDouble() <= 0)
+                {
+                    return $"Custom WAIT step '{step.Name}' requires a positive number of seconds.";
+                }
+                break;
+            }
+            case "NOTIFY":
+            {
+                var channel = ReadString(stepConfig, "channel") ?? "SPEAKER_TTS";
+                if (channel.ToUpperInvariant() is not ("SPEAKER_TTS" or "LIBRARIAN_WS"))
+                {
+                    return $"Custom NOTIFY step '{step.Name}' only supports channels SPEAKER_TTS or LIBRARIAN_WS.";
+                }
+
+                var content = ReadString(stepConfig, "content") ?? ReadString(stepConfig, "message");
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    return $"Custom NOTIFY step '{step.Name}' requires non-empty content.";
+                }
+                break;
             }
         }
 
