@@ -64,7 +64,7 @@ public sealed class AuthenticationController(
         {
             var message = result.FailureReason switch
             {
-                AuthenticationFailureReason.AccountNotFound => "Email hoặc username không tồn tại.",
+                AuthenticationFailureReason.AccountNotFound => "Tên đăng nhập hoặc email không tồn tại.",
                 AuthenticationFailureReason.IncorrectPassword => "Mật khẩu không đúng.",
                 AuthenticationFailureReason.InactiveAccount => "Tài khoản đã bị vô hiệu hóa hoặc khóa.",
                 AuthenticationFailureReason.PasswordNotConfigured => "Tài khoản chưa được cấu hình mật khẩu.",
