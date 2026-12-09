@@ -27,7 +27,6 @@ public static class WorkflowTypeCatalog
         "MOVE",
         "WAIT",
         "NOTIFY",
-        "OPEN_CAMERA",
         "CAPTURE_IMAGE",
         "END",
     ];
@@ -41,6 +40,8 @@ public static class WorkflowTypeCatalog
         "WAIT",
         "DISPLAY",
         "NOTIFY",
+        "OPEN_CAMERA",
+        "CAPTURE_IMAGE",
         "END",
     ];
 
