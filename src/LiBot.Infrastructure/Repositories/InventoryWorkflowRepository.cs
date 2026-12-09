@@ -161,6 +161,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
         await db.InventoryReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await InventoryReportDetailMaterializer.EnsureAsync(db, report, cancellationToken);
         return report.Id;
     }
 

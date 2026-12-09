@@ -108,6 +108,7 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
             totalBooksScanned, correctlyPlaced, misplaced, missing, data);
         await db.InventoryReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        await InventoryReportDetailMaterializer.EnsureAsync(db, report, cancellationToken);
         return report.Id;
     }
 
