@@ -11,27 +11,26 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
     public async Task<ReportPage<InventoryReportListItem>> GetInventoryReportsAsync(
         int page, int pageSize, CancellationToken cancellationToken)
     {
-        var query = from report in db.InventoryReports.AsNoTracking()
-                    join job in db.Jobs.AsNoTracking() on report.JobId equals job.Id into jobs
-                    from job in jobs.DefaultIfEmpty()
-                    select new InventoryReportListItem(
-                        report.Id,
-                        report.JobId,
-                        job == null ? null : job.Name,
-                        report.ScopeType,
-                        report.TotalShelves,
-                        report.TotalBooksScanned,
-                        report.TotalAvailable,
-                        report.TotalMisplaced,
-                        report.TotalMissing,
-                        report.CreatedAtUtc);
-
-        var total = await query.CountAsync(cancellationToken);
-        var items = await query.OrderByDescending(item => item.CreatedAtUtc)
-            .ThenByDescending(item => item.ReportId)
+        var source = db.InventoryReports.AsNoTracking();
+        var total = await source.CountAsync(cancellationToken);
+        var reports = await source.OrderByDescending(item => item.CreatedAtUtc)
+            .ThenByDescending(item => item.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
+
+        var jobNames = await GetJobNamesAsync(reports.Select(item => item.JobId), cancellationToken);
+        var items = reports.Select(report => new InventoryReportListItem(
+            report.Id,
+            report.JobId,
+            jobNames.GetValueOrDefault(report.JobId),
+            report.ScopeType,
+            report.TotalShelves,
+            report.TotalBooksScanned,
+            report.TotalAvailable,
+            report.TotalMisplaced,
+            report.TotalMissing,
+            report.CreatedAtUtc)).ToArray();
         return new ReportPage<InventoryReportListItem>(items, total, page, pageSize);
     }
 
@@ -97,22 +96,21 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
     public async Task<ReportPage<PatrolReportListItem>> GetPatrolReportsAsync(
         int page, int pageSize, CancellationToken cancellationToken)
     {
-        var query = from report in db.PatrolReports.AsNoTracking()
-                    join job in db.Jobs.AsNoTracking() on report.JobId equals job.Id into jobs
-                    from job in jobs.DefaultIfEmpty()
-                    select new PatrolReportListItem(
-                        report.Id,
-                        report.JobId,
-                        job == null ? null : job.Name,
-                        report.Status,
-                        report.CreatedAtUtc);
-
-        var total = await query.CountAsync(cancellationToken);
-        var items = await query.OrderByDescending(item => item.CreatedAtUtc)
-            .ThenByDescending(item => item.ReportId)
+        var source = db.PatrolReports.AsNoTracking();
+        var total = await source.CountAsync(cancellationToken);
+        var reports = await source.OrderByDescending(item => item.CreatedAtUtc)
+            .ThenByDescending(item => item.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
+
+        var jobNames = await GetJobNamesAsync(reports.Select(item => item.JobId), cancellationToken);
+        var items = reports.Select(report => new PatrolReportListItem(
+            report.Id,
+            report.JobId,
+            jobNames.GetValueOrDefault(report.JobId),
+            report.Status,
+            report.CreatedAtUtc)).ToArray();
         return new ReportPage<PatrolReportListItem>(items, total, page, pageSize);
     }
 
@@ -142,5 +140,16 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
         {
             return JsonSerializer.SerializeToElement(value);
         }
+    }
+
+    private async Task<Dictionary<Guid, string>> GetJobNamesAsync(
+        IEnumerable<Guid> jobIds, CancellationToken cancellationToken)
+    {
+        var ids = jobIds.Distinct().ToArray();
+        if (ids.Length == 0) return new Dictionary<Guid, string>();
+        return await db.Jobs.AsNoTracking()
+            .Where(item => ids.Contains(item.Id))
+            .Select(item => new { item.Id, item.Name })
+            .ToDictionaryAsync(item => item.Id, item => item.Name, cancellationToken);
     }
 }

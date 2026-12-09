@@ -13,9 +13,6 @@ internal static class InventoryReportDetailMaterializer
         InventoryReport report,
         CancellationToken cancellationToken)
     {
-        if (await db.InventoryReportDetails.AnyAsync(item => item.ReportId == report.Id, cancellationToken))
-            return;
-
         var candidatesById = new Dictionary<Guid, Candidate>();
         var candidatesByCode = new Dictionary<string, Candidate>(StringComparer.OrdinalIgnoreCase);
         var candidates = new List<Candidate>();
@@ -41,7 +38,7 @@ internal static class InventoryReportDetailMaterializer
                 existing.ExpectedShelfLevelId ??= candidate.ExpectedShelfLevelId;
                 existing.DetectedShelfLevelId ??= candidate.DetectedShelfLevelId;
                 if (!string.IsNullOrWhiteSpace(candidate.Status)
-                    && (existing.Status is null || existing.Status == "SCANNED" || candidate.Status != "SCANNED"))
+                    && (existing.Status is null || existing.Status == "SCANNED"))
                     existing.Status = candidate.Status;
                 existing.Result ??= candidate.Result;
                 if (existing.BookItemId.HasValue) candidatesById[existing.BookItemId.Value] = existing;
@@ -54,38 +51,10 @@ internal static class InventoryReportDetailMaterializer
             if (candidate.QrCode is not null) candidatesByCode[candidate.QrCode] = candidate;
         }
 
-        var scanEvents = await JobEventPersistence.GetEventDataAsync(
-            db, report.JobId, "INVENTORY_SCAN", cancellationToken);
-        foreach (var eventData in scanEvents)
-        {
-            if (!TryParse(eventData, out var root)) continue;
-            if (TryGet(root, out var verified, "verified_book_items", "verifiedBookItems")
-                && verified.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in verified.EnumerateArray())
-                    Add(ReadCandidate(item));
-            }
-
-            var code = ReadString(root, "qr_code", "qrCode", "barcode");
-            if (code is not null)
-            {
-                var misplaced = ReadBoolean(root, "misplaced");
-                var known = ReadBoolean(root, "known");
-                Add(new Candidate
-                {
-                    QrCode = code,
-                    ExpectedShelfLevelId = ReadGuid(root, "expected_shelf_level_id", "expectedShelfLevelId"),
-                    DetectedShelfLevelId = ReadGuid(root, "actual_shelf_level_id", "actualShelfLevelId", "shelfLevelId"),
-                    Status = ReadString(root, "status") ?? (misplaced ? "MISPLACED" : known ? "AVAILABLE" : "UNKNOWN"),
-                    Result = root.GetRawText()
-                });
-            }
-        }
-
         if (TryParse(report.Data, out var reportRoot))
         {
             var details = TryGet(reportRoot, out var detailsElement, "details")
-                && detailsElement.ValueKind == JsonValueKind.Object
+                && detailsElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array
                     ? detailsElement
                     : reportRoot;
 
@@ -102,6 +71,10 @@ internal static class InventoryReportDetailMaterializer
                         Result = item.GetRawText()
                     });
             }
+
+            AddItemArrays(reportRoot, Add);
+            AddItemArrays(details, Add);
+            AddScannedShelfCodes(details, Add);
 
             AddCodes(details, Add, "misplaced_qr_codes", "MISPLACED");
             AddCodes(details, Add, "missing_qr_codes", "MISSING");
@@ -122,6 +95,14 @@ internal static class InventoryReportDetailMaterializer
         var booksById = books.ToDictionary(item => item.Id);
         var booksByCode = books.GroupBy(item => item.Barcode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var existingDetails = await db.InventoryReportDetails.AsNoTracking()
+            .Where(item => item.ReportId == report.Id)
+            .Select(item => new { item.BookItemId, item.QrCode })
+            .ToListAsync(cancellationToken);
+        var existingIds = existingDetails.Where(item => item.BookItemId.HasValue)
+            .Select(item => item.BookItemId!.Value).ToHashSet();
+        var existingCodes = existingDetails.Where(item => item.QrCode is not null)
+            .Select(item => item.QrCode!).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var candidate in candidates)
         {
@@ -133,10 +114,19 @@ internal static class InventoryReportDetailMaterializer
             var bookItemId = candidate.BookItemId ?? book?.Id;
             var qrCode = candidate.QrCode ?? book?.Barcode;
             if (bookItemId is null && qrCode is null) continue;
+            if (bookItemId.HasValue && existingIds.Contains(bookItemId.Value)
+                || qrCode is not null && existingCodes.Contains(qrCode))
+                continue;
 
             var status = candidate.Status;
             if (string.IsNullOrWhiteSpace(status) || status == "SCANNED")
-                status = bookItemId.HasValue ? "AVAILABLE" : "UNKNOWN";
+                status = bookItemId is null || (candidate.ExpectedShelfLevelId ?? book?.ExpectedShelfLevelId) is null
+                    ? "UNKNOWN"
+                    : candidate.DetectedShelfLevelId is null
+                        ? "MISSING"
+                        : candidate.DetectedShelfLevelId == (candidate.ExpectedShelfLevelId ?? book?.ExpectedShelfLevelId)
+                            ? "AVAILABLE"
+                            : "MISPLACED";
             var result = candidate.Result ?? JsonSerializer.Serialize(new
             {
                 qrCode,
@@ -153,9 +143,65 @@ internal static class InventoryReportDetailMaterializer
                 candidate.DetectedShelfLevelId,
                 status,
                 result));
+            if (bookItemId.HasValue) existingIds.Add(bookItemId.Value);
+            if (qrCode is not null) existingCodes.Add(qrCode);
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void AddItemArrays(JsonElement root, Action<Candidate> add)
+    {
+        foreach (var name in new[]
+                 {
+                     "book_items", "bookItems", "items", "inventory_items", "inventoryItems",
+                     "inventory_report_details", "inventoryReportDetails"
+                 })
+        {
+            if (!TryGet(root, out var items, name) || items.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in items.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object)
+                    add(ReadCandidate(item));
+        }
+
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in root.EnumerateArray())
+                if (item.ValueKind == JsonValueKind.Object)
+                    add(ReadCandidate(item));
+        }
+    }
+
+    private static void AddScannedShelfCodes(JsonElement root, Action<Candidate> add)
+    {
+        if (!TryGet(root, out var shelves, "shelves") || shelves.ValueKind != JsonValueKind.Array) return;
+        foreach (var shelf in shelves.EnumerateArray())
+        {
+            if (!TryGet(shelf, out var levels, "levels") || levels.ValueKind != JsonValueKind.Array) continue;
+            foreach (var level in levels.EnumerateArray())
+            {
+                var levelId = ReadGuid(level, "shelf_level_id", "shelfLevelId", "detected_shelf_level_id");
+                if (!TryGet(level, out var codes, "scanned_qr_codes", "scannedQrCodes")
+                    || codes.ValueKind != JsonValueKind.Array)
+                    continue;
+                foreach (var code in codes.EnumerateArray())
+                {
+                    if (code.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(code.GetString())) continue;
+                    add(new Candidate
+                    {
+                        QrCode = code.GetString(),
+                        DetectedShelfLevelId = levelId,
+                        Status = "SCANNED",
+                        Result = JsonSerializer.Serialize(new
+                        {
+                            qrCode = code.GetString(),
+                            detectedShelfLevelId = levelId,
+                            source = "INVENTORY_REPORT_DATA"
+                        })
+                    });
+                }
+            }
+        }
     }
 
     private static void AddCodes(JsonElement root, Action<Candidate> add, string propertyName, string status)
@@ -178,7 +224,8 @@ internal static class InventoryReportDetailMaterializer
         BookItemId = ReadGuid(item, "book_item_id", "bookItemId"),
         QrCode = ReadString(item, "qr_code", "qrCode", "barcode"),
         ExpectedShelfLevelId = ReadGuid(item, "expected_shelf_level_id", "expectedShelfLevelId"),
-        DetectedShelfLevelId = ReadGuid(item, "actual_shelf_level_id", "actualShelfLevelId", "shelf_level_id", "shelfLevelId"),
+        DetectedShelfLevelId = ReadGuid(item, "detected_shelf_level_id", "detectedShelfLevelId",
+            "actual_shelf_level_id", "actualShelfLevelId", "shelf_level_id", "shelfLevelId"),
         Status = ReadString(item, "status"),
         Result = item.GetRawText()
     };
@@ -224,9 +271,6 @@ internal static class InventoryReportDetailMaterializer
 
     private static Guid? ReadGuid(JsonElement element, params string[] names) =>
         Guid.TryParse(ReadString(element, names), out var value) && value != Guid.Empty ? value : null;
-
-    private static bool ReadBoolean(JsonElement element, params string[] names) =>
-        TryGet(element, out var value, names) && value.ValueKind == JsonValueKind.True;
 
     private sealed class Candidate
     {
