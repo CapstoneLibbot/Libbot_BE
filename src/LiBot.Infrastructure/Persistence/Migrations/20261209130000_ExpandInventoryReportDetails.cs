@@ -50,11 +50,12 @@ ALTER TABLE dbo.INVENTORY_REPORT_DETAIL ADD CONSTRAINT fk_inventory_report_detai
     FOREIGN KEY (book_item_id) REFERENCES dbo.BOOK_ITEM(id) ON DELETE NO ACTION;
 ALTER TABLE dbo.INVENTORY_REPORT_DETAIL ADD CONSTRAINT fk_inventory_report_detail_detected_shelf_level_id
     FOREIGN KEY (detected_shelf_level_id) REFERENCES dbo.SHELF_LEVEL(id) ON DELETE NO ACTION;
-UPDATE detail
-SET qr_code = item.barcode
-FROM dbo.INVENTORY_REPORT_DETAIL detail
-INNER JOIN dbo.BOOK_ITEM item ON item.id = detail.book_item_id
-WHERE detail.qr_code IS NULL;
+EXEC sys.sp_executesql N'
+    UPDATE detail
+    SET qr_code = item.barcode
+    FROM dbo.INVENTORY_REPORT_DETAIL detail
+    INNER JOIN dbo.BOOK_ITEM item ON item.id = detail.book_item_id
+    WHERE detail.qr_code IS NULL;';
 """);
     }
 
