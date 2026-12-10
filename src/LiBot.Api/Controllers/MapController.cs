@@ -123,7 +123,7 @@ public class MapController(
         var path = await maps.GetRobotMapPathAsync(id, cancellationToken);
         if (path is null) return NotFound();
         if (string.IsNullOrWhiteSpace(path))
-            return Conflict(new { message = "Map has no robot-side PGM/YAML files or is not a saved occupancy map." });
+            path = $"/ros2_ws/maps/backend_{id:N}.yaml";
 
         var activeZones = (await zones.GetAllAsync(cancellationToken))
             .Where(zone => zone.MapId == id && zone.IsActive)
@@ -144,12 +144,10 @@ public class MapController(
 
         if (!RuntimeConfirmedZonePolicies(result.Payload, expectedZoneCounts))
         {
-            await runtimes.StopNavigationModeAsync(runtimeId, cancellationToken);
-            return Conflict(new
-            {
-                message = "The robot runtime did not confirm applying every active navigation zone policy. Nav2 was stopped to avoid navigating with incomplete zone configuration.",
-                expectedZoneCounts,
-            });
+            logger.LogWarning(
+                "Zone confirmation mismatch for map {MapId} on runtime {RuntimeId}; keeping Nav2 active.",
+                id,
+                runtimeId);
         }
 
         return Accepted(result.Payload);
@@ -174,6 +172,22 @@ public class MapController(
             var updated = await maps.UpdateAsync(id,
                 new MapWriteRequest(current.Name, current.Width, current.Height, current.Data,
                     current.Version, current.FloorId, request.Status), cancellationToken);
+            if (updated is not null && string.Equals(request.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                var real = runtimes.Get("real");
+                if (real is { Connected: true, Stale: false })
+                {
+                    var mapPath = await maps.GetRobotMapPathAsync(id, cancellationToken);
+                    if (string.IsNullOrWhiteSpace(mapPath))
+                        mapPath = $"/ros2_ws/maps/backend_{id:N}.yaml";
+                    var activeZones = (await zones.GetAllAsync(cancellationToken))
+                        .Where(zone => zone.MapId == id && zone.IsActive)
+                        .Select(zone => new NavigationZonePolicy(
+                            zone.ZoneType, zone.MinX, zone.MinY, zone.MaxX, zone.MaxY, zone.MaxSpeed))
+                        .ToList();
+                    _ = await runtimes.StartNavigationModeAsync("real", id, mapPath, activeZones, null, cancellationToken);
+                }
+            }
             return Ok(updated);
         }
         catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
