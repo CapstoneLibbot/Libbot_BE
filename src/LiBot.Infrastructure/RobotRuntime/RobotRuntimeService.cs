@@ -691,27 +691,33 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             var zones = scope.ServiceProvider.GetService<ILibraryResourceService<Zone, ZoneDto>>();
             if (maps is null || zones is null) return;
 
-            var allMaps = await maps.GetAllAsync(CancellationToken.None);
-            var orderedMaps = allMaps
+            var robotMaps = await maps.GetRobotMapsAsync(CancellationToken.None);
+            var orderedRobotMaps = robotMaps
                 .OrderByDescending(m => string.Equals(m.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(m => m.Version)
                 .ToList();
 
             (Guid Id, string Name, string Path)? selected = null;
-            foreach (var map in orderedMaps)
+            foreach (var map in orderedRobotMaps)
             {
                 var path = await maps.GetRobotMapPathAsync(map.Id, CancellationToken.None);
-                if (!string.IsNullOrWhiteSpace(path))
-                {
-                    selected = (map.Id, map.Name, path);
-                    break;
-                }
+                selected = (map.Id, map.Name, string.IsNullOrWhiteSpace(path) ? $"/ros2_ws/maps/backend_{map.Id:N}.yaml" : path);
+                break;
             }
 
-            if (selected is null && orderedMaps.Count > 0)
+            if (selected is null)
             {
-                var fallback = orderedMaps[0];
-                selected = (fallback.Id, fallback.Name, $"/ros2_ws/maps/backend_{fallback.Id:N}.yaml");
+                var allMaps = await maps.GetAllAsync(CancellationToken.None);
+                var orderedMaps = allMaps
+                    .OrderByDescending(m => string.Equals(m.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(m => m.Version)
+                    .ToList();
+                if (orderedMaps.Count > 0)
+                {
+                    var fallback = orderedMaps[0];
+                    var path = await maps.GetRobotMapPathAsync(fallback.Id, CancellationToken.None);
+                    selected = (fallback.Id, fallback.Name, string.IsNullOrWhiteSpace(path) ? $"/ros2_ws/maps/backend_{fallback.Id:N}.yaml" : path);
+                }
             }
             if (selected is null)
             {
