@@ -7,7 +7,6 @@ public sealed record PatrolObservationNotification(
     string Category,
     string Severity,
     string Message,
-    string? ExecutionId,
     string? PathId,
     Guid? EndpointId,
     string? EndpointName,

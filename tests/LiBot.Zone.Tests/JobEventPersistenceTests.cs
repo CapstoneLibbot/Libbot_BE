@@ -12,12 +12,14 @@ public sealed class JobEventPersistenceTests
     public async Task RecordsIndependentEventsOnCurrentStepAndReadsTheirPayloads()
     {
         await using var db = CreateDb();
-        var jobId = Guid.NewGuid();
+        var job = new Job("Patrol", null, Guid.NewGuid(), Guid.NewGuid());
+        var jobId = job.Id;
         var task = new JobTask(jobId, Guid.NewGuid(), 1, "Patrol");
         task.UpdateExecutionState("{\"currentStep\":\"P2\",\"status\":\"RUNNING\"}");
-        var firstStep = new JobStep(task.Id, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
-        var activeStep = new JobStep(task.Id, Guid.NewGuid(), 2, "MOVE", "{\"id\":\"P2\"}");
-        db.JobTasks.Add(task);
+        var firstStep = new JobStep(jobId, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
+        var activeStep = new JobStep(jobId, Guid.NewGuid(), 2, "MOVE", "{\"id\":\"P2\"}");
+        db.Jobs.Add(job);
+        await new JobDataRepository(db).AddJobTaskAsync(task, default);
         db.JobSteps.AddRange(firstStep, activeStep);
         await db.SaveChangesAsync();
         var repository = new WorkflowDataRepository(db);
@@ -38,10 +40,11 @@ public sealed class JobEventPersistenceTests
     public async Task WorkflowCallbacksRemainSeparateFromActionEvents()
     {
         await using var db = CreateDb();
-        var jobId = Guid.NewGuid();
+        var job = new Job("Patrol", null, Guid.NewGuid(), Guid.NewGuid());
+        var jobId = job.Id;
         var task = new JobTask(jobId, Guid.NewGuid(), 1, "Patrol");
-        var step = new JobStep(task.Id, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
-        db.JobTasks.Add(task);
+        var step = new JobStep(jobId, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
+        db.Jobs.Add(job);
         db.JobSteps.Add(step);
         db.JobEvents.Add(new JobEvent(step.Id, "MOVE", "{\"move_status\":\"COMPLETED\"}"));
         db.JobEvents.Add(new JobEvent(step.Id, "PATROL_OBSERVATION", "{\"category\":\"OBSTACLE\"}"));
@@ -55,9 +58,11 @@ public sealed class JobEventPersistenceTests
     public async Task SimulationEventsRemainUnpersisted()
     {
         await using var db = CreateDb();
-        var task = new JobTask(Guid.NewGuid(), Guid.NewGuid(), 1, "Simulation", "sim");
-        var step = new JobStep(task.Id, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
-        db.JobTasks.Add(task);
+        var job = new Job("Simulation", null, Guid.NewGuid(), Guid.NewGuid());
+        job.SetExecutionParameters("sim", null);
+        var task = new JobTask(job.Id, Guid.NewGuid(), 1, "Simulation", "sim");
+        var step = new JobStep(task.JobId, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
+        db.Jobs.Add(job);
         db.JobSteps.Add(step);
         await db.SaveChangesAsync();
         await new WorkflowDataRepository(db).AppendJobStepDataAsync(task.JobId, "PATROL_OBSERVATION", "{}", default);

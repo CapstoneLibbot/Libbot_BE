@@ -157,8 +157,10 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         string data,
         CancellationToken cancellationToken)
     {
-        var report = new InventoryReport(jobId, scopeType, totalShelves,
+        var job = await db.Jobs.AsNoTracking().SingleAsync(item => item.Id == jobId, cancellationToken);
+        var report = new InventoryReport(jobId, job.ScopeContext, totalShelves,
             totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
+        report.UpdateJobStatus(job.Status);
         await db.InventoryReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await InventoryReportDetailMaterializer.EnsureAsync(db, report, cancellationToken);
@@ -173,7 +175,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             .FirstOrDefaultAsync(cancellationToken);
         return report is null
             ? null
-            : new InventoryReportRecord(report.Id, jobId, report.ScopeType, report.TotalShelves,
+            : new InventoryReportRecord(report.Id, jobId, report.ScopeContext, report.TotalShelves,
                 report.TotalBooksScanned, report.TotalAvailable, report.TotalMisplaced, report.TotalMissing,
                 report.Data ?? "{}", report.CreatedAtUtc);
     }

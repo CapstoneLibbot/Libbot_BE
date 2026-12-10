@@ -20,10 +20,10 @@ public sealed class InventoryWorkflowController(
         CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.RuntimeId)
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.Action)
+            || string.IsNullOrWhiteSpace(request.Action)
             || request.Payload.ValueKind != System.Text.Json.JsonValueKind.Object
             || string.IsNullOrWhiteSpace(request.IdempotencyKey))
-            return BadRequest(new { message = "jobId, runtimeId, executionId, action, object payload and idempotencyKey are required." });
+            return BadRequest(new { message = "jobId, runtimeId, action, object payload and idempotencyKey are required." });
 
         var runtimeId = request.RuntimeId.Trim().ToLowerInvariant();
         if (runtimeId is not ("real" or "sim"))
@@ -31,9 +31,8 @@ public sealed class InventoryWorkflowController(
 
         var job = await workflowData.GetJobAsync(request.JobId, cancellationToken);
         var activeSimulation = runtimeId == "sim"
-            && SimulationExecutionStore.TryGetExecution(request.JobId, out var activeExecutionId, out var activeRuntime)
-            && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(activeExecutionId, request.ExecutionId, StringComparison.Ordinal);
+            && SimulationExecutionStore.TryGetRuntime(request.JobId, out var activeRuntime)
+            && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase);
         if (job is null && !activeSimulation) return NotFound(new { message = "Job task not found." });
         if (job is not null && !string.Equals(job.RuntimeId, runtimeId, StringComparison.OrdinalIgnoreCase))
             return Conflict(new { message = "Runtime does not match the job." });
@@ -70,7 +69,7 @@ public sealed class InventoryWorkflowController(
 
         var job = await workflowData.GetJobAsync(jobId, cancellationToken);
         var activeSimulation = runtimeId == "sim"
-            && SimulationExecutionStore.TryGetExecution(jobId, out _, out var activeRuntime)
+            && SimulationExecutionStore.TryGetRuntime(jobId, out var activeRuntime)
             && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase);
         if (job is null && !activeSimulation) return NotFound(new { message = "Job task not found." });
         if (job is not null && !string.Equals(job.RuntimeId, runtimeId, StringComparison.OrdinalIgnoreCase))

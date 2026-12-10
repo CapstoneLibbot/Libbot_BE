@@ -76,7 +76,6 @@ class TestProtocol(unittest.TestCase):
     def test_extract_guidance_started(self) -> None:
         raw = {
             "jobId": "job-1",
-            "executionId": "exec-1",
             "guidanceKind": "BOOK_GUIDANCE",
             "startStatus": "ACCEPTED",
             "destinationId": "dest-1",

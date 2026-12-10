@@ -256,14 +256,13 @@ public sealed record VoiceBookGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("executionId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionId = null,
     [property: JsonPropertyName("runtimeId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? RuntimeId = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
     public static VoiceBookGuidanceResult Started(string title, Guid jobId, string runtimeId, Guid destinationId) =>
-        new(string.Empty, title, jobId, jobId.ToString(), runtimeId, destinationId);
+        new(string.Empty, title, jobId, runtimeId, destinationId);
     public static VoiceBookGuidanceResult Failed(string title, Guid jobId, string runtimeId, Guid destinationId) =>
-        new("GUIDANCE_FAILED", title, jobId, jobId.ToString(), runtimeId, destinationId);
+        new("GUIDANCE_FAILED", title, jobId, runtimeId, destinationId);
     public static VoiceBookGuidanceResult NotFound() => new("BOOK_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult NotAvailable() => new("BOOK_NOT_AVAILABLE", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
@@ -273,14 +272,13 @@ public sealed record VoiceLocationGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("executionId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionId = null,
     [property: JsonPropertyName("runtimeId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? RuntimeId = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
     public static VoiceLocationGuidanceResult Started(string name, Guid jobId, string runtimeId, Guid destinationId) =>
-        new(string.Empty, name, jobId, jobId.ToString(), runtimeId, destinationId);
+        new(string.Empty, name, jobId, runtimeId, destinationId);
     public static VoiceLocationGuidanceResult Failed(string name, Guid jobId, string runtimeId, Guid destinationId) =>
-        new("GUIDANCE_FAILED", name, jobId, jobId.ToString(), runtimeId, destinationId);
+        new("GUIDANCE_FAILED", name, jobId, runtimeId, destinationId);
     public static VoiceLocationGuidanceResult NotFound() => new("LOCATION_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceLocationGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
 }

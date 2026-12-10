@@ -380,35 +380,34 @@ class MockRobotMqtt:
             return self._handle_start_workflow(payload, is_auto_charge=(cmd == "start_auto_charge"))
 
         if cmd == "cancel_workflow":
-            exec_id = str(payload.get("execution_id") or "")
+            job_id = str(payload.get("job_id") or "")
             with self._lock:
-                ex = self._executions.get(exec_id)
+                ex = self._executions.get(job_id)
                 if not ex:
                     return {"status": "error", "message": "Workflow execution was not found."}
                 ex["cancelled"] = True
             self._nav_cancel_event.set()
-            return {"status": "accepted", "execution_id": exec_id}
+            return {"status": "accepted", "job_id": job_id}
 
         if cmd in {"submit_workflow_input", "workflow_input", "confirm_step", "submit_event"}:
-            exec_id = str(payload.get("execution_id") or "")
+            job_id = str(payload.get("job_id") or "")
             with self._lock:
-                ex = self._executions.get(exec_id)
+                ex = self._executions.get(job_id)
                 if not ex:
-                    return {"status": "error", "message": f"Execution {exec_id or '<missing>'} was not found."}
+                    return {"status": "error", "message": f"Execution {job_id or '<missing>'} was not found."}
                 if ex.get("wait_event"):
                     ex["wait_payload"] = payload
                     ex["wait_event"].set()
-            return {"status": "ok", "execution_id": exec_id}
+            return {"status": "ok", "job_id": job_id}
 
         if cmd == "get_execution":
-            exec_id = str(payload.get("execution_id") or "")
+            job_id = str(payload.get("job_id") or "")
             with self._lock:
-                ex = self._executions.get(exec_id)
+                ex = self._executions.get(job_id)
                 if not ex:
-                    return {"status": "error", "message": f"Execution {exec_id or '<missing>'} was not found."}
+                    return {"status": "error", "message": f"Execution {job_id or '<missing>'} was not found."}
                 snapshot = {
                     "status": ex.get("status", "running"),
-                    "task_id": ex.get("job_id"),
                     "job_id": ex.get("job_id"),
                     "runtime_id": self.runtime_id,
                     "currentStep": ex.get("current_step"),
@@ -420,7 +419,7 @@ class MockRobotMqtt:
                     "last_result": {"status": "ok"},
                     "last_error": None,
                 }
-            return {"status": "ok", "execution_id": exec_id, "execution": snapshot}
+            return {"status": "ok", "job_id": job_id, "execution": snapshot}
 
         if cmd == "start_camera_stream":
             fps = max(1, min(int(payload.get("fps", 8)), 15))
@@ -481,14 +480,13 @@ class MockRobotMqtt:
         if not isinstance(steps, list):
             return {"status": "error", "message": "start_workflow requires a steps array."}
 
-        execution_id = str(payload.get("execution_id") or uuid.uuid4())
-        task_id = payload.get("task_id")
-        job_id = payload.get("job_id") or task_id
+        job_id = str(payload.get("job_id") or "")
+        if not job_id:
+            return {"status": "error", "message": "job_id is required."}
         initial_ctx = payload.get("initial_context") or {}
 
         with self._lock:
-            self._executions[execution_id] = {
-                "execution_id": execution_id,
+            self._executions[job_id] = {
                 "job_id": job_id,
                 "book_id": initial_ctx.get("book_id"),
                 "status": "accepted",
@@ -503,31 +501,30 @@ class MockRobotMqtt:
             }
 
         def _wf_worker() -> None:
-            self._emit_job_state(job_id, execution_id, "ACCEPTED", initial_ctx.get("book_id"))
+            self._emit_job_state(job_id, "ACCEPTED", initial_ctx.get("book_id"))
             time.sleep(0.2)
             final_status = "SUCCEEDED"
             error_msg = None
 
             for idx, step in enumerate(steps):
                 with self._lock:
-                    if self._executions[execution_id]["cancelled"]:
+                    if self._executions[job_id]["cancelled"]:
                         final_status = "CANCELLED"
                         break
                 step_type = str(step.get("type", "UNKNOWN")).upper()
-                step_id = step.get("id") or f"step-{idx + 1}"
+                step_id = step.get("sequence") or step.get("id") or f"step-{idx + 1}"
                 step_name = step.get("name") or step_type
                 step_run_id = uuid.uuid4().hex
 
-                self._log(f"  [Workflow {execution_id[:8]}] Step {idx + 1}/{len(steps)}: {step_type} ({step_name})")
+                self._log(f"  [Workflow {job_id[:8]}] Step {idx + 1}/{len(steps)}: {step_type} ({step_name})")
                 with self._lock:
-                    ex_state = self._executions[execution_id]
+                    ex_state = self._executions[job_id]
                     ex_state["status"] = "running"
                     ex_state["current_step"] = step_id
                     ex_state["current_step_name"] = step_name
                     ex_state["current_step_type"] = step_type
                 self._emit_job_state(
                     job_id,
-                    execution_id,
                     "RUNNING",
                     initial_ctx.get("book_id"),
                     step_id=step_id,
@@ -537,7 +534,7 @@ class MockRobotMqtt:
                 )
 
                 with self._lock:
-                    ex_state = self._executions[execution_id]
+                    ex_state = self._executions[job_id]
                     pause_here = self.step_mode and not ex_state["auto_override"]
                     step_ev = ex_state["step_event"]
                     step_ev.clear()
@@ -553,7 +550,7 @@ class MockRobotMqtt:
                             break
 
                 if step_type == "MOVE":
-                    target = step.get("target") or {}
+                    target = (step.get("params") or step).get("target") or {}
                     with self._lock:
                         self.navigation_state = "NAVIGATING"
                         if isinstance(target, dict) and "x" in target and "y" in target:
@@ -567,7 +564,7 @@ class MockRobotMqtt:
                     # Short simulated wait; can be woken early by submit_workflow_input
                     ev = threading.Event()
                     with self._lock:
-                        self._executions[execution_id]["wait_event"] = ev
+                        self._executions[job_id]["wait_event"] = ev
                     ev.wait(timeout=float(min(step.get("timeout_sec", 1.5), 2.0)))
                 else:
                     time.sleep(0.5)
@@ -576,12 +573,12 @@ class MockRobotMqtt:
                 self.set_battery(100.0)
 
             with self._lock:
-                self._executions[execution_id]["status"] = final_status.lower()
-            self._emit_job_completed(job_id, execution_id, final_status, error_msg)
-            self._log(f"  [Workflow {execution_id[:8]}] Finished -> {final_status}")
+                self._executions[job_id]["status"] = final_status.lower()
+            self._emit_job_completed(job_id, final_status, error_msg)
+            self._log(f"  [Workflow {job_id[:8]}] Finished -> {final_status}")
 
         threading.Thread(target=_wf_worker, daemon=True).start()
-        return {"status": "accepted", "execution_id": execution_id, "task_id": task_id}
+        return {"status": "accepted", "job_id": job_id}
 
     def advance_step(self, auto_finish: bool = False) -> bool:
         with self._lock:
@@ -596,7 +593,6 @@ class MockRobotMqtt:
     def _emit_job_state(
         self,
         job_id: Any,
-        execution_id: str,
         status: str,
         book_id: Any = None,
         step_id: Optional[str] = None,
@@ -608,7 +604,6 @@ class MockRobotMqtt:
             return
         body = {
             "jobId": job_id,
-            "executionId": execution_id,
             "runtimeId": self.runtime_id,
             "status": status,
             "stepId": step_id,
@@ -626,13 +621,12 @@ class MockRobotMqtt:
         except Exception as exc:
             self._log(f"job.execution.state warning: {exc}")
 
-    def _emit_job_completed(self, job_id: Any, execution_id: str, status: str, message: Optional[str]) -> None:
+    def _emit_job_completed(self, job_id: Any, status: str, message: Optional[str]) -> None:
         if not job_id:
             return
         body = {
             "jobId": job_id,
             "status": status,
-            "executionId": execution_id,
             "message": message,
         }
         try:

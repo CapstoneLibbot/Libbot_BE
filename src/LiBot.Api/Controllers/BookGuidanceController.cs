@@ -1,6 +1,5 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
-using LiBot.Contracts.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Infrastructure.Workflow;
 using LiBot.Api.Authentication;
@@ -217,7 +216,7 @@ public sealed class BookGuidanceController(
             return Accepted(new
             {
                 jobId = result.JobId,
-                executionId = result.JobId,
+
                 workflowId = result.Workflow.Id,
                 runtimeId = request.RuntimeId,
                 robot = result.Robot
@@ -239,7 +238,7 @@ public sealed class BookGuidanceController(
     public async Task<IActionResult> SubmitEvent(BookGuidanceEventRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest("eventType is required.");
-        if (string.IsNullOrWhiteSpace(request.ExecutionId)) return BadRequest("executionId is required.");
+        if (string.IsNullOrWhiteSpace(request.JobId)) return BadRequest("jobId is required.");
         try
         {
             var response = await service.SubmitEventAsync(request, cancellationToken);
@@ -268,13 +267,13 @@ public sealed class BookGuidanceController(
     }
 
     /// <summary>Lấy trạng thái hiện tại của lần chạy hướng dẫn.</summary>
-    [HttpGet("executions/{executionId}")]
+    [HttpGet("executions/{jobId}")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetExecution(string executionId, CancellationToken cancellationToken)
+    public async Task<IActionResult> GetExecution(string jobId, CancellationToken cancellationToken)
     {
         try
         {
-            var response = await service.GetExecutionAsync(executionId, cancellationToken);
+            var response = await service.GetExecutionAsync(jobId, cancellationToken);
             return string.Equals(GetString(response, "status"), "error", StringComparison.OrdinalIgnoreCase)
                 ? NotFound(response)
                 : Ok(response);

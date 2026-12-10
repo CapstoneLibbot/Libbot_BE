@@ -5,7 +5,7 @@ namespace LiBot.Application.Workflow.FacilityGuidance;
 
 public interface IFacilityGuidanceService
 {
-    Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken);
+    Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken);
 
     Task<FacilitySearchResponse> SearchAsync(
         string? query,
@@ -23,7 +23,7 @@ public interface IFacilityGuidanceService
     Task<FacilityFeedbackResponse?> SaveFeedbackAsync(
         FacilityFeedbackRequest request,
         CancellationToken cancellationToken);
-    Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? taskId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken);
     Task<FacilityFeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken);
     Task<FacilityFeedbackResponse?> UpdateFeedbackAsync(Guid feedbackId, FeedbackUpdateRequest request, CancellationToken cancellationToken);
     Task<bool> DeleteFeedbackAsync(Guid feedbackId, CancellationToken cancellationToken);
@@ -40,11 +40,11 @@ public interface IFacilityGuidanceService
         CancellationToken cancellationToken);
 
     Task<JsonElement> GetExecutionAsync(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken);
 
     Task<bool> CompleteTaskAsync(
-        Guid taskId,
+        Guid jobId,
         CompleteFacilityGuidanceRequest request,
         CancellationToken cancellationToken);
 }

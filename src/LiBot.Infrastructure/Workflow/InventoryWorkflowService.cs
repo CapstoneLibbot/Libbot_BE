@@ -236,6 +236,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             : JsonDocument.Parse("[]").RootElement.Clone();
         var scanEvent = new
         {
+            job_id = request.JobId,
             shelf_id = shelf.ShelfId,
             shelf_code = shelf.ShelfCode,
             scanned_items = scans,
@@ -298,8 +299,8 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             : await repository.GetJobEventDataAsync(request.JobId, TiltObservationEventType, cancellationToken);
         var flattenedScans = FlattenScans(scans, shelves);
         var shelfIdsInScope = shelves.Select(item => item.ShelfId).ToHashSet();
-        var visualChecks = ReadVisualChecks(visualCheckEvents, request.ExecutionId, shelfIdsInScope);
-        var leaningObservations = ReadTiltObservations(tiltObservationEvents, request.ExecutionId, shelfIdsInScope);
+        var visualChecks = ReadVisualChecks(visualCheckEvents, request.JobId.ToString(), shelfIdsInScope);
+        var leaningObservations = ReadTiltObservations(tiltObservationEvents, request.JobId.ToString(), shelfIdsInScope);
         var visualStatusByShelf = shelves.ToDictionary(
             shelf => shelf.ShelfId,
             shelf => simulation
@@ -400,6 +401,11 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var createdAt = DateTime.UtcNow;
         var reportData = JsonSerializer.Serialize(new
         {
+            scopeComplete = shelves.All(shelf => scans.Any(json =>
+            {
+                using var scan = JsonDocument.Parse(json);
+                return ReadGuid(scan.RootElement, "shelf_id", "shelfId") == shelf.ShelfId;
+            })),
             totalUnknown = unknownCodes.Length,
             visualCheckStatus,
             totalLeaningBookDetections = leaningObservations.Count,
@@ -427,8 +433,9 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         bool simulation,
         CancellationToken cancellationToken)
     {
-        if (simulation) return InventoryWorkflowRuntimeStore.GetScans(jobId);
-        var events = await repository.GetJobEventDataAsync(jobId, ScanEventType, cancellationToken);
+        var events = simulation
+            ? InventoryWorkflowRuntimeStore.GetScans(jobId).Cast<string?>().ToArray()
+            : await repository.GetJobEventDataAsync(jobId, ScanEventType, cancellationToken);
         return events.Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item!).ToArray();
     }
 
@@ -462,7 +469,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private static Dictionary<Guid, string> ReadVisualChecks(
         IReadOnlyList<string?> eventData,
-        string executionId,
+        string jobId,
         IReadOnlySet<Guid> shelfIds)
     {
         var output = new Dictionary<Guid, string>();
@@ -472,7 +479,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             {
                 using var document = JsonDocument.Parse(json!);
                 var root = document.RootElement;
-                if (!string.Equals(ReadOptionalString(root, "execution_id", "executionId"), executionId, StringComparison.Ordinal)
+                if (!string.Equals(ReadOptionalString(root, "job_id", "jobId"), jobId, StringComparison.OrdinalIgnoreCase)
                     || !TryGet(root, new[] { "shelf_id", "shelfId" }, out var shelfValue)
                     || !Guid.TryParse(shelfValue.GetString(), out var shelfId)
                     || !shelfIds.Contains(shelfId))
@@ -489,7 +496,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private static IReadOnlyList<TiltObservation> ReadTiltObservations(
         IReadOnlyList<string?> eventData,
-        string executionId,
+        string jobId,
         IReadOnlySet<Guid> shelfIds)
     {
         var output = new List<TiltObservation>();
@@ -500,7 +507,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             {
                 using var document = JsonDocument.Parse(json!);
                 var root = document.RootElement;
-                if (!string.Equals(ReadOptionalString(root, "execution_id", "executionId"), executionId, StringComparison.Ordinal)
+                if (!string.Equals(ReadOptionalString(root, "job_id", "jobId"), jobId, StringComparison.OrdinalIgnoreCase)
                     || !TryGet(root, new[] { "shelf_id", "shelfId" }, out var shelfValue)
                     || !Guid.TryParse(shelfValue.GetString(), out var shelfId)
                     || !shelfIds.Contains(shelfId)

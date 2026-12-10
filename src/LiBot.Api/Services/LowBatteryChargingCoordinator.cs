@@ -136,13 +136,12 @@ public sealed class LowBatteryChargingCoordinator(
                 if (activeJob is not null)
                 {
                     var existingTask = await jobData.GetTaskAsync(activeJob.Id, tracking: false, cancellationToken);
-                    if (!string.IsNullOrWhiteSpace(existingTask?.ExecutionId))
+                    if (existingTask?.IsDispatched == true)
                     {
                         episode.Triggered = true;
                         await PublishAutoChargeStartedAsync(new
                         {
                             jobId = activeJob.Id,
-                            executionId = existingTask.ExecutionId,
                             runtimeId = "real",
                             workflowId = existingWorkflowId,
                             batteryPercent = battery,
@@ -312,7 +311,6 @@ public sealed class LowBatteryChargingCoordinator(
                 ["active_map_id"] = mapId.ToString(),
                 ["runtime_id"] = "real",
                 ["job_id"] = job.Id.ToString(),
-                ["task_id"] = job.Id.ToString(),
                 ["backend_base_url"] = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty
             };
             await jobData.CreateJobAsync(
@@ -326,12 +324,10 @@ public sealed class LowBatteryChargingCoordinator(
 
             var jobTask = await jobData.GetTaskAsync(job.Id, tracking: true, cancellationToken)
                 ?? throw new InvalidOperationException("The automatic charging task was not persisted.");
-            var executionId = Guid.NewGuid().ToString("N");
-            jobTask.SetExecutionId(executionId);
+            jobTask.MarkDispatched();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                executionId,
                 runtimeId = "real",
                 status = "QUEUED",
                 currentStep = (string?)null,
@@ -351,8 +347,6 @@ public sealed class LowBatteryChargingCoordinator(
                     workflow_version = storedDocument.Version,
                     workflow_id = storedDocument.WorkflowId,
                     job_id = job.Id.ToString(),
-                    task_id = job.Id.ToString(),
-                    execution_id = executionId,
                     runtime_id = "real",
                     initial_context = initialContext,
                     steps = storedDocument.Steps
@@ -364,7 +358,7 @@ public sealed class LowBatteryChargingCoordinator(
                 job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    jobId = job.Id, executionId, runtimeId = "real", status = "FAILED",
+                    jobId = job.Id, runtimeId = "real", status = "FAILED",
                     error = exception.Message, updatedAt = DateTime.UtcNow
                 }));
                 await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", cancellationToken);
@@ -379,7 +373,7 @@ public sealed class LowBatteryChargingCoordinator(
                 job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    jobId = job.Id, executionId, runtimeId = "real", status = "FAILED",
+                    jobId = job.Id, runtimeId = "real", status = "FAILED",
                     error = message, updatedAt = DateTime.UtcNow
                 }));
                 await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", cancellationToken);
@@ -394,7 +388,6 @@ public sealed class LowBatteryChargingCoordinator(
             await PublishAutoChargeStartedAsync(new
             {
                 jobId = job.Id,
-                executionId,
                 runtimeId = "real",
                 workflowId = workflow.Id,
                 batteryPercent = battery,

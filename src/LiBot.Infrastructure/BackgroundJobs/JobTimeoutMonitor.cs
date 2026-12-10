@@ -96,7 +96,6 @@ public sealed class JobTimeoutMonitor(
         state ??= new JsonObject
         {
             ["jobId"] = job.Id.ToString(),
-            ["executionId"] = task.ExecutionId,
             ["runtimeId"] = task.RuntimeId,
         };
         var now = DateTimeOffset.UtcNow;
@@ -153,24 +152,13 @@ public sealed class JobTimeoutMonitor(
         IJobDataService jobData,
         CancellationToken cancellationToken)
     {
-        var executionId = task.ExecutionId ?? ReadString(state, "executionId");
-        if (string.IsNullOrWhiteSpace(executionId))
-        {
-            await FinalizeAsync(job, task, state, "FAILED",
-                "The execution has no robot execution id, so its state could not be confirmed.", jobData, cancellationToken);
-            return;
-        }
-
         var runtime = runtimes.Get(task.RuntimeId);
         if (runtime is null || !runtime.Connected || runtime.Stale) return;
 
         try
         {
-            using var response = await robotCommands.SendAsync(task.RuntimeId, new
-            {
-                command = "cancel_workflow",
-                execution_id = executionId
-            }, cancellationToken, RobotCommandTimeout);
+            var cancelRequest = new { command = "cancel_workflow", job_id = job.Id.ToString() };
+            using var response = await robotCommands.SendAsync(task.RuntimeId, cancelRequest, cancellationToken, RobotCommandTimeout);
 
             if (HasStatus(response.RootElement, "accepted"))
             {
@@ -178,7 +166,7 @@ public sealed class JobTimeoutMonitor(
                 return;
             }
 
-            var robotState = await ReadRobotExecutionAsync(task.RuntimeId, executionId, cancellationToken);
+            var robotState = await ReadRobotExecutionAsync(task.RuntimeId, job.Id.ToString(), cancellationToken);
             if (robotState is null) return;
 
             var robotStatus = ReadString(robotState.Value, "status")?.ToUpperInvariant();
@@ -212,21 +200,18 @@ public sealed class JobTimeoutMonitor(
 
     private async Task<JsonElement?> ReadRobotExecutionAsync(
         string runtimeId,
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, new
-            {
-                command = "get_execution",
-                execution_id = executionId
-            }, cancellationToken, RobotCommandTimeout);
+            var lookup = new { command = "get_execution", job_id = jobId };
+            using var response = await robotCommands.SendAsync(runtimeId, lookup, cancellationToken, RobotCommandTimeout);
             return response.RootElement.Clone();
         }
         catch (RobotCommandException exception)
         {
-            logger.LogDebug(exception, "Unable to read robot execution {ExecutionId} on {RuntimeId}.", executionId, runtimeId);
+            logger.LogDebug(exception, "Unable to read robot job {JobId} on {RuntimeId}.", jobId, runtimeId);
             return null;
         }
     }

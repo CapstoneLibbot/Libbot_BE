@@ -47,15 +47,13 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<EndpointGroup> EndpointGroups => Set<EndpointGroup>();
     public DbSet<EndpointGroupMember> EndpointGroupMembers => Set<EndpointGroupMember>();
     public DbSet<Job> Jobs => Set<Job>();
-    public DbSet<JobTask> JobTasks => Set<JobTask>();
     public DbSet<JobStep> JobSteps => Set<JobStep>();
     public DbSet<JobEvent> JobEvents => Set<JobEvent>();
     public DbSet<Feedback> Feedback => Set<Feedback>();
     public DbSet<InventoryReport> InventoryReports => Set<InventoryReport>();
     public DbSet<PatrolReport> PatrolReports => Set<PatrolReport>();
     public DbSet<WorkflowDefinition> Workflows => Set<WorkflowDefinition>();
-    public DbSet<WorkflowTask> WorkflowTasks => Set<WorkflowTask>();
-    public DbSet<TaskStep> TaskSteps => Set<TaskStep>();
+    public DbSet<WorkflowStep> TaskSteps => Set<WorkflowStep>();
     public DbSet<Schedule> Schedules => Set<Schedule>();
     public DbSet<BookIssue> BookIssues => Set<BookIssue>();
     public DbSet<BookIssueDetail> BookIssueDetails => Set<BookIssueDetail>();
@@ -74,12 +72,12 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         foreach (var entry in addedEvents)
         {
             var step = JobSteps.Local.FirstOrDefault(item => item.Id == entry.Entity.JobStepId);
-            var task = step is null
+            var job = step is null
                 ? null
-                : JobTasks.Local.FirstOrDefault(item => item.Id == step.JobTaskId);
-            if (task is null)
+                : Jobs.Local.FirstOrDefault(item => item.Id == step.JobId);
+            if (job is null)
                 unresolvedStepIds.Add(entry.Entity.JobStepId);
-            else if (string.Equals(task.RuntimeId, "sim", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(job.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
                 simulationStepIds.Add(entry.Entity.JobStepId);
         }
 
@@ -87,8 +85,8 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             var ids = unresolvedStepIds.Distinct().ToArray();
             var persistedSimulationIds = (from step in JobSteps.AsNoTracking()
-                                          join task in JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
-                                          where ids.Contains(step.Id) && task.RuntimeId == "sim"
+                                          join job in Jobs.AsNoTracking() on step.JobId equals job.Id
+                                          where ids.Contains(step.Id) && job.ExecutionMode == "sim"
                                           select step.Id).ToList();
             simulationStepIds.UnionWith(persistedSimulationIds);
         }
@@ -109,12 +107,12 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         foreach (var entry in addedEvents)
         {
             var step = JobSteps.Local.FirstOrDefault(item => item.Id == entry.Entity.JobStepId);
-            var task = step is null
+            var job = step is null
                 ? null
-                : JobTasks.Local.FirstOrDefault(item => item.Id == step.JobTaskId);
-            if (task is null)
+                : Jobs.Local.FirstOrDefault(item => item.Id == step.JobId);
+            if (job is null)
                 unresolvedStepIds.Add(entry.Entity.JobStepId);
-            else if (string.Equals(task.RuntimeId, "sim", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(job.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
                 simulationStepIds.Add(entry.Entity.JobStepId);
         }
 
@@ -122,8 +120,8 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             var ids = unresolvedStepIds.Distinct().ToArray();
             var persistedSimulationIds = await (from step in JobSteps.AsNoTracking()
-                                                join task in JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
-                                                where ids.Contains(step.Id) && task.RuntimeId == "sim"
+                                                join job in Jobs.AsNoTracking() on step.JobId equals job.Id
+                                                where ids.Contains(step.Id) && job.ExecutionMode == "sim"
                                                 select step.Id).ToListAsync(cancellationToken);
             simulationStepIds.UnionWith(persistedSimulationIds);
         }
@@ -282,32 +280,17 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             entity.ToTable("JOB");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.ExecutionMode).HasMaxLength(16);
             entity.Ignore(x => x.CreatedBy);
             entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.NoAction);
-        });
-        modelBuilder.Entity<JobTask>(entity =>
-        {
-            entity.ToTable("JOB_TASK");
-            entity.HasKey(x => x.Id);
-            entity.Property(x => x.Name).IsRequired();
-            entity.Property(x => x.Status).IsRequired();
-            entity.Property(x => x.Description).HasColumnName("description");
-            entity.Property(x => x.RuntimeId).HasColumnName("runtime_id").IsRequired();
-            entity.Property(x => x.ExecutionId).HasColumnName("execution_id");
-            entity.Property(x => x.ExecutionState).HasColumnName("execution_state");
-            entity.Property(x => x.InitialContext).HasColumnName("initial_context");
-            entity.Property(x => x.StartedAtUtc).HasColumnName("started_at_utc");
-            entity.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
-            entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
-            entity.HasOne<WorkflowTask>().WithMany().HasForeignKey(x => x.WorkflowTaskId).OnDelete(DeleteBehavior.NoAction);
         });
         modelBuilder.Entity<JobStep>(entity =>
         {
             entity.ToTable("JOB_STEP");
             entity.HasKey(x => x.Id);
-            entity.HasOne<JobTask>().WithMany().HasForeignKey(x => x.JobTaskId).OnDelete(DeleteBehavior.NoAction);
-            entity.HasOne<TaskStep>().WithMany().HasForeignKey(x => x.TaskStepId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<WorkflowStep>().WithMany().HasForeignKey(x => x.WorkflowStepId).OnDelete(DeleteBehavior.NoAction);
             entity.Property(x => x.Configuration).IsRequired();
         });
         modelBuilder.Entity<JobEvent>(entity =>
@@ -346,17 +329,11 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Property(x => x.Code).HasMaxLength(100);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
         });
-        modelBuilder.Entity<WorkflowTask>(entity =>
+        modelBuilder.Entity<WorkflowStep>(entity =>
         {
-            entity.ToTable("WORKFLOW_TASK");
+            entity.ToTable("WORKFLOW_STEP");
             entity.HasKey(x => x.Id);
             entity.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.NoAction);
-        });
-        modelBuilder.Entity<TaskStep>(entity =>
-        {
-            entity.ToTable("TASK_STEP");
-            entity.HasKey(x => x.Id);
-            entity.HasOne<WorkflowTask>().WithMany().HasForeignKey(x => x.WorkflowTaskId).OnDelete(DeleteBehavior.NoAction);
         });
         modelBuilder.Entity<Schedule>(entity =>
         {
@@ -388,9 +365,9 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
 
         // Keep the EF schema limited to the columns defined in the SQL ERD.
         IgnoreAuditColumns<BookCategory, Book, BookItem, Aisle, Floor, Shelf, ShelfLevel, Endpoint,
-            EndpointGroup, EndpointGroupMember, Feedback, JobTask, JobStep, BookIssue, BookIssueDetail,
+            EndpointGroup, EndpointGroupMember, Feedback, RobotLog, JobStep, BookIssue, BookIssueDetail,
             InventoryReportDetail, ConfigBatteryRobot>(modelBuilder);
-        IgnoreUpdatedAt<AuditLog, Notification, Zone, WorkflowTask, TaskStep, InventoryReport, PatrolReport>(modelBuilder);
+        IgnoreUpdatedAt<AuditLog, Notification, Zone, WorkflowStep, WorkflowStep, InventoryReport, PatrolReport>(modelBuilder);
         IgnoreAuditColumns<RobotLog>(modelBuilder);
         modelBuilder.Entity<JobEvent>().Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
 
@@ -420,9 +397,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<AuditLog>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Notification>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Zone>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
-        modelBuilder.Entity<WorkflowTask>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
-        modelBuilder.Entity<WorkflowTask>().Property(x => x.SequenceNumber).HasColumnName("sequence_no");
-        modelBuilder.Entity<TaskStep>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
+        modelBuilder.Entity<WorkflowStep>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<InventoryReport>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<PatrolReport>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
         modelBuilder.Entity<Schedule>().Property(x => x.CreatedAtUtc).HasColumnName("created_at");
@@ -437,7 +412,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<Job>().Property(x => x.CompletedAtUtc).HasColumnName("completed_at");
         modelBuilder.Entity<RobotLog>().Property(x => x.RecordedAtUtc).HasColumnName("record_at");
         modelBuilder.Entity<JobEvent>().Property(x => x.EventTimeUtc).HasColumnName("event_time");
-        modelBuilder.Entity<JobTask>().Property(x => x.SequenceNo).HasColumnName("sequence_no");
         modelBuilder.Entity<EndpointGroupMember>().Property(x => x.EndpointGroupId).HasColumnName("enpoint_group_id");
         modelBuilder.Entity<InventoryReport>().Property(x => x.TotalShelves).HasColumnName("total_shelfs");
         modelBuilder.Entity<InventoryReport>().Property(x => x.TotalBooksScanned).HasColumnName("total_book_scaned");

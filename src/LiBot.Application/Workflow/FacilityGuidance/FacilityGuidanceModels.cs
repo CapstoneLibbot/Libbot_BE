@@ -23,5 +23,5 @@ public sealed class FacilityGuidanceWorkflowConfigurationException(string messag
 public sealed class FacilityGuidanceRobotUnavailableException(string message, Exception? innerException = null)
     : InvalidOperationException(message, innerException);
 
-public sealed class FacilityGuidanceExecutionNotFoundException(string executionId)
-    : Exception($"Facility guidance execution '{executionId}' was not found or has expired.");
+public sealed class FacilityGuidanceExecutionNotFoundException(string jobId)
+    : Exception($"Facility guidance job '{jobId}' was not found or has expired.");

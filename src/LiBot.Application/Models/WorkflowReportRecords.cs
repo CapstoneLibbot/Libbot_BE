@@ -14,7 +14,10 @@ public sealed record InventoryReportListItem(
     int TotalAvailable,
     int TotalMisplaced,
     int TotalMissing,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string ScopeContext,
+    int TotalTilted,
+    int Status);
 
 public sealed record InventoryReportDetailItem(
     Guid Id,
@@ -41,7 +44,10 @@ public sealed record InventoryReportDetailResponse(
     int TotalMissing,
     DateTime CreatedAtUtc,
     JsonElement? Data,
-    IReadOnlyList<InventoryReportDetailItem> Details);
+    IReadOnlyList<InventoryReportDetailItem> Details,
+    string ScopeContext,
+    int TotalTilted,
+    int Status);
 
 public sealed record PatrolReportListItem(
     Guid ReportId,

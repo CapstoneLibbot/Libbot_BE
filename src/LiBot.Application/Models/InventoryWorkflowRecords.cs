@@ -71,7 +71,6 @@ public sealed record InventoryReportRecord(
 public sealed record InventoryWorkflowActionRequest(
     Guid JobId,
     string RuntimeId,
-    string ExecutionId,
     string Action,
     System.Text.Json.JsonElement Payload,
     string IdempotencyKey);

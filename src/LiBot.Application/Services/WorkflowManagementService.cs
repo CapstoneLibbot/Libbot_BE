@@ -49,7 +49,7 @@ public sealed class WorkflowManagementService(
         if (WorkflowTypeCatalog.IsSystemWorkflow(normalizedType))
             return Invalid<WorkflowResponse>($"System workflow '{normalizedType}' must be created from its built-in template.");
 
-        var tasks = request.Tasks ?? [];
+        var tasks = GetTasks(request);
         var validationError = documents.ValidateTasksForWorkflowType(normalizedType, tasks);
         if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
 
@@ -98,7 +98,7 @@ public sealed class WorkflowManagementService(
         if (!WorkflowTypeCatalog.TryNormalize(requestedType, out var normalizedType))
             return Invalid<WorkflowResponse>($"Unsupported workflow type '{request.Type}'.");
 
-        var tasks = request.Tasks ?? [];
+        var tasks = GetTasks(request);
         if (WorkflowTypeCatalog.IsSystemWorkflow(workflow.Type))
         {
             if (!string.Equals(workflow.Type, normalizedType, StringComparison.OrdinalIgnoreCase))
@@ -149,6 +149,11 @@ public sealed class WorkflowManagementService(
             return Conflict<bool>("This workflow has job history and cannot be deleted.");
         return Success(true);
     }
+
+    private static IReadOnlyList<WorkflowTaskWriteRequest> GetTasks(WorkflowWriteRequest request) =>
+        request.Steps is null ? request.Tasks ?? [] : request.Steps.OrderBy(step => step.Sequence)
+            .Select(step => new WorkflowTaskWriteRequest(step.Sequence, step.Name ?? step.Type,
+                step.Description, [step])).ToList();
 
     private static WorkflowResponse ToResponse(LiBot.Application.Workflow.WorkflowAggregate aggregate)
     {

@@ -47,7 +47,7 @@ public sealed class PatrolActionsController(
 
         var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
         var activeSimulation = runtimeId == "sim"
-            && SimulationExecutionStore.TryGetExecution(request.JobId, out _, out var activeRuntime)
+            && SimulationExecutionStore.TryGetRuntime(request.JobId, out var activeRuntime)
             && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase);
         if (job is null && !activeSimulation) return NotFound(new { message = "Job task not found." });
         if (job is not null && !string.Equals(job.RuntimeId, runtimeId, StringComparison.OrdinalIgnoreCase))
@@ -264,7 +264,6 @@ public sealed class PatrolActionsController(
         PatrolActionRequest request, string runtimeId, CancellationToken cancellationToken)
     {
         var pathId = RequiredString(request.Payload, "path_id");
-        var executionId = ReadString(request.Payload, "execution_id");
         var observations = TryGet(request.Payload, "observations", out var values) && values.ValueKind == JsonValueKind.Array
             ? values.EnumerateArray().ToArray()
             : Array.Empty<JsonElement>();
@@ -277,7 +276,6 @@ public sealed class PatrolActionsController(
                 event_id = Guid.NewGuid(),
                 job_id = request.JobId,
                 runtime_id = runtimeId,
-                execution_id = executionId,
                 path_id = pathId,
                 category,
                 severity = category == "FALLEN_BOOK" || category == "OBSTACLE" ? "HIGH" : "MEDIUM",
@@ -296,12 +294,12 @@ public sealed class PatrolActionsController(
             }
         }
 
-        var classificationData = JsonSerializer.Serialize(new { job_id = request.JobId, runtime_id = runtimeId, execution_id = executionId, path_id = pathId, events });
+        var classificationData = JsonSerializer.Serialize(new { job_id = request.JobId, runtime_id = runtimeId, path_id = pathId, events });
         var jobEventId = runtimeId == "sim"
             ? Guid.NewGuid()
             : await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_OBSERVATIONS_CLASSIFIED", classificationData, cancellationToken);
         if (runtimeId == "sim")
-            SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, new { event_type = "PATROL_OBSERVATIONS_CLASSIFIED", job_event_id = jobEventId, execution_id = executionId, path_id = pathId, events });
+            SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, new { event_type = "PATROL_OBSERVATIONS_CLASSIFIED", job_event_id = jobEventId, path_id = pathId, events });
         return new ActionResult(new { events, job_event_id = jobEventId }, events.Count);
     }
 
@@ -319,7 +317,6 @@ public sealed class PatrolActionsController(
         if (status == "COVERED" && moveStatus is not null && moveStatus != "COMPLETED")
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "A path can only be COVERED after a successful MOVE.");
         var jobEventId = RequiredGuid(request.Payload, "job_event_id");
-        var executionId = ReadString(request.Payload, "execution_id");
         var fromEndpointId = OptionalGuid(request.Payload, "from_endpoint_id");
         var fromEndpointName = ReadString(request.Payload, "from_endpoint_name");
         var toEndpointId = OptionalGuid(request.Payload, "to_endpoint_id");
@@ -335,7 +332,7 @@ public sealed class PatrolActionsController(
         var priorCoverage = runtimeId == "sim"
             ? SimulationWorkflowDataStore.GetPatrolCoverage(request.JobId)
             : (await dataService.GetJobEventDataAsync(request.JobId, "PATROL_PATH_COVERAGE", cancellationToken))
-                .Where(data => MatchesExecution(data, executionId)).Where(data => !string.IsNullOrWhiteSpace(data))
+                .Where(data => !string.IsNullOrWhiteSpace(data))
                 .Select(data => ParseElement(data!)).Where(item => item.ValueKind == JsonValueKind.Object).ToArray();
         var priorCount = priorCoverage.Count(item => ReadString(item, "status") == "COVERED");
         var coveredAt = DateTime.UtcNow;
@@ -343,7 +340,6 @@ public sealed class PatrolActionsController(
         {
             job_id = request.JobId,
             runtime_id = runtimeId,
-            execution_id = executionId,
             job_event_id = jobEventId,
             path_id = pathId,
             from_endpoint_id = fromEndpointId,
@@ -392,32 +388,28 @@ public sealed class PatrolActionsController(
     private async Task<ActionResult> GenerateReportAsync(
         PatrolActionRequest request, string runtimeId, CancellationToken cancellationToken)
     {
-        var executionId = ReadString(request.Payload, "execution_id");
         var requestedStatus = ReadString(request.Payload, "status")?.Trim().ToUpperInvariant();
         var plannedEndpointIds = ReadGuidArray(request.Payload, "target_endpoints");
         var observationData = runtimeId == "sim"
             ? SimulationWorkflowDataStore.GetPatrolObservations(request.JobId)
-                .Where(item => ReadString(item, "event_type") is null
-                    && string.Equals(ReadString(item, "execution_id"), executionId, StringComparison.Ordinal))
+                .Where(item => ReadString(item, "event_type") is null)
                 .ToArray()
             : (await dataService.GetJobEventDataAsync(request.JobId, "PATROL_OBSERVATION", cancellationToken))
-                .Where(data => MatchesExecution(data, executionId)).Where(data => !string.IsNullOrWhiteSpace(data))
+                .Where(data => !string.IsNullOrWhiteSpace(data))
                 .Select(data => ParseElement(data!)).ToArray();
         var captureData = runtimeId == "sim"
             ? SimulationWorkflowDataStore.GetPatrolObservations(request.JobId)
                 .Where(item => string.Equals(ReadString(item, "event_type"), "PATROL_ENDPOINT_CAPTURE", StringComparison.OrdinalIgnoreCase))
-                .Where(item => string.Equals(ReadString(item, "execution_id"), executionId, StringComparison.Ordinal))
                 .ToArray()
             : (await dataService.GetJobEventDataAsync(request.JobId, "PATROL_ENDPOINT_CAPTURE", cancellationToken))
-                .Where(data => MatchesExecution(data, executionId)).Where(data => !string.IsNullOrWhiteSpace(data))
+                .Where(data => !string.IsNullOrWhiteSpace(data))
                 .Select(data => ParseElement(data!)).ToArray();
         observationData = observationData.Concat(captureData
             .Where(item => !string.IsNullOrWhiteSpace(ReadString(item, "category")))).ToArray();
         var coverageData = runtimeId == "sim"
-            ? SimulationWorkflowDataStore.GetPatrolCoverage(request.JobId)
-                .Where(item => string.Equals(ReadString(item, "execution_id"), executionId, StringComparison.Ordinal)).ToArray()
+            ? SimulationWorkflowDataStore.GetPatrolCoverage(request.JobId).ToArray()
             : (await dataService.GetJobEventDataAsync(request.JobId, "PATROL_PATH_COVERAGE", cancellationToken))
-                .Where(data => MatchesExecution(data, executionId)).Where(data => !string.IsNullOrWhiteSpace(data))
+                .Where(data => !string.IsNullOrWhiteSpace(data))
                 .Select(data => ParseElement(data!)).ToArray();
         var coveredCount = coverageData.Count(item => ReadString(item, "status") == "COVERED");
         var coveredEndpointIds = coverageData.Where(item => ReadString(item, "status") == "COVERED")
@@ -552,13 +544,6 @@ public sealed class PatrolActionsController(
             return new CachedAction(ReadString(root, "fingerprint") ?? string.Empty, result.Clone());
         }
         return null;
-    }
-
-    private static bool MatchesExecution(string? data, string? executionId)
-    {
-        if (string.IsNullOrWhiteSpace(data)) return false;
-        var element = ParseElement(data);
-        return string.Equals(ReadString(element, "execution_id"), executionId, StringComparison.Ordinal);
     }
 
     private static JsonElement ParseElement(string data)

@@ -1,7 +1,6 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.FacilityGuidance;
-using LiBot.Contracts.Workflow;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -200,7 +199,7 @@ public sealed class FacilityGuidanceController(
             return Accepted(new
             {
                 jobId = result.JobId,
-                executionId = result.JobId,
+
                 workflowId = result.Workflow.Id,
                 runtimeId,
                 robot = result.Robot
@@ -227,7 +226,7 @@ public sealed class FacilityGuidanceController(
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest("eventType is required.");
-        if (string.IsNullOrWhiteSpace(request.ExecutionId)) return BadRequest("executionId is required.");
+        if (string.IsNullOrWhiteSpace(request.JobId)) return BadRequest("jobId is required.");
         try
         {
             var response = await service.SubmitEventAsync(request, cancellationToken);
@@ -259,15 +258,15 @@ public sealed class FacilityGuidanceController(
     }
 
     /// <summary>Lấy trạng thái lần chạy hướng dẫn địa điểm.</summary>
-    [HttpGet("executions/{executionId}")]
+    [HttpGet("executions/{jobId}")]
     [AllowAnonymous]
     public async Task<IActionResult> GetExecution(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            var response = await service.GetExecutionAsync(executionId, cancellationToken);
+            var response = await service.GetExecutionAsync(jobId, cancellationToken);
             return string.Equals(GetString(response, "status"), "error", StringComparison.OrdinalIgnoreCase)
                 ? NotFound(response)
                 : Ok(response);

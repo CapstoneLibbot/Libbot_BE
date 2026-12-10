@@ -24,13 +24,16 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             report.Id,
             report.JobId,
             jobNames.GetValueOrDefault(report.JobId),
-            report.ScopeType,
+            ReadScopeType(report.ScopeContext),
             report.TotalShelves,
             report.TotalBooksScanned,
             report.TotalAvailable,
             report.TotalMisplaced,
             report.TotalMissing,
-            report.CreatedAtUtc)).ToArray();
+            report.CreatedAtUtc,
+            report.ScopeContext,
+            report.TotalTilted,
+            (int)report.Status)).ToArray();
         return new ReportPage<InventoryReportListItem>(items, total, page, pageSize);
     }
 
@@ -82,7 +85,7 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             report.Id,
             report.JobId,
             jobName,
-            report.ScopeType,
+            ReadScopeType(report.ScopeContext),
             report.TotalShelves,
             report.TotalBooksScanned,
             report.TotalAvailable,
@@ -90,7 +93,10 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             report.TotalMissing,
             report.CreatedAtUtc,
             ReadJson(report.Data),
-            details);
+            details,
+            report.ScopeContext,
+            report.TotalTilted,
+            (int)report.Status);
     }
 
     public async Task<ReportPage<PatrolReportListItem>> GetPatrolReportsAsync(
@@ -140,6 +146,20 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
         {
             return JsonSerializer.SerializeToElement(value);
         }
+    }
+
+    private static string ReadScopeType(string scopeContext)
+    {
+        var context = ReadJson(scopeContext);
+        if (context is { ValueKind: JsonValueKind.Object } value)
+        {
+            if (value.TryGetProperty("scope_type", out var scope) && scope.ValueKind == JsonValueKind.String)
+                return scope.GetString() ?? string.Empty;
+            if (value.TryGetProperty("scopeType", out scope) && scope.ValueKind == JsonValueKind.String)
+                return scope.GetString() ?? string.Empty;
+            return string.Empty;
+        }
+        return scopeContext;
     }
 
     private async Task<Dictionary<Guid, string>> GetJobNamesAsync(

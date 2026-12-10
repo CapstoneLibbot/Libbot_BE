@@ -68,7 +68,7 @@ public sealed class InventoryDispatchWorkflowTests
         var workflow = new WorkflowDefinition("Inventory", null);
         workflow.SetType(type);
         var tasks = new List<WorkflowTask>();
-        var steps = new List<TaskStep>();
+        var steps = new List<WorkflowStep>();
         foreach (var template in InventoryTemplate().Steps)
         {
             var task = new WorkflowTask(workflow.Id, template.Sequence, template.Name);
@@ -79,8 +79,9 @@ public sealed class InventoryDispatchWorkflowTests
                 if (scanEnabled is null) parameters.Remove("_inventory_shelf_scan");
                 else parameters["_inventory_shelf_scan"] = scanEnabled.Value;
             }
-            tasks.Add(task);
-            steps.Add(new TaskStep(task.Id, template.Type, config.ToJsonString()));
+            var step = new WorkflowStep(workflow.Id, template.Name, template.Type, config.ToJsonString(), template.Sequence);
+            steps.Add(step);
+            tasks.Add(WorkflowTask.FromStep(step));
         }
         return new WorkflowDocumentSource(workflow, tasks, steps);
     }

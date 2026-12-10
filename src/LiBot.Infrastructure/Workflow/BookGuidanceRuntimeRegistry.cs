@@ -6,13 +6,13 @@ public sealed class BookGuidanceRuntimeRegistry
 {
     private readonly ConcurrentDictionary<string, string> _runtimeByExecution = new(StringComparer.Ordinal);
 
-    public void Register(string executionId, string runtimeId) =>
-        _runtimeByExecution[executionId] = runtimeId;
+    public void Register(string jobId, string runtimeId) =>
+        _runtimeByExecution[jobId] = runtimeId;
 
-    public bool TryGetRuntime(string executionId, out string runtimeId) =>
-        _runtimeByExecution.TryGetValue(executionId, out runtimeId!);
+    public bool TryGetRuntime(string jobId, out string runtimeId) =>
+        _runtimeByExecution.TryGetValue(jobId, out runtimeId!);
 }
 
-public sealed class BookGuidanceExecutionNotFoundException(string executionId)
-    : Exception($"Book guidance execution '{executionId}' was not found or has expired.");
+public sealed class BookGuidanceExecutionNotFoundException(string jobId)
+    : Exception($"Book guidance execution '{jobId}' was not found or has expired.");
 

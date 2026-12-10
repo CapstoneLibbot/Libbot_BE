@@ -12,7 +12,7 @@ public class JobTask : Entity
     public string Status { get; private set; }
     public string? Description { get; private set; }
     public string RuntimeId { get; private set; } = "real";
-    public string? ExecutionId { get; private set; }
+    public bool IsDispatched { get; private set; }
     public string? ExecutionState { get; private set; }
     public string? InitialContext { get; private set; }
     public DateTime? StartedAtUtc { get; private set; }
@@ -37,6 +37,7 @@ public class JobTask : Entity
         if (string.IsNullOrWhiteSpace(status))
             throw new ArgumentException("Job task status is required.", nameof(status));
         JobId = jobId;
+        Id = jobId;
         WorkflowTaskId = workflowTaskId;
         SequenceNo = sequenceNo;
         Name = name.Trim();
@@ -44,18 +45,13 @@ public class JobTask : Entity
         RuntimeId = string.IsNullOrWhiteSpace(runtimeId) ? "real" : runtimeId.Trim().ToLowerInvariant();
     }
 
-    public void SetExecutionId(string executionId)
-    {
-        if (string.IsNullOrWhiteSpace(executionId))
-            throw new ArgumentException("Execution id is required.", nameof(executionId));
-        ExecutionId = executionId.Trim();
-    }
+    public void MarkDispatched() => IsDispatched = true;
 
     public void SetInitialContext(string? initialContext) => InitialContext = initialContext;
 
     public void PrepareForRetry()
     {
-        ExecutionId = null;
+        IsDispatched = false;
         ExecutionState = null;
         StartedAtUtc = null;
         CompletedAtUtc = null;

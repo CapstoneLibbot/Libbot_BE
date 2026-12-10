@@ -5,4 +5,4 @@ namespace LiBot.Application.Workflow;
 public sealed record WorkflowAggregate(
     WorkflowDefinition Workflow,
     IReadOnlyList<WorkflowTask> Tasks,
-    IReadOnlyDictionary<Guid, IReadOnlyList<TaskStep>> Steps);
+    IReadOnlyDictionary<Guid, IReadOnlyList<WorkflowStep>> Steps);

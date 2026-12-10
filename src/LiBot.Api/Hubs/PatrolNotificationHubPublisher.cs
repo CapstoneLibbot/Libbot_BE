@@ -48,7 +48,6 @@ public sealed class PatrolNotificationHubPublisher(IHubContext<RobotHub> hub) : 
                 category = notification.Category,
                 severity = notification.Severity,
                 message = notification.Message,
-                executionId = notification.ExecutionId,
                 pathId = notification.PathId,
                 endpointId = notification.EndpointId,
                 endpointName = notification.EndpointName,

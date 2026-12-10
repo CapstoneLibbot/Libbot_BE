@@ -556,7 +556,6 @@ public sealed class WorkflowDataController(
     {
         var status = request.Status?.Trim().ToUpperInvariant();
         if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId)
             || string.IsNullOrWhiteSpace(request.ShelfCode)
             || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
             || status is not ("COMPLETED" or "PARTIAL" or "UNAVAILABLE"))
@@ -580,10 +579,8 @@ public sealed class WorkflowDataController(
                     using var document = JsonDocument.Parse(item!);
                     var root = document.RootElement;
                     if (root.ValueKind != JsonValueKind.Object
-                        || !TryGetProperty(root, "execution_id", out var execution)
                         || !TryGetProperty(root, "shelf_id", out var shelf)
                         || !TryGetProperty(root, "status", out var storedStatus)
-                        || !string.Equals(execution.GetString(), request.ExecutionId, StringComparison.Ordinal)
                         || !Guid.TryParse(shelf.GetString(), out var shelfId) || shelfId != request.ShelfId)
                         continue;
                     if (string.Equals(storedStatus.GetString(), status, StringComparison.OrdinalIgnoreCase))
@@ -594,7 +591,7 @@ public sealed class WorkflowDataController(
 
             var data = JsonSerializer.Serialize(new
             {
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 shelf_id = request.ShelfId,
                 shelf_code = request.ShelfCode.Trim(),
                 status,
@@ -615,7 +612,7 @@ public sealed class WorkflowDataController(
         CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty || request.ObservationId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.ShelfCode)
+            || string.IsNullOrWhiteSpace(request.ShelfCode)
             || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
             || !double.IsFinite(request.Confidence) || request.Confidence < 0 || request.Confidence > 1
             || !double.IsFinite(request.TiltDegrees) || request.TiltDegrees < 15 || request.TiltDegrees > 90
@@ -673,7 +670,7 @@ public sealed class WorkflowDataController(
             var data = JsonSerializer.Serialize(new
             {
                 observation_id = request.ObservationId,
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 shelf_id = request.ShelfId,
                 shelf_code = request.ShelfCode.Trim(),
                 category = "LEANING_BOOK_PRESENT",
@@ -733,7 +730,6 @@ public sealed class WorkflowDataController(
         if (!patrolEvidenceStorage.IsConfigured)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Patrol image storage is not configured." });
         if (request.JobId == Guid.Empty || request.EvidenceId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId)
             || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(request.ContentType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { message = "Invalid patrol image upload request." });
@@ -773,7 +769,7 @@ public sealed class WorkflowDataController(
             ? category is null ? null : PatrolObservationMessage(category)
             : request.Message.Trim();
         if (request.JobId == Guid.Empty || evidenceId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || evidenceType is null
+            || evidenceType is null
             || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
             || request.ObservedAtUtc == default
             || (evidenceType == "OBSERVATION" && (string.IsNullOrWhiteSpace(category) || string.IsNullOrWhiteSpace(request.PathId)))
@@ -850,7 +846,7 @@ public sealed class WorkflowDataController(
             var data = JsonSerializer.Serialize(new
             {
                 evidence_id = evidenceId,
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 path_id = request.PathId,
                 category,
                 object_label = request.ObjectLabel,
@@ -871,7 +867,7 @@ public sealed class WorkflowDataController(
                 await patrolNotifications.PublishPatrolObservationAsync(new PatrolObservationNotification(
                     request.JobId, evidenceId, request.RuntimeId, category,
                     severity!, message!,
-                    request.ExecutionId, request.PathId, request.EndpointId, request.EndpointName,
+                    request.PathId, request.EndpointId, request.EndpointName,
                     observedAt.UtcDateTime), cancellationToken);
 
             return Ok(new
@@ -917,7 +913,7 @@ public sealed class WorkflowDataController(
     public IActionResult RecordSimulationPatrolCapture(PatrolSimulationCaptureRequest request)
     {
         if (request.JobId == Guid.Empty || request.EvidenceId == Guid.Empty || request.EndpointId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.PathId)
+            || string.IsNullOrWhiteSpace(request.PathId)
             || !IsActiveSimulation(request.JobId, "sim"))
             return BadRequest(new { message = "Invalid simulation patrol capture." });
         SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, new
@@ -927,7 +923,7 @@ public sealed class WorkflowDataController(
             endpoint_id = request.EndpointId,
             endpoint_name = request.EndpointName,
             path_id = request.PathId,
-            execution_id = request.ExecutionId,
+            job_id = request.JobId,
             capture_status = "SIMULATED",
             observed_at = DateTime.UtcNow
         });
@@ -1107,7 +1103,7 @@ public sealed class WorkflowDataController(
 
     private static bool IsActiveSimulation(Guid jobId, string runtimeId) =>
         string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-        && SimulationExecutionStore.TryGetExecution(jobId, out _, out var assignedRuntime)
+        && SimulationExecutionStore.TryGetRuntime(jobId, out var assignedRuntime)
         && string.Equals(assignedRuntime, "sim", StringComparison.OrdinalIgnoreCase);
 
     private static string ReadObservationCategory(JsonElement observation)
@@ -1133,7 +1129,6 @@ public sealed class PatrolEvidenceUploadUrlRequest
 {
     public Guid JobId { get; init; }
     public string RuntimeId { get; init; } = string.Empty;
-    public string ExecutionId { get; init; } = string.Empty;
     public Guid EvidenceId { get; init; }
     public string ContentType { get; init; } = "image/jpeg";
     public DateTimeOffset? ObservedAtUtc { get; init; }
@@ -1143,7 +1138,6 @@ public sealed class PatrolEvidenceRequest
 {
     public Guid JobId { get; init; }
     public string RuntimeId { get; init; } = string.Empty;
-    public string ExecutionId { get; init; } = string.Empty;
     public string? PathId { get; init; }
     public Guid EvidenceId { get; init; }
     public Guid ObservationId { get; init; }
@@ -1168,16 +1162,15 @@ public sealed class PatrolEvidenceRequest
 public sealed class PatrolSimulationCaptureRequest
 {
     public Guid JobId { get; init; }
-    public string ExecutionId { get; init; } = string.Empty;
     public string PathId { get; init; } = string.Empty;
     public Guid EvidenceId { get; init; }
     public Guid EndpointId { get; init; }
     public string? EndpointName { get; init; }
 }
 
-public sealed record InventoryVisualCheckRequest(Guid JobId, string RuntimeId, string ExecutionId,
+public sealed record InventoryVisualCheckRequest(Guid JobId, string RuntimeId,
     Guid ShelfId, string ShelfCode, string Status, string? Message);
 
-public sealed record InventoryEvidenceRequest(Guid JobId, string RuntimeId, string ExecutionId,
+public sealed record InventoryEvidenceRequest(Guid JobId, string RuntimeId,
     Guid ShelfId, string ShelfCode, Guid ObservationId, double Confidence, double TiltDegrees,
     DateTimeOffset ObservedAtUtc, string ImageBase64);

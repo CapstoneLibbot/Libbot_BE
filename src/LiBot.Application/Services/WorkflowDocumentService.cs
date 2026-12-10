@@ -325,7 +325,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
         var workflow = source.Workflow;
         var tasks = source.Tasks;
         var taskSteps = source.Steps;
-        var stepsByTask = taskSteps.GroupBy(item => item.WorkflowTaskId)
+        var stepsByTask = taskSteps.GroupBy(item => item.Id)
             .ToDictionary(group => group.Key, group => group.ToList());
 
         var exportedTasks = new List<RobotWorkflowTaskDocument>(tasks.Count);
