@@ -305,6 +305,7 @@ public sealed class PatrolActionsController(
         foreach (var observation in observations)
         {
             var category = ReadObservationCategory(observation);
+            var existingEvidenceId = OptionalGuid(observation, "evidence_id");
             var requestedSeverity = ReadString(observation, "severity")?.Trim().ToUpperInvariant();
             var severity = requestedSeverity is "LOW" or "MEDIUM" or "HIGH" or "CRITICAL"
                 ? requestedSeverity
@@ -312,6 +313,7 @@ public sealed class PatrolActionsController(
             var item = new
             {
                 event_id = Guid.NewGuid(),
+                evidence_id = existingEvidenceId,
                 job_id = request.JobId,
                 runtime_id = runtimeId,
                 execution_id = executionId,
@@ -322,6 +324,9 @@ public sealed class PatrolActionsController(
                 observed_at = DateTime.UtcNow
             };
             events.Add(item);
+            // Observations uploaded via /api/workflow-data/patrol/evidence already have a full PATROL_OBSERVATION row.
+            if (existingEvidenceId.HasValue && existingEvidenceId.Value != Guid.Empty)
+                continue;
             if (runtimeId == "sim")
             {
                 SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, item);
