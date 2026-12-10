@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy the stack to the Azure VM
+        description: Deploy the stack to the VM
         required: true
         default: true
         type: boolean
@@ -36,20 +36,20 @@ jobs:
         run: dotnet build LiBot.sln --configuration Release --no-restore
 
   deploy:
-    name: Deploy Docker Compose to Azure VM
+    name: Deploy Docker Compose to VM
     needs: verify
     if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true) }}
     runs-on: ubuntu-latest
     steps:
       - name: Check deployment configuration
         env:
-          AZURE_HOST: ${{ secrets.AZURE_HOST }}
-          AZURE_USER: ${{ secrets.AZURE_USER }}
-          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
-          AZURE_KNOWN_HOSTS: ${{ secrets.AZURE_KNOWN_HOSTS }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
         run: |
           missing=0
-          for name in AZURE_HOST AZURE_USER AZURE_SSH_KEY AZURE_KNOWN_HOSTS; do
+          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS; do
             if [ -z "${!name}" ]; then
               echo "Missing required GitHub secret: $name" >&2
               missing=1
@@ -59,24 +59,27 @@ jobs:
 
       - name: Install SSH configuration
         env:
-          AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
-          AZURE_KNOWN_HOSTS: ${{ secrets.AZURE_KNOWN_HOSTS }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
         run: |
           install -m 700 -d "$HOME/.ssh"
-          printf '%s\n' "$AZURE_SSH_KEY" > "$HOME/.ssh/azure_deploy"
-          chmod 600 "$HOME/.ssh/azure_deploy"
-          printf '%s\n' "$AZURE_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$VM_SSH_KEY" > "$HOME/.ssh/vm_deploy"
+          chmod 600 "$HOME/.ssh/vm_deploy"
+          printf '%s\n' "$VM_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
 
       - name: Pull and restart Docker Compose stack on VM
         env:
-          AZURE_HOST: ${{ secrets.AZURE_HOST }}
-          AZURE_USER: ${{ secrets.AZURE_USER }}
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
         run: |
-          ssh -i "$HOME/.ssh/azure_deploy" \
+          SSH_PORT="${VM_SSH_PORT:-24700}"
+          ssh -i "$HOME/.ssh/vm_deploy" \
+            -p "$SSH_PORT" \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
-            "$AZURE_USER@$AZURE_HOST" '
+            "$VM_USER@$VM_HOST" '
               set -euo pipefail
               cd ~/Libbot_BE
               git fetch origin
