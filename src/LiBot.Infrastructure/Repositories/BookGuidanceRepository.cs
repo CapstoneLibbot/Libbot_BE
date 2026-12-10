@@ -121,7 +121,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
 
         var locationsByCopyId = await (
             from copy in db.BookItems.AsNoTracking()
-            join level in db.ShelfLevels.AsNoTracking() on copy.ExpectedShelfLevelId equals level.Id
+            join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
             join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
             join floor in db.Floors.AsNoTracking() on aisle.FloorId equals floor.Id
@@ -167,7 +167,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
 
         var copy = await (
             from item in db.BookItems.AsNoTracking()
-            join level in db.ShelfLevels.AsNoTracking() on item.ExpectedShelfLevelId equals level.Id into levels
+            join level in db.ShelfLevels.AsNoTracking() on item.CurrentShelfLevelId equals level.Id into levels
             from level in levels.DefaultIfEmpty()
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
             from shelf in shelves.DefaultIfEmpty()
