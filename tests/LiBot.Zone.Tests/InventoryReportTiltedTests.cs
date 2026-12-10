@@ -19,7 +19,7 @@ public class InventoryReportTiltedTests
 
     [Theory]
     [InlineData("{\"scopeComplete\":true}", InventoryReportStatus.Complete)]
-    [InlineData("{\"scopeComplete\":false}", InventoryReportStatus.Incomplete)]
+    [InlineData("{\"scopeComplete\":false}", InventoryReportStatus.PartiallyCompleted)]
     public void CapturesScopeCompletionStatus(string data, InventoryReportStatus expected)
     {
         var report = new InventoryReport(Guid.NewGuid(), "{}", 1, 0, 0, 0, 0, data);
@@ -31,7 +31,7 @@ public class InventoryReportTiltedTests
     [InlineData("Pending", InventoryReportStatus.Process)]
     [InlineData("Running", InventoryReportStatus.Process)]
     [InlineData("Failed", InventoryReportStatus.Fail)]
-    [InlineData("Cancelled", InventoryReportStatus.Incomplete)]
+    [InlineData("Cancelled", InventoryReportStatus.PartiallyCompleted)]
     public void TracksJobLifecycle(string status, InventoryReportStatus expected)
     {
         var report = new InventoryReport(Guid.NewGuid(), "{}", 1, 0, 0, 0, 0, "{}");

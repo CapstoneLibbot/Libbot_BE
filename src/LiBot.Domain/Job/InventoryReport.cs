@@ -55,7 +55,7 @@ public class InventoryReport : Entity
         if (jobStatus.Equals("Failed", StringComparison.OrdinalIgnoreCase))
             Status = InventoryReportStatus.Fail;
         else if (jobStatus.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
-            Status = InventoryReportStatus.Incomplete;
+            Status = InventoryReportStatus.PartiallyCompleted;
         else if (jobStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase))
         {
             Status = InventoryReportStatus.Complete;
@@ -66,9 +66,9 @@ public class InventoryReport : Entity
                 if (document.RootElement.ValueKind == JsonValueKind.Object
                     && document.RootElement.TryGetProperty("scopeComplete", out var complete)
                     && complete.ValueKind == JsonValueKind.False)
-                    Status = InventoryReportStatus.Incomplete;
+                    Status = InventoryReportStatus.PartiallyCompleted;
             }
-            catch (JsonException) { Status = InventoryReportStatus.Incomplete; }
+            catch (JsonException) { Status = InventoryReportStatus.PartiallyCompleted; }
         }
         else if (jobStatus.Equals("Running", StringComparison.OrdinalIgnoreCase)
                  || jobStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))

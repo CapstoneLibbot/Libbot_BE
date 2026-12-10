@@ -5,5 +5,5 @@ public enum InventoryReportStatus
     Process = 1,
     Complete = 2,
     Fail = 3,
-    Incomplete = 4
+    PartiallyCompleted = 4
 }
