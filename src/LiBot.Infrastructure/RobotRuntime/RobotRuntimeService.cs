@@ -3,8 +3,10 @@ using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
+using LiBot.Domain.Library;
 using LiBot.Infrastructure.Robot;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -19,16 +21,19 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     private readonly IRobotRuntimeEventPublisher _eventPublisher;
     private readonly IRobotCommandClient _robotCommands;
     private readonly ILogger<RobotRuntimeService> _logger;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
     public RobotRuntimeService(
         IConfiguration configuration,
         IRobotRuntimeEventPublisher eventPublisher,
         IRobotCommandClient robotCommands,
-        ILogger<RobotRuntimeService> logger)
+        ILogger<RobotRuntimeService> logger,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _eventPublisher = eventPublisher;
         _robotCommands = robotCommands;
         _logger = logger;
+        _scopeFactory = scopeFactory;
         _runtimes = new ConcurrentDictionary<string, RuntimeState>(
             StringComparer.OrdinalIgnoreCase);
 
@@ -155,6 +160,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         CancellationToken cancellationToken)
     {
         if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return false;
+        bool shouldAutoBootstrap = false;
         lock (runtime.SyncRoot)
         {
             runtime.Telemetry = telemetry with
@@ -165,7 +171,19 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             runtime.LastTelemetryAt = DateTimeOffset.UtcNow;
             runtime.MappingActive = telemetry.MappingActive;
             runtime.NavigationActive = telemetry.NavigationActive;
+            if (string.Equals(runtime.Endpoint.Id, "real", StringComparison.OrdinalIgnoreCase)
+                && !telemetry.NavigationActive
+                && !telemetry.MappingActive
+                && !runtime.AutoBootstrapped
+                && _scopeFactory is not null)
+            {
+                runtime.AutoBootstrapped = true;
+                shouldAutoBootstrap = true;
+            }
         }
+
+        if (shouldAutoBootstrap)
+            _ = Task.Run(() => TryAutoBootstrapNavigationAsync(runtime.Endpoint.Id));
 
         var snapshot = ToResponse(runtime);
         await _eventPublisher.PublishTelemetryUpdatedAsync(runtime.Endpoint.Id, snapshot, telemetry, cancellationToken);
@@ -521,6 +539,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                     {
                         runtime.ArmLeaseId = null;
                         runtime.ArmExpiresAt = null;
+                        runtime.AutoBootstrapped = false;
                     }
                 }
                 if (changed)
@@ -549,11 +568,21 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             error = "Robot telemetry is offline or stale.";
             return false;
         }
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
-            && (!response.Armed || !string.Equals(runtime.ArmLeaseId, leaseId, StringComparison.Ordinal)))
+        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
         {
-            error = "The real robot is not armed with a valid lease.";
-            return false;
+            if (!string.IsNullOrWhiteSpace(leaseId))
+            {
+                if (!response.Armed || !string.Equals(runtime.ArmLeaseId, leaseId, StringComparison.Ordinal))
+                {
+                    error = "The real robot is not armed with a valid lease.";
+                    return false;
+                }
+            }
+            else if (!response.Armed && Arm(runtimeId) is null)
+            {
+                error = "Robot telemetry is offline or stale.";
+                return false;
+            }
         }
         if (requireLocalized
             && !string.Equals(runtime.Telemetry?.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
@@ -650,6 +679,63 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         public OccupancyGridDto? Map { get; set; }
         public bool MappingActive { get; set; }
         public bool NavigationActive { get; set; }
+        public bool AutoBootstrapped { get; set; }
+    }
+
+    private async Task TryAutoBootstrapNavigationAsync(string runtimeId)
+    {
+        if (_scopeFactory is null) return;
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var maps = scope.ServiceProvider.GetService<ILibraryMapService>();
+            var zones = scope.ServiceProvider.GetService<ILibraryResourceService<Zone, ZoneDto>>();
+            if (maps is null || zones is null) return;
+
+            var allMaps = await maps.GetAllAsync(CancellationToken.None);
+            var orderedMaps = allMaps
+                .OrderByDescending(m => string.Equals(m.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(m => m.Version)
+                .ToList();
+
+            (Guid Id, string Name, string Path)? selected = null;
+            foreach (var map in orderedMaps)
+            {
+                var path = await maps.GetRobotMapPathAsync(map.Id, CancellationToken.None);
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    selected = (map.Id, map.Name, path);
+                    break;
+                }
+            }
+
+            if (selected is null && orderedMaps.Count > 0)
+            {
+                var fallback = orderedMaps[0];
+                selected = (fallback.Id, fallback.Name, $"/ros2_ws/maps/backend_{fallback.Id:N}.yaml");
+            }
+            if (selected is null)
+            {
+                _logger.LogInformation("Auto-bootstrap skipped on '{RuntimeId}': no maps in database.", runtimeId);
+                return;
+            }
+
+            var activeZones = (await zones.GetAllAsync(CancellationToken.None))
+                .Where(z => z.MapId == selected.Value.Id && z.IsActive)
+                .Select(z => new NavigationZonePolicy(z.ZoneType, z.MinX, z.MinY, z.MaxX, z.MaxY, z.MaxSpeed))
+                .ToList();
+
+            var result = await StartNavigationModeAsync(
+                runtimeId, selected.Value.Id, selected.Value.Path, activeZones, leaseId: null, CancellationToken.None);
+            if (result.Success)
+                _logger.LogInformation("Auto-bootstrapped navigation on '{RuntimeId}' with map '{MapName}'.", runtimeId, selected.Value.Name);
+            else
+                _logger.LogWarning("Auto-bootstrap navigation skipped on '{RuntimeId}': {Error}", runtimeId, result.Error);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-bootstrap navigation failed on '{RuntimeId}'.", runtimeId);
+        }
     }
 
     private sealed class RuntimeEndpoint

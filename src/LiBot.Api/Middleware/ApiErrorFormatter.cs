@@ -46,6 +46,12 @@ public static class ApiErrorFormatter
             return "Dữ liệu yêu cầu không hợp lệ.";
         if (normalized.Contains("already") || normalized.Contains("conflict") || normalized.Contains("cannot be"))
             return "Yêu cầu xung đột với trạng thái hiện tại của dữ liệu.";
+        if (normalized.Contains("zone policy") || normalized.Contains("zone configuration"))
+            return "Robot chưa xác nhận áp dụng đầy đủ vùng cấm/tốc độ (Navigation Zones).";
+        if (normalized.Contains("not localized") || normalized.Contains("must be localized"))
+            return "Robot chưa định vị xong trên bản đồ (AMCL).";
+        if (normalized.Contains("not armed") || normalized.Contains("valid lease"))
+            return "Robot chưa được cấp quyền điều khiển.";
         if (normalized.Contains("timed out") || normalized.Contains("timeout"))
             return "Yêu cầu đã hết thời gian chờ.";
         if (normalized.Contains("not configured") || normalized.Contains("configuration"))
