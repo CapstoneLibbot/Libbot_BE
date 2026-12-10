@@ -14,7 +14,7 @@ namespace LiBot.Infrastructure.RobotRuntime;
 
 public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeService
 {
-    private static readonly TimeSpan TelemetryFreshness = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan TelemetryFreshness = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ArmDuration = TimeSpan.FromMinutes(5);
     private const int MaxFirmwareWheelSpeedMmS = 1000;
     private readonly ConcurrentDictionary<string, RuntimeState> _runtimes;
