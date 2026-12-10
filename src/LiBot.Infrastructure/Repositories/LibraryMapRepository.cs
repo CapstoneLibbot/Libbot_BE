@@ -20,9 +20,9 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
         var rows = await db.Maps.AsNoTracking()
             .Where(map => EF.Functions.Like(map.MapData, "%occupancy-grid-v1%"))
             .OrderByDescending(map => map.Version)
-            .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version })
+            .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version, map.Status })
             .ToListAsync(cancellationToken);
-        return rows.Select(row => new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version)).ToList();
+        return rows.Select(row => new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version, row.Status.ToString())).ToList();
     }
 
     public async Task<SavedRobotMapResponse?> GetLatestRobotMapSummaryAsync(CancellationToken cancellationToken)
@@ -30,9 +30,9 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
         var row = await db.Maps.AsNoTracking()
             .Where(map => EF.Functions.Like(map.MapData, "%occupancy-grid-v1%"))
             .OrderByDescending(map => map.Version)
-            .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version })
+            .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version, map.Status })
             .FirstOrDefaultAsync(cancellationToken);
-        return row is null ? null : new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version);
+        return row is null ? null : new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version, row.Status.ToString());
     }
 
     public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken) =>
