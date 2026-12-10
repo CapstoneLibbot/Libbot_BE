@@ -15,4 +15,7 @@ public interface IWorkflowReportsRepository
 
     Task<PatrolReportDetailResponse?> GetPatrolReportAsync(
         Guid reportId, CancellationToken cancellationToken);
+
+    Task<bool?> ResolvePatrolObservationAsync(
+        Guid reportId, Guid evidenceId, string resolutionStatus, CancellationToken cancellationToken);
 }

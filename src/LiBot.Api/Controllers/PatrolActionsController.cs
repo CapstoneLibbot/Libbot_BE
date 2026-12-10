@@ -25,6 +25,7 @@ public sealed class PatrolActionsController(
     {
         "PATROL_SCOPE",
         "BUILD_PATROL_COVERAGE_PLAN",
+        "CAPTURE_PATROL_ENDPOINT",
         "CLASSIFY_PATROL_OBSERVATIONS",
         "UPDATE_PATH_COVERAGE",
         "GENERATE_PATROL_REPORT"
@@ -113,11 +114,43 @@ public sealed class PatrolActionsController(
     {
         "PATROL_SCOPE" => await ResolveScopeAsync(request, runtimeId, cancellationToken),
         "BUILD_PATROL_COVERAGE_PLAN" => await BuildCoveragePlanAsync(request, runtimeId, cancellationToken),
+        "CAPTURE_PATROL_ENDPOINT" => await CaptureEndpointAsync(request, runtimeId, cancellationToken),
         "CLASSIFY_PATROL_OBSERVATIONS" => await ClassifyObservationsAsync(request, runtimeId, cancellationToken),
         "UPDATE_PATH_COVERAGE" => await UpdateCoverageAsync(request, runtimeId, cancellationToken),
         "GENERATE_PATROL_REPORT" => await GenerateReportAsync(request, runtimeId, cancellationToken),
         _ => throw new PatrolActionException(StatusCodes.Status400BadRequest, "Unsupported patrol action.")
     };
+
+    private async Task<ActionResult> CaptureEndpointAsync(
+        PatrolActionRequest request, string runtimeId, CancellationToken cancellationToken)
+    {
+        var payload = request.Payload;
+        var endpointId = OptionalGuid(payload, "endpoint_id");
+        var endpointName = ReadString(payload, "endpoint_name");
+        var pathId = ReadString(payload, "path_id");
+        var moveStatus = ReadString(payload, "move_status") ?? "COMPLETED";
+        var captureRecord = JsonSerializer.Serialize(new
+        {
+            execution_id = ReadString(payload, "execution_id"),
+            path_id = pathId,
+            endpoint_id = endpointId,
+            endpoint_name = endpointName,
+            move_status = moveStatus,
+            captured_at_utc = DateTime.UtcNow,
+            capture = TryGet(payload, "capture", out var captureInfo) ? captureInfo : default
+        });
+        if (runtimeId != "sim")
+            await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_ENDPOINT_CAPTURE", captureRecord, cancellationToken);
+
+        return new ActionResult(new
+        {
+            captured = true,
+            endpoint_id = endpointId,
+            endpoint_name = endpointName,
+            path_id = pathId,
+            move_status = moveStatus
+        }, 1);
+    }
 
     private async Task<ActionResult> ResolveScopeAsync(
         PatrolActionRequest request, string runtimeId, CancellationToken cancellationToken)
@@ -272,6 +305,10 @@ public sealed class PatrolActionsController(
         foreach (var observation in observations)
         {
             var category = ReadObservationCategory(observation);
+            var requestedSeverity = ReadString(observation, "severity")?.Trim().ToUpperInvariant();
+            var severity = requestedSeverity is "LOW" or "MEDIUM" or "HIGH" or "CRITICAL"
+                ? requestedSeverity
+                : category is "FALLEN_BOOK" or "OBSTACLE_BLOCKING" or "OBSTACLE" ? "HIGH" : "MEDIUM";
             var item = new
             {
                 event_id = Guid.NewGuid(),
@@ -280,7 +317,7 @@ public sealed class PatrolActionsController(
                 execution_id = executionId,
                 path_id = pathId,
                 category,
-                severity = category == "FALLEN_BOOK" || category == "OBSTACLE" ? "HIGH" : "MEDIUM",
+                severity,
                 observation,
                 observed_at = DateTime.UtcNow
             };
@@ -327,6 +364,8 @@ public sealed class PatrolActionsController(
         var actualDistance = OptionalFiniteNumber(request.Payload, "actual_distance_m") ?? 0d;
         if (actualDistance < 0)
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "actual_distance_m cannot be negative.");
+        var durationSec = OptionalFiniteNumber(request.Payload, "duration_sec");
+        var avoidedObstaclesCount = Math.Max(0, ReadInt(request.Payload, "avoided_obstacles_count") ?? 0);
         var remaining = TryGet(request.Payload, "remaining_paths", out var remainingValue) && remainingValue.ValueKind == JsonValueKind.Array
             ? remainingValue.EnumerateArray().Select(item => item.Clone()).ToArray()
             : Array.Empty<JsonElement>();
@@ -352,6 +391,8 @@ public sealed class PatrolActionsController(
             to_endpoint_name = toEndpointName,
             status,
             actual_distance_m = actualDistance,
+            duration_sec = durationSec,
+            avoided_obstacles_count = avoidedObstaclesCount,
             failure_message = status == "SKIPPED" ? ReadString(request.Payload, "move_message") : null,
             covered_at = coveredAt,
             planned_path_count = planned
@@ -381,6 +422,8 @@ public sealed class PatrolActionsController(
                 total_paths = planned,
                 coverage_percent = Math.Min(100d, 100d * covered / planned),
                 actual_distance_m = actualDistance,
+                duration_sec = durationSec,
+                avoided_obstacles_count = avoidedObstaclesCount,
                 covered_at = coveredAt
             },
             remaining_paths = remaining,
@@ -446,31 +489,127 @@ public sealed class PatrolActionsController(
                 evidence_id = ReadString(item, "evidence_id"),
                 object_key = ReadString(item, "object_key"),
                 category = ReadString(item, "category"),
-                observed_at = ReadString(item, "observed_at") ?? ReadString(item, "observed_at_utc")
+                observed_at_utc = ReadString(item, "observed_at") ?? ReadString(item, "observed_at_utc")
             })
             .Where(item => !string.IsNullOrWhiteSpace(item.evidence_id) && !string.IsNullOrWhiteSpace(item.object_key))
             .DistinctBy(item => item.evidence_id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var observations = observationData.Select(item => new
+        var observations = observationData.Select(item =>
         {
-            evidence_id = ReadString(item, "evidence_id"),
-            object_key = ReadString(item, "object_key"),
-            category = ReadString(item, "category"),
-            object_label = ReadString(item, "object_label"),
-            confidence = OptionalFiniteNumber(item, "confidence"),
-            sensor_sources = TryGet(item, "sensor_sources", out var sources) ? sources.Clone() : (JsonElement?)null,
-            robot_pose = TryGet(item, "robot_pose", out var pose) ? pose.Clone() : (JsonElement?)null,
-            classification_error = ReadString(item, "classification_error"),
-            upload_status = ReadString(item, "upload_status"),
-            observed_at = ReadString(item, "observed_at") ?? ReadString(item, "observed_at_utc")
+            var category = ReadObservationCategory(item);
+            var severity = ReadString(item, "severity")?.Trim().ToUpperInvariant();
+            if (severity is not ("LOW" or "MEDIUM" or "HIGH" or "CRITICAL"))
+                severity = category is "FALLEN_BOOK" or "OBSTACLE_BLOCKING" or "OBSTACLE" ? "HIGH" : "MEDIUM";
+            return new
+            {
+                evidence_id = ReadString(item, "evidence_id"),
+                object_key = ReadString(item, "object_key"),
+                upload_status = ReadString(item, "upload_status") ?? "UPLOADED",
+                category,
+                severity,
+                path_id = ReadString(item, "path_id"),
+                nearest_endpoint_name = ReadString(item, "endpoint_name") ?? ReadString(item, "nearest_endpoint_name"),
+                robot_pose = TryGet(item, "robot_pose", out var pose) ? pose.Clone() : (JsonElement?)null,
+                object_pose = TryGet(item, "object_pose", out var objPose) ? objPose.Clone() : (JsonElement?)null,
+                object_label = ReadString(item, "object_label"),
+                confidence = OptionalFiniteNumber(item, "confidence"),
+                qr_code = ReadString(item, "qr_code"),
+                sensor_sources = TryGet(item, "sensor_sources", out var sources) ? sources.Clone() : (JsonElement?)null,
+                message = ReadString(item, "message"),
+                resolution_status = ReadString(item, "resolution_status") ?? "OPEN",
+                classification_error = ReadString(item, "classification_error"),
+                observed_at_utc = ReadString(item, "observed_at") ?? ReadString(item, "observed_at_utc")
+            };
         }).ToArray();
-        var reportData = JsonSerializer.Serialize(new { images, observations });
+        var paths = coverageData.Select(item => new
+        {
+            path_id = ReadString(item, "path_id"),
+            from_endpoint_id = OptionalGuid(item, "from_endpoint_id"),
+            from_endpoint_name = ReadString(item, "from_endpoint_name"),
+            to_endpoint_id = OptionalGuid(item, "to_endpoint_id"),
+            to_endpoint_name = ReadString(item, "to_endpoint_name"),
+            status = ReadString(item, "status"),
+            duration_sec = OptionalFiniteNumber(item, "duration_sec"),
+            actual_distance_m = OptionalFiniteNumber(item, "actual_distance_m") ?? 0d,
+            avoided_obstacles_count = ReadInt(item, "avoided_obstacles_count") ?? 0,
+            failure_message = ReadString(item, "failure_message"),
+            covered_at_utc = ReadString(item, "covered_at")
+        }).ToArray();
+
+        var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
+        var mapId = OptionalGuid(request.Payload, "map_id");
+        var map = mapId.HasValue ? await dataService.GetMapAsync(mapId.Value, cancellationToken) : null;
+        var startedAtUtc = job?.StartedAtUtc;
+        var totalDurationSec = OptionalFiniteNumber(request.Payload, "duration_sec")
+            ?? (startedAtUtc.HasValue ? Math.Max(0d, (completedAt - startedAtUtc.Value).TotalSeconds) : paths.Sum(p => p.duration_sec ?? 0d));
+        var totalDistanceM = Math.Round(paths.Sum(p => p.actual_distance_m), 3);
+        var fallenCount = observations.Count(o => o.category == "FALLEN_BOOK");
+        var avoidedCount = Math.Max(observations.Count(o => o.category == "OBSTACLE_AVOIDED"), paths.Sum(p => p.avoided_obstacles_count));
+        var blockingCount = observations.Count(o => o.category is "OBSTACLE_BLOCKING" or "OBSTACLE");
+        var leaningCount = observations.Count(o => o.category == "LEANING_BOOK");
+        var otherCount = observations.Count(o => o.category is not ("FALLEN_BOOK" or "OBSTACLE_AVOIDED" or "OBSTACLE_BLOCKING" or "OBSTACLE" or "LEANING_BOOK"));
+        var failedUploadsCount = observations.Count(o => string.Equals(o.upload_status, "FAILED", StringComparison.OrdinalIgnoreCase))
+            + (ReadInt(request.Payload, "failed_uploads_count") ?? 0);
+
+        var summary = new
+        {
+            job_id = request.JobId,
+            execution_id = executionId,
+            runtime_id = runtimeId,
+            map_id = mapId,
+            map_name = map?.Name,
+            status = reportStatus,
+            started_at_utc = startedAtUtc,
+            completed_at_utc = completedAt,
+            duration_sec = Math.Round(totalDurationSec, 2),
+            planned_endpoints = plannedEndpointCount,
+            visited_endpoints = visitedEndpointCount,
+            skipped_endpoints = skippedEndpointCount,
+            planned_paths = totalPaths,
+            covered_paths = coveredCount,
+            coverage_percent = Math.Round(coveragePercent, 2),
+            total_distance_m = totalDistanceM,
+            battery_start_pct = OptionalFiniteNumber(request.Payload, "battery_start_pct"),
+            battery_end_pct = OptionalFiniteNumber(request.Payload, "battery_end_pct"),
+            anomaly_counts = new
+            {
+                fallen_books = fallenCount,
+                obstacles_avoided = avoidedCount,
+                obstacles_blocking = blockingCount,
+                leaning_books = leaningCount,
+                other_warnings = otherCount
+            },
+            total_evidence_images = images.Length
+        };
+        var diagnostics = new
+        {
+            failed_uploads_count = failedUploadsCount
+        };
+        var reportData = JsonSerializer.Serialize(new
+        {
+            schema_version = "2.0",
+            summary,
+            paths,
+            observations,
+            images,
+            diagnostics
+        });
 
         Guid reportId;
         if (runtimeId == "sim")
         {
             reportId = Guid.NewGuid();
-            var simulationReport = new { report_id = reportId, status = reportStatus, images, observations };
+            var simulationReport = new
+            {
+                report_id = reportId,
+                status = reportStatus,
+                schema_version = "2.0",
+                summary,
+                paths,
+                observations,
+                images,
+                diagnostics
+            };
             SimulationWorkflowDataStore.SetPatrolReport(request.JobId, simulationReport);
             await PublishReportNotificationAsync(new PatrolCompletedNotification(
                 request.JobId, reportId, "SIMULATION_PATROL", runtimeId, observationData.Length,
@@ -481,7 +620,17 @@ public sealed class PatrolActionsController(
 
         reportId = await dataService.SavePatrolReportAsync(request.JobId,
             new PatrolReportWriteData(reportStatus, reportData), cancellationToken);
-        var result = new { report_id = reportId, status = reportStatus, images, observations };
+        var result = new
+        {
+            report_id = reportId,
+            status = reportStatus,
+            schema_version = "2.0",
+            summary,
+            paths,
+            observations,
+            images,
+            diagnostics
+        };
         await PublishReportNotificationAsync(new PatrolCompletedNotification(
             request.JobId, reportId, "PATROL", runtimeId, observationData.Length,
             0, 0, 0, completedAt, reportStatus, plannedEndpointCount, visitedEndpointCount, skippedEndpointCount,
@@ -579,7 +728,10 @@ public sealed class PatrolActionsController(
         return normalized switch
         {
             "FALLEN_BOOK" or "BOOK_FALLEN" => "FALLEN_BOOK",
+            "OBSTACLE_AVOIDED" => "OBSTACLE_AVOIDED",
+            "OBSTACLE_BLOCKING" => "OBSTACLE_BLOCKING",
             "OBSTACLE" or "UNKNOWN_OBSTACLE" => "OBSTACLE",
+            "LEANING_BOOK" or "LEANING_BOOK_PRESENT" => "LEANING_BOOK",
             "WARNING" => "WARNING",
             _ => "OTHER_WARNING"
         };

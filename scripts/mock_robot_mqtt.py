@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 import paho.mqtt.client as mqtt
 
 ROOT_TOPIC = "libot/v1"
-STEP_TYPES = ["DISPLAY", "EVALUATE", "MOVE", "NOTIFY", "PROCESS_DATA", "SCAN", "WAIT"]
+STEP_TYPES = ["CAPTURE_IMAGE", "DISPLAY", "EVALUATE", "MOVE", "NOTIFY", "PROCESS_DATA", "SCAN", "WAIT"]
 
 
 def utc_now_iso(offset_sec: float = 0.0) -> str:
@@ -417,7 +417,7 @@ class MockRobotMqtt:
                     "expectedEventType": None,
                     "allowedValues": [],
                     "expectedBookId": ex.get("book_id"),
-                    "last_result": {"status": "ok"},
+                    "last_result": ex.get("last_result") or {"status": "ok"},
                     "last_error": None,
                 }
             return {"status": "ok", "execution_id": exec_id, "execution": snapshot}
@@ -508,23 +508,63 @@ class MockRobotMqtt:
             final_status = "SUCCEEDED"
             error_msg = None
 
-            for idx, step in enumerate(steps):
+            step_index_by_id = {
+                str(s.get("id") or f"step-{i + 1}"): i
+                for i, s in enumerate(steps)
+            }
+            idx = 0
+            visited = 0
+            while 0 <= idx < len(steps) and visited < max(len(steps) * 3, 20):
+                step = steps[idx]
+                visited += 1
                 with self._lock:
                     if self._executions[execution_id]["cancelled"]:
                         final_status = "CANCELLED"
                         break
                 step_type = str(step.get("type", "UNKNOWN")).upper()
-                step_id = step.get("id") or f"step-{idx + 1}"
-                step_name = step.get("name") or step_type
+                step_id = str(step.get("id") or f"step-{idx + 1}")
+                step_name = str(step.get("name") or step_type)
+                params = step.get("params") if isinstance(step.get("params"), dict) else step
                 step_run_id = uuid.uuid4().hex
 
                 self._log(f"  [Workflow {execution_id[:8]}] Step {idx + 1}/{len(steps)}: {step_type} ({step_name})")
+                step_result: Dict[str, Any] = {"status": "ok"}
+                if step_type == "NOTIFY":
+                    channel = str(params.get("channel") or "SPEAKER_TTS").upper()
+                    raw_msg = str(params.get("content") or params.get("message") or "Đã đến nơi.")
+                    title = str(initial_ctx.get("book_title") or initial_ctx.get("query") or "")
+                    if title and "${" in raw_msg:
+                        raw_msg = f"Đã đến vị trí hướng dẫn: {title}."
+                    step_result = {
+                        "status": "notified",
+                        "type": "NOTIFY",
+                        "channel": channel,
+                        "message": raw_msg,
+                    }
+                    self._log(f"  [NOTIFY:{channel}] {raw_msg}")
+                elif step_type == "CAPTURE_IMAGE":
+                    step_result = {
+                        "status": "captured",
+                        "type": "CAPTURE_IMAGE",
+                        "captured_at": utc_now_iso(),
+                        "delivery": "simulated",
+                    }
+                elif step_type == "END":
+                    wf_status = str(params.get("result_status") or params.get("status") or "SUCCEEDED").upper()
+                    step_result = {
+                        "status": "ended" if wf_status == "SUCCEEDED" else "failed",
+                        "type": "END",
+                        "workflow_status": wf_status,
+                        "message": params.get("message"),
+                    }
+
                 with self._lock:
                     ex_state = self._executions[execution_id]
                     ex_state["status"] = "running"
                     ex_state["current_step"] = step_id
                     ex_state["current_step_name"] = step_name
                     ex_state["current_step_type"] = step_type
+                    ex_state["last_result"] = step_result
                 self._emit_job_state(
                     job_id,
                     execution_id,
@@ -534,6 +574,7 @@ class MockRobotMqtt:
                     step_run_id=step_run_id,
                     step_name=step_name,
                     step_type=step_type,
+                    result=step_result,
                 )
 
                 with self._lock:
@@ -553,7 +594,7 @@ class MockRobotMqtt:
                             break
 
                 if step_type == "MOVE":
-                    target = step.get("target") or {}
+                    target = params.get("target") or {}
                     with self._lock:
                         self.navigation_state = "NAVIGATING"
                         if isinstance(target, dict) and "x" in target and "y" in target:
@@ -564,13 +605,43 @@ class MockRobotMqtt:
                     with self._lock:
                         self.navigation_state = "IDLE"
                 elif step_type == "WAIT":
-                    # Short simulated wait; can be woken early by submit_workflow_input
                     ev = threading.Event()
                     with self._lock:
                         self._executions[execution_id]["wait_event"] = ev
-                    ev.wait(timeout=float(min(step.get("timeout_sec", 1.5), 2.0)))
+                    wait_sec = float(params.get("seconds", params.get("duration_sec", params.get("timeout_sec", 1.5))) or 1.5)
+                    ev.wait(timeout=min(max(wait_sec, 0.2), 30.0))
                 else:
                     time.sleep(0.5)
+
+                with self._lock:
+                    if self._executions[execution_id]["cancelled"]:
+                        final_status = "CANCELLED"
+                        break
+
+                self._emit_job_state(
+                    job_id,
+                    execution_id,
+                    "STEP_COMPLETED",
+                    initial_ctx.get("book_id"),
+                    step_id=step_id,
+                    step_run_id=step_run_id,
+                    step_name=step_name,
+                    step_type=step_type,
+                    result=step_result,
+                )
+
+                if step_type == "END":
+                    if step_result.get("workflow_status") != "SUCCEEDED":
+                        final_status = str(step_result.get("workflow_status") or "FAILED")
+                        error_msg = str(step_result.get("message") or "Workflow ended with failure.")
+                    break
+
+                transitions = step.get("transitions") if isinstance(step.get("transitions"), dict) else {}
+                next_id = transitions.get("on_success")
+                if isinstance(next_id, str) and next_id in step_index_by_id:
+                    idx = step_index_by_id[next_id]
+                else:
+                    idx += 1
 
             if is_auto_charge and final_status == "SUCCEEDED":
                 self.set_battery(100.0)
@@ -603,6 +674,7 @@ class MockRobotMqtt:
         step_run_id: Optional[str] = None,
         step_name: Optional[str] = None,
         step_type: Optional[str] = None,
+        result: Optional[Dict[str, Any]] = None,
     ) -> None:
         if not job_id:
             return
@@ -618,7 +690,7 @@ class MockRobotMqtt:
             "expectedEventType": None,
             "allowedValues": [],
             "expectedBookId": book_id,
-            "result": {"status": "ok"},
+            "result": result or {"status": "ok"},
             "error": None,
         }
         try:
@@ -922,7 +994,7 @@ def main() -> None:
     default_env = repo_dir / "docker" / ".env"
 
     parser = argparse.ArgumentParser(description="Mock LiBot Robot MQTT client for BE testing.")
-    parser.add_argument("--target", choices=["local", "vm"], default="local", help="Preset target: local (127.0.0.1) or vm (20.239.60.50).")
+    parser.add_argument("--target", choices=["local", "vm"], default="local", help="Preset target: local (127.0.0.1) or vm (103.72.96.219).")
     parser.add_argument("--env-file", default=str(default_env), help="Path to .env file for auto-loading MQTT credentials.")
     parser.add_argument("--runtime", default=os.getenv("LIBOT_RUNTIME_ID", "real"), choices=["real", "sim"])
     parser.add_argument("--host", default=None, help="MQTT broker host (overrides --target).")
@@ -943,7 +1015,7 @@ def main() -> None:
     runtime = args.runtime.strip().lower()
 
     if args.target == "vm":
-        default_host = dotenv.get("MOCK_VM_HOST") or "20.239.60.50"
+        default_host = dotenv.get("MOCK_VM_HOST") or "103.72.96.219"
         default_ca = repo_dir / ".mqtt" / "certs" / "vm-ca.crt"
     else:
         default_host = os.getenv("LIBOT_MQTT_HOST") or "127.0.0.1"

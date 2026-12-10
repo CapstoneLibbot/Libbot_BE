@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Infrastructure.Persistence;
@@ -126,6 +127,51 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             .FirstOrDefaultAsync(cancellationToken);
         return new PatrolReportDetailResponse(
             report.Id, report.JobId, jobName, report.Status, report.CreatedAtUtc, ReadJson(report.Data));
+    }
+
+    public async Task<bool?> ResolvePatrolObservationAsync(
+        Guid reportId, Guid evidenceId, string resolutionStatus, CancellationToken cancellationToken)
+    {
+        var report = await db.PatrolReports.FirstOrDefaultAsync(item => item.Id == reportId, cancellationToken);
+        if (report is null) return null;
+        if (string.IsNullOrWhiteSpace(report.Data)) return false;
+
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(report.Data);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        if (root is not JsonObject rootObj || rootObj["observations"] is not JsonArray observations)
+            return false;
+
+        var targetId = evidenceId.ToString("D");
+        JsonObject? matched = null;
+        foreach (var node in observations)
+        {
+            if (node is not JsonObject obj) continue;
+            var idStr = obj["evidence_id"]?.GetValue<string>();
+            if (Guid.TryParse(idStr, out var parsed) && parsed == evidenceId
+                || string.Equals(idStr, targetId, StringComparison.OrdinalIgnoreCase))
+            {
+                matched = obj;
+                break;
+            }
+        }
+
+        if (matched is null) return false;
+        matched["resolution_status"] = resolutionStatus;
+        matched["resolved_at_utc"] = string.Equals(resolutionStatus, "OPEN", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : DateTime.UtcNow.ToString("O");
+
+        report.UpdateData(rootObj.ToJsonString());
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     private static JsonElement? ReadJson(string? value)

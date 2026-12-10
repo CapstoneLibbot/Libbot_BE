@@ -22,4 +22,6 @@ public class PatrolReport : Entity
         Status = normalizedStatus;
         Data = data?.Trim();
     }
+
+    public void UpdateData(string? data) => Data = data?.Trim();
 }

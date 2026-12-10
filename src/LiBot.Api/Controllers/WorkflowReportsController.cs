@@ -55,4 +55,29 @@ public sealed class WorkflowReportsController(IWorkflowReportsRepository reports
         var report = await reports.GetPatrolReportAsync(reportId, cancellationToken);
         return report is null ? NotFound(new { message = "Patrol report not found." }) : Ok(report);
     }
+
+    [HttpPatch("patrol/{reportId:guid}/observations/{evidenceId:guid}/resolve")]
+    public async Task<IActionResult> ResolvePatrolObservation(
+        Guid reportId,
+        Guid evidenceId,
+        [FromBody] ResolvePatrolObservationRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (reportId == Guid.Empty || evidenceId == Guid.Empty)
+            return BadRequest(new { message = "Valid reportId and evidenceId are required." });
+
+        var status = request.ResolutionStatus?.Trim().ToUpperInvariant();
+        if (status is not ("OPEN" or "RESOLVED" or "IGNORED"))
+            return BadRequest(new { message = "resolutionStatus must be OPEN, RESOLVED, or IGNORED." });
+
+        var outcome = await reports.ResolvePatrolObservationAsync(reportId, evidenceId, status, cancellationToken);
+        if (outcome is null)
+            return NotFound(new { message = "Patrol report not found." });
+        if (!outcome.Value)
+            return NotFound(new { message = "Patrol observation not found in report." });
+
+        return Ok(new { reportId, evidenceId, resolutionStatus = status });
+    }
 }
+
+public sealed record ResolvePatrolObservationRequest(string ResolutionStatus);

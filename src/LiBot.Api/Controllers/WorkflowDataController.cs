@@ -852,12 +852,19 @@ public sealed class WorkflowDataController(
                 evidence_id = evidenceId,
                 execution_id = request.ExecutionId,
                 path_id = request.PathId,
+                endpoint_id = request.EndpointId,
+                endpoint_name = request.EndpointName,
                 category,
+                severity,
+                message,
                 object_label = request.ObjectLabel,
                 confidence = request.Confidence,
+                qr_code = string.IsNullOrWhiteSpace(request.QrCode) ? null : request.QrCode.Trim(),
                 sensor_sources = request.SensorSources,
                 robot_pose = request.RobotPose,
+                object_pose = request.ObjectPose,
                 classification_error = request.ClassificationError,
+                resolution_status = "OPEN",
                 observed_at = observedAt,
                 upload_status = uploadStatus,
                 failure_message = uploadStatus == "FAILED" ? message : null,
@@ -1086,7 +1093,8 @@ public sealed class WorkflowDataController(
 
     private static string DefaultPatrolSeverity(string? category) => category switch
     {
-        "OBSTACLE" or "FALLEN_BOOK" => "HIGH",
+        "FALLEN_BOOK" or "OBSTACLE_BLOCKING" or "OBSTACLE" => "HIGH",
+        "OBSTACLE_AVOIDED" or "LEANING_BOOK" => "MEDIUM",
         _ => "MEDIUM"
     };
 
@@ -1100,8 +1108,10 @@ public sealed class WorkflowDataController(
 
     private static string PatrolObservationMessage(string category) => category switch
     {
-        "OBSTACLE" => "Robot phát hiện vật cản trên lộ trình tuần tra.",
-        "FALLEN_BOOK" => "Robot phát hiện sách bị đổ.",
+        "OBSTACLE_AVOIDED" => "Robot phát hiện vật cản trên đường tuần tra (đã tự né).",
+        "OBSTACLE_BLOCKING" or "OBSTACLE" => "Robot phát hiện vật cản chắn lối trên lộ trình tuần tra.",
+        "FALLEN_BOOK" => "Robot phát hiện sách rớt trên sàn.",
+        "LEANING_BOOK" => "Robot phát hiện sách nghiêng trên kệ.",
         _ => "Robot phát hiện bất thường trong lượt tuần tra."
     };
 
@@ -1122,7 +1132,10 @@ public sealed class WorkflowDataController(
         return normalized switch
         {
             "FALLEN_BOOK" or "BOOK_FALLEN" => "FALLEN_BOOK",
+            "OBSTACLE_AVOIDED" => "OBSTACLE_AVOIDED",
+            "OBSTACLE_BLOCKING" => "OBSTACLE_BLOCKING",
             "OBSTACLE" or "UNKNOWN_OBSTACLE" => "OBSTACLE",
+            "LEANING_BOOK" or "LEANING_BOOK_PRESENT" => "LEANING_BOOK",
             "WARNING" => "WARNING",
             _ => "OTHER_WARNING"
         };
@@ -1156,6 +1169,8 @@ public sealed class PatrolEvidenceRequest
     public double? Confidence { get; init; }
     public string[]? SensorSources { get; init; }
     public JsonElement? RobotPose { get; init; }
+    public JsonElement? ObjectPose { get; init; }
+    public string? QrCode { get; init; }
     public string? ClassificationError { get; init; }
     public DateTimeOffset ObservedAtUtc { get; init; }
     public string? ObjectKey { get; init; }
