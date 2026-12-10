@@ -1,6 +1,7 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
@@ -94,7 +95,7 @@ public class MapController(
         try
         {
             var map = await maps.SaveRobotSnapshotAsync(request.Name, savedGrid, $"{fileStem}.yaml", cancellationToken);
-            return Ok(new { map.Id, map.Name, map.Width, map.Height, map.Version, data = new { format = "occupancy-grid-v1" } });
+            return Ok(new { map.Id, map.Name, map.Width, map.Height, map.Version, map.Status, data = new { format = "occupancy-grid-v1" } });
         }
         catch (Exception exception)
         {
@@ -165,27 +166,17 @@ public class MapController(
     public async Task<IActionResult> UpdateStatus(
         Guid id, StatusUpdateRequest request, CancellationToken cancellationToken)
     {
+        if (!Enum.TryParse<MapStatus>(request.Status, true, out var targetStatus) || !Enum.IsDefined(targetStatus))
+            return BadRequest(new { message = "Status must be Inactive, Active, or Archived." });
+
         var current = await maps.GetByIdAsync(id, cancellationToken);
         if (current is null) return NotFound(new { message = "Map was not found." });
         try
         {
-            if (string.Equals(request.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
-            {
-                var existingMaps = await maps.GetAllAsync(cancellationToken);
-                foreach (var other in existingMaps.Where(m =>
-                    m.Id != id && string.Equals(m.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)))
-                {
-                    await maps.UpdateAsync(other.Id,
-                        new MapWriteRequest(other.Name, other.Width, other.Height, other.Data,
-                            other.Version, other.FloorId, "Archived"),
-                        cancellationToken);
-                }
-            }
-
             var updated = await maps.UpdateAsync(id,
                 new MapWriteRequest(current.Name, current.Width, current.Height, current.Data,
-                    current.Version, current.FloorId, request.Status), cancellationToken);
-            if (updated is not null && string.Equals(request.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+                    current.Version, current.FloorId, targetStatus.ToString()), cancellationToken);
+            if (updated is not null && targetStatus == MapStatus.Active)
             {
                 var real = runtimes.Get("real");
                 if (real is { Connected: true, Stale: false })

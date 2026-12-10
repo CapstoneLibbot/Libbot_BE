@@ -45,7 +45,9 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
     {
         if (request.FloorId == Guid.Empty)
             throw new ArgumentException("floorId is required.", nameof(request));
-        var status = ParseStatus(request.Status);
+        var status = ParseStatus(request.Status, MapStatus.Inactive);
+        if (status == MapStatus.Active)
+            await ArchiveOtherActiveMapsAsync(excludeId: null, cancellationToken);
         var map = new LibraryMap(request.Name, request.Version ?? string.Empty, request.Width, request.Height,
             request.Data?.GetRawText() ?? "{}", request.FloorId, status);
         await repository.AddAsync(map, cancellationToken);
@@ -68,7 +70,7 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
         });
         var floorId = await repository.GetFirstFloorIdAsync(cancellationToken)
             ?? throw new InvalidOperationException("Create a floor before saving a robot map.");
-        var map = new LibraryMap(mapName, version, checked((int)grid.Width), checked((int)grid.Height), data, floorId);
+        var map = new LibraryMap(mapName, version, checked((int)grid.Width), checked((int)grid.Height), data, floorId, MapStatus.Inactive);
         await repository.AddAsync(map, cancellationToken);
         return ToResponse(map);
     }
@@ -91,10 +93,13 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
     {
         var map = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
         if (map is null) return null;
+        var nextStatus = request.Status is null ? map.Status : ParseStatus(request.Status, map.Status);
+        if (nextStatus == MapStatus.Active)
+            await ArchiveOtherActiveMapsAsync(excludeId: id, cancellationToken);
         map.Update(request.Name, request.Version ?? map.Version, request.Width, request.Height,
             request.Data?.GetRawText() ?? map.MapData,
             request.FloorId == Guid.Empty ? map.FloorId : request.FloorId,
-            request.Status is null ? map.Status : ParseStatus(request.Status));
+            nextStatus);
         await repository.SaveChangesAsync(cancellationToken);
         return ToResponse(map);
     }
@@ -127,10 +132,21 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
         catch (JsonException) { return null; }
     }
 
-    private static MapStatus ParseStatus(string? value)
+    private async Task ArchiveOtherActiveMapsAsync(Guid? excludeId, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(value)) return MapStatus.Active;
+        var all = await repository.GetAllAsync(occupancyMaps: false, cancellationToken);
+        foreach (var other in all.Where(m => m.Id != excludeId && m.Status == MapStatus.Active))
+        {
+            var tracked = await repository.GetByIdAsync(other.Id, tracking: true, cancellationToken);
+            if (tracked is not null)
+                tracked.Update(tracked.Name, tracked.Version, tracked.Width, tracked.Height, tracked.MapData, tracked.FloorId, MapStatus.Archived);
+        }
+    }
+
+    private static MapStatus ParseStatus(string? value, MapStatus fallback = MapStatus.Inactive)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
         if (Enum.TryParse<MapStatus>(value, true, out var status) && Enum.IsDefined(status)) return status;
-        throw new ArgumentException("status must be Active or Archived.", nameof(value));
+        throw new ArgumentException("status must be Inactive, Active, or Archived.", nameof(value));
     }
 }

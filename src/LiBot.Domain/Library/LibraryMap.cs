@@ -11,10 +11,10 @@ public class LibraryMap : Entity
     public int Width { get; private set; }
     public int Height { get; private set; }
     public string MapData { get; private set; }
-    public MapStatus Status { get; private set; } = MapStatus.Active;
+    public MapStatus Status { get; private set; } = MapStatus.Inactive;
 
     public LibraryMap(string name, string version, int width, int height, string mapData,
-        Guid floorId, MapStatus status = MapStatus.Active)
+        Guid floorId, MapStatus status = MapStatus.Inactive)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Map name is required.", nameof(name));
@@ -36,7 +36,7 @@ public class LibraryMap : Entity
     }
 
     public void Update(string name, string version, int width, int height, string mapData,
-        Guid floorId, MapStatus status = MapStatus.Active)
+        Guid floorId, MapStatus status = MapStatus.Inactive)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Map name is required.", nameof(name));
