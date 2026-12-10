@@ -19,7 +19,8 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
     {
         var rows = await db.Maps.AsNoTracking()
             .Where(map => EF.Functions.Like(map.MapData, "%occupancy-grid-v1%"))
-            .OrderByDescending(map => map.Version)
+            .OrderByDescending(map => map.Status == Domain.Enums.MapStatus.Active)
+            .ThenByDescending(map => map.Version)
             .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version, map.Status })
             .ToListAsync(cancellationToken);
         return rows.Select(row => new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version, row.Status.ToString())).ToList();
@@ -29,7 +30,8 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
     {
         var row = await db.Maps.AsNoTracking()
             .Where(map => EF.Functions.Like(map.MapData, "%occupancy-grid-v1%"))
-            .OrderByDescending(map => map.Version)
+            .OrderByDescending(map => map.Status == Domain.Enums.MapStatus.Active)
+            .ThenByDescending(map => map.Version)
             .Select(map => new { map.Id, map.Name, map.Width, map.Height, map.Version, map.Status })
             .FirstOrDefaultAsync(cancellationToken);
         return row is null ? null : new SavedRobotMapResponse(row.Id, row.Name, row.Width, row.Height, row.Version, row.Status.ToString());

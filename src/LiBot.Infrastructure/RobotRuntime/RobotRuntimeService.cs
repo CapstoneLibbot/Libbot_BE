@@ -172,7 +172,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             runtime.MappingActive = telemetry.MappingActive;
             runtime.NavigationActive = telemetry.NavigationActive;
             if (string.Equals(runtime.Endpoint.Id, "real", StringComparison.OrdinalIgnoreCase)
-                && !telemetry.NavigationActive
                 && !telemetry.MappingActive
                 && !runtime.AutoBootstrapped
                 && _scopeFactory is not null)
@@ -183,7 +182,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         }
 
         if (shouldAutoBootstrap)
-            _ = Task.Run(() => TryAutoBootstrapNavigationAsync(runtime.Endpoint.Id));
+            _ = Task.Run(() => TryAutoBootstrapNavigationAsync(runtime.Endpoint.Id, telemetry.NavigationActive, telemetry.ActiveMapId));
 
         var snapshot = ToResponse(runtime);
         await _eventPublisher.PublishTelemetryUpdatedAsync(runtime.Endpoint.Id, snapshot, telemetry, cancellationToken);
@@ -682,7 +681,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         public bool AutoBootstrapped { get; set; }
     }
 
-    private async Task TryAutoBootstrapNavigationAsync(string runtimeId)
+    private async Task TryAutoBootstrapNavigationAsync(string runtimeId, bool alreadyNavActive, string? currentActiveMapId)
     {
         if (_scopeFactory is null) return;
         try
@@ -717,6 +716,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             if (selected is null)
             {
                 _logger.LogInformation("Auto-bootstrap skipped on '{RuntimeId}': no maps in database.", runtimeId);
+                return;
+            }
+
+            if (alreadyNavActive && Guid.TryParse(currentActiveMapId, out var runningMapId) && runningMapId == selected.Value.Id)
+            {
                 return;
             }
 
