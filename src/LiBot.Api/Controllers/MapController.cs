@@ -169,6 +169,19 @@ public class MapController(
         if (current is null) return NotFound(new { message = "Map was not found." });
         try
         {
+            if (string.Equals(request.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+            {
+                var existingMaps = await maps.GetAllAsync(cancellationToken);
+                foreach (var other in existingMaps.Where(m =>
+                    m.Id != id && string.Equals(m.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)))
+                {
+                    await maps.UpdateAsync(other.Id,
+                        new MapWriteRequest(other.Name, other.Width, other.Height, other.Data,
+                            other.Version, other.FloorId, "Archived"),
+                        cancellationToken);
+                }
+            }
+
             var updated = await maps.UpdateAsync(id,
                 new MapWriteRequest(current.Name, current.Width, current.Height, current.Data,
                     current.Version, current.FloorId, request.Status), cancellationToken);
