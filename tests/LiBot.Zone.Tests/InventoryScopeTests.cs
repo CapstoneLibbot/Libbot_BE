@@ -46,13 +46,14 @@ public sealed class InventoryScopeTests
     }
 
     [Fact]
-    public void EndpointGeometryMustBeLateralAndBelongToOneMap()
+    public void SingleEndpointIsValidAndDistinctEndpointsMustBeLateralOnOneMap()
     {
         var map = Guid.NewGuid();
         var first = new InventoryNavigationTargetRecord(Guid.NewGuid(), "start", 1, 2, 0, map);
         var last = new InventoryNavigationTargetRecord(Guid.NewGuid(), "end", 1, 3, 0, map);
         InventoryEndpointValidator.Validate(first, last);
-        Assert.Throws<InvalidOperationException>(() => InventoryEndpointValidator.Validate(first, first));
+        InventoryEndpointValidator.Validate(first, first);
+        Assert.Throws<InvalidOperationException>(() => InventoryEndpointValidator.Validate(first, last with { X = first.X, Y = first.Y }));
         Assert.Throws<InvalidOperationException>(() => InventoryEndpointValidator.Validate(first, last with { MapId = Guid.NewGuid() }));
         Assert.Throws<InvalidOperationException>(() => InventoryEndpointValidator.Validate(first, last with { X = 1.2 }));
         Assert.Throws<InvalidOperationException>(() => InventoryEndpointValidator.Validate(first, last with { Theta = 0.2 }));
