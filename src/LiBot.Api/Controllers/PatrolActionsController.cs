@@ -316,7 +316,7 @@ public sealed class PatrolActionsController(
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "Path coverage status must be COVERED, SKIPPED or AUTO.");
         if (status == "COVERED" && moveStatus is not null && moveStatus != "COMPLETED")
             throw new PatrolActionException(StatusCodes.Status400BadRequest, "A path can only be COVERED after a successful MOVE.");
-        var jobEventId = RequiredGuid(request.Payload, "job_event_id");
+        var jobEventId = OptionalGuid(request.Payload, "job_event_id");
         var fromEndpointId = OptionalGuid(request.Payload, "from_endpoint_id");
         var fromEndpointName = ReadString(request.Payload, "from_endpoint_name");
         var toEndpointId = OptionalGuid(request.Payload, "to_endpoint_id");
