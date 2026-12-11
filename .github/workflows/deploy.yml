@@ -179,11 +179,17 @@ jobs:
           ssh_target="$VM_USER@$VM_HOST"
           actual_image="$(ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "docker inspect --format='{{.Config.Image}}' libbot-api")"
           container_running="$(ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "docker inspect --format='{{.State.Running}}' libbot-api")"
+          migration_settings="$(ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "docker inspect --format='{{range .Config.Env}}{{if eq (index (split . \"=\") 0) \"Database__ApplyMigrations\"}}{{println .}}{{end}}{{end}}' libbot-api")"
           expected_image="ghcr.io/capstonelibbot/libbot-api:${IMAGE_TAG}"
           if [[ "$container_running" != "true" || "$actual_image" != "$expected_image" ]]; then
             echo "VM API container is not running the image built by this workflow." >&2
             exit 1
           fi
+          if [[ "$migration_settings" != "Database__ApplyMigrations=false" ]]; then
+            echo 'VM API container must have exactly one Database__ApplyMigrations=false setting.' >&2
+            exit 1
+          fi
           echo "Verified running VM image: $actual_image"
+          echo 'Verified Database__ApplyMigrations=false in the running VM container.'
       - name: Verify public API health
         run: curl --fail --show-error --retry 12 --retry-delay 5 "http://$VM_HOST:5205/api/health"

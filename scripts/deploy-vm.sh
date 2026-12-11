@@ -14,9 +14,17 @@ DEPLOY_SUCCEEDED=0
 PREVIOUS_CONTAINER_EXISTS=0
 NEW_CONTAINER_CREATED=0
 GHCR_TOKEN="${GHCR_TOKEN:-}"
+if [[ ! -r "$ENV_FILE" ]]; then
+    echo "Required environment file is missing or unreadable: $ENV_FILE" >&2
+    exit 1
+fi
+
 DOCKER_CONFIG="$(mktemp -d)"
 export DOCKER_CONFIG
 trap 'status=$?; rm -rf "$DOCKER_CONFIG"; exit "$status"' EXIT
+DEPLOY_ENV_FILE="$DOCKER_CONFIG/deploy.env"
+awk -F= '$1 != "Database__ApplyMigrations" { print }' "$ENV_FILE" > "$DEPLOY_ENV_FILE"
+chmod 600 "$DEPLOY_ENV_FILE"
 
 if [[ -z "$GHCR_TOKEN" && ! -t 0 ]]; then
     IFS= read -r GHCR_TOKEN || true
@@ -51,10 +59,6 @@ rollback() {
     exit "$exit_code"
 }
 
-if [[ ! -r "$ENV_FILE" ]]; then
-    echo "Required environment file is missing or unreadable: $ENV_FILE" >&2
-    exit 1
-fi
 if [[ ! -d "$MQTT_CERTS_DIR" ]]; then
     echo "Required MQTT certificate directory is missing or unreadable: $MQTT_CERTS_DIR" >&2
     exit 1
@@ -92,7 +96,7 @@ docker run -d \
     --restart unless-stopped \
     --network "$NETWORK_NAME" \
     --add-host=host.docker.internal:host-gateway \
-    --env-file "$ENV_FILE" \
+    --env-file "$DEPLOY_ENV_FILE" \
     --env ASPNETCORE_URLS=http://+:8080 \
     --env ASPNETCORE_ENVIRONMENT=Production \
     --env Swagger__Enabled=true \
@@ -106,6 +110,13 @@ docker run -d \
     --volume "$MQTT_CERTS_DIR:/mqtt-certs:ro" \
     "$IMAGE" >/dev/null
 NEW_CONTAINER_CREATED=1
+
+migration_settings="$(docker inspect --format '{{range .Config.Env}}{{if eq (index (split . "=") 0) "Database__ApplyMigrations"}}{{println .}}{{end}}{{end}}' "$CONTAINER_NAME")"
+if [[ "$migration_settings" != "Database__ApplyMigrations=false" ]]; then
+    echo "API container must have exactly one Database__ApplyMigrations=false setting." >&2
+    false
+fi
+echo "Verified Database__ApplyMigrations=false."
 
 health_ok=0
 for attempt in $(seq 1 18); do
