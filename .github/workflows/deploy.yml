@@ -1,63 +1,104 @@
-name: Build and Deploy LiBot Stack
+name: LiBot Backend CI/CD
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       deploy:
-        description: Deploy the stack to the VM
+        description: Deploy the published SHA image to the new VM
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:
   contents: read
 
+concurrency:
+  group: libot-api-main
+  cancel-in-progress: false
+
 jobs:
   verify:
-    name: Restore and build
+    name: Restore, build, and test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
-
+        uses: actions/checkout@v4
       - name: Install .NET 8 SDK
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-
       - name: Restore
         run: dotnet restore LiBot.sln
-
       - name: Build solution
         run: dotnet build LiBot.sln --configuration Release --no-restore
+      - name: Test VoiceTools
+        run: dotnet test tests/LiBot.VoiceTools.Tests/LiBot.VoiceTools.Tests.csproj --configuration Release
+      - name: Test Zone and API behavior
+        run: dotnet test tests/LiBot.Zone.Tests/LiBot.Zone.Tests.csproj --configuration Release
+      - name: Validate ERD scripts
+        run: node scripts/validate_logical_erd.mjs
+
+  publish:
+    name: Build and publish API container
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/capstonelibbot/libbot-api:${{ github.sha }}
+            ghcr.io/capstonelibbot/libbot-api:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   deploy:
-    name: Deploy Docker Compose to VM
-    needs: verify
-    if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy == true) }}
+    name: Deploy API to new Linux VM
+    needs: publish
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      IMAGE_TAG: ${{ github.sha }}
     steps:
-      - name: Check deployment configuration
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate deployment secrets
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |
           missing=0
-          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS; do
+          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS GHCR_TOKEN; do
             if [ -z "${!name}" ]; then
               echo "Missing required GitHub secret: $name" >&2
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then exit 1; fi
-
-      - name: Install SSH configuration
+      - name: Configure verified SSH access
         env:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
@@ -67,49 +108,32 @@ jobs:
           chmod 600 "$HOME/.ssh/vm_deploy"
           printf '%s\n' "$VM_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
-
-      - name: Pull and restart Docker Compose stack on VM
+      - name: Install VM deployment script
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
-          VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+          VM_PORT: ${{ secrets.VM_PORT || secrets.VM_SSH_PORT }}
         run: |
-          SSH_PORT="${VM_SSH_PORT:-24700}"
-          ssh -i "$HOME/.ssh/vm_deploy" \
-            -p "$SSH_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$VM_USER@$VM_HOST" '
-              set -euo pipefail
-              cd ~/Libbot_BE
-              git fetch origin
-              git checkout main
-              git reset --hard origin/main
-              cd docker
-              set +e
-              docker compose up -d --build
-              compose_status=$?
-              set -e
-              if [ "$compose_status" -ne 0 ]; then
-                echo "Docker Compose failed during startup; collecting container state and API logs." >&2
-                docker compose ps -a >&2 || true
-                docker inspect --format "{{json .State.Health}}" libbot-api >&2 || true
-                docker compose logs --tail 100 --no-color libbot-api >&2 || true
-                docker logs --tail 100 libbot-api >&2 || true
-                exit "$compose_status"
-              fi
-              docker compose ps -a
-              for i in $(seq 1 12); do
-                if curl --fail --silent http://127.0.0.1:5205/api/health >/dev/null && curl --fail --silent http://127.0.0.1:8000/health >/dev/null; then
-                  echo "LiBot stack is healthy."
-                  exit 0
-                fi
-                sleep 5
-              done
-              echo "Health check failed after deployment." >&2
-              docker compose ps -a >&2 || true
-              docker inspect --format "{{json .State.Health}}" libbot-api >&2 || true
-              docker compose logs --tail 100 --no-color libbot-api >&2 || true
-              docker compose logs --tail 100 --no-color voice-agent >&2 || true
-              exit 1
-            '
+          port="${VM_PORT:-24700}"
+          ssh -i "$HOME/.ssh/vm_deploy" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" "sudo install -d -o '$VM_USER' -g '$VM_USER' /var/www/libbot-api"
+          scp -i "$HOME/.ssh/vm_deploy" -P "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            scripts/deploy-vm.sh "$VM_USER@$VM_HOST:/var/www/libbot-api/deploy-vm.sh"
+          ssh -i "$HOME/.ssh/vm_deploy" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VM_USER@$VM_HOST" 'chmod 750 /var/www/libbot-api/deploy-vm.sh'
+      - name: Deploy exact image built by this run
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_PORT: ${{ secrets.VM_PORT || secrets.VM_SSH_PORT }}
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+        run: |
+          port="${VM_PORT:-24700}"
+          printf '%s\n' "$GHCR_TOKEN" | ssh -i "$HOME/.ssh/vm_deploy" -p "$port" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" \
+            "IMAGE_TAG='${IMAGE_TAG}' GHCR_USERNAME='${GHCR_USERNAME:-capstonelibbot}' /var/www/libbot-api/deploy-vm.sh"
+      - name: Verify public API health
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+        run: curl --fail --show-error --retry 12 --retry-delay 5 "http://$VM_HOST:5205/api/health"
