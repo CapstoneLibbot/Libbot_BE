@@ -26,6 +26,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     private readonly ConcurrentDictionary<string, Lazy<Task<RobotMqttRpcResult>>> _rpcRequests = new(StringComparer.Ordinal);
     private readonly ConcurrentQueue<string> _rpcRequestOrder = new();
     private readonly SemaphoreSlim _publishLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, JsonElement> _latestStatePayloads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _activeStateWorkers = new(StringComparer.Ordinal);
 
     public RobotMqttClient(
         IOptions<RobotMqttOptions> options,
@@ -201,17 +203,11 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                     CompleteCommand(root);
                     break;
                 case "robot/telemetry":
-                {
-                    var clonedPayload = CloneElement(payload);
-                    RunDetached(args.ApplicationMessage.Topic, () => UpdateTelemetryAsync(runtimeId, clonedPayload));
+                    EnqueueLatestState(runtimeId, "telemetry", CloneElement(payload), args.ApplicationMessage.Topic, UpdateTelemetryAsync);
                     break;
-                }
                 case "robot/map":
-                {
-                    var clonedPayload = CloneElement(payload);
-                    RunDetached(args.ApplicationMessage.Topic, () => UpdateMapAsync(runtimeId, clonedPayload));
+                    EnqueueLatestState(runtimeId, "map", CloneElement(payload), args.ApplicationMessage.Topic, UpdateMapAsync);
                     break;
-                }
                 case "robot/rpc-request":
                 case "robot/event":
                 {
@@ -239,6 +235,44 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
 
     private static JsonElement CloneElement(JsonElement element) =>
         element.ValueKind == JsonValueKind.Undefined ? default : element.Clone();
+
+    private void EnqueueLatestState(
+        string runtimeId,
+        string kind,
+        JsonElement payload,
+        string topic,
+        Func<string, JsonElement, Task> handler)
+    {
+        var key = $"{runtimeId}:{kind}";
+        _latestStatePayloads[key] = payload;
+        if (_activeStateWorkers.TryAdd(key, 1))
+        {
+            RunDetached(topic, () => DrainLatestStateAsync(key, runtimeId, topic, handler));
+        }
+    }
+
+    private async Task DrainLatestStateAsync(
+        string key,
+        string runtimeId,
+        string topic,
+        Func<string, JsonElement, Task> handler)
+    {
+        try
+        {
+            while (_latestStatePayloads.TryRemove(key, out var latest))
+            {
+                await handler(runtimeId, latest);
+            }
+        }
+        finally
+        {
+            _activeStateWorkers.TryRemove(key, out _);
+            if (_latestStatePayloads.ContainsKey(key) && _activeStateWorkers.TryAdd(key, 1))
+            {
+                RunDetached(topic, () => DrainLatestStateAsync(key, runtimeId, topic, handler));
+            }
+        }
+    }
 
     private void RunDetached(string topic, Func<Task> work)
     {
