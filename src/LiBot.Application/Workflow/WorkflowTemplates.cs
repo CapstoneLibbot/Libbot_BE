@@ -78,7 +78,7 @@ public static class WorkflowTemplates
                 new { on_success = "I50", on_error = "I90", on_timeout = "I90" },
                 new { max_attempts = 1, timeout_sec = 180 }),
             MakeEnvelopeStep(5, "I50", "SCAN", "SWEEP_AND_SCAN_SHELF",
-                new() { ["operation"] = "SWEEP_AND_SCAN_SHELF", ["scan_type"] = "QR", ["target_type"] = "BOOK", ["step_width_m"] = 0.35, ["settle_ms"] = 350, ["timeout_sec"] = 120, ["continuous"] = true },
+                new() { ["operation"] = "SWEEP_AND_SCAN_SHELF", ["scan_type"] = "QR", ["target_type"] = "BOOK", ["step_width_m"] = 0.35, ["settle_ms"] = 700, ["burst_frames"] = 3, ["timeout_sec"] = 120, ["continuous"] = false },
                 new Dictionary<string, string> { ["scanned_items"] = "scanned_items", ["missing_qr_books"] = "missing_qr_books", ["tilted_books"] = "tilted_books", ["scan_status"] = "scan_status" },
                 new { on_success = "I60", on_error = "I90", on_timeout = "I90" },
                 new { max_attempts = 1, timeout_sec = 120 }),
