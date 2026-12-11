@@ -120,13 +120,13 @@ public sealed class FacilityGuidanceService(
         var job = new Job("Search & Guide to Facility", $"Reader facility search: {(string.IsNullOrEmpty(queryText) ? "Facility Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var runtimeId = string.IsNullOrWhiteSpace(request.RuntimeId)
+        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
             ? "real"
-            : request.RuntimeId.Trim().ToLowerInvariant();
+            : request.ExecutionMode.Trim().ToLowerInvariant();
         RobotWorkflowDocument workflowDocument;
         try
         {
-            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, runtimeId, cancellationToken)
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
                 ?? throw new FacilityGuidanceWorkflowConfigurationException("The active facility guidance workflow was not found.");
         }
         catch (InvalidWorkflowDefinitionException exception)
@@ -140,13 +140,13 @@ public sealed class FacilityGuidanceService(
             throw new FacilityGuidanceWorkflowConfigurationException("The selected facility has no valid navigation endpoint.");
         workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, endpoint.X, endpoint.Y, endpoint.Theta);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
-            loadedWorkflow.PrimaryTaskName, runtimeId);
+            loadedWorkflow.PrimaryTaskName, execution_mode);
         jobTask.Start();
         jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
             jobId = job.Id,
-            runtimeId,
+            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
@@ -154,7 +154,7 @@ public sealed class FacilityGuidanceService(
         {
             ["query"] = queryText,
             ["facility_id"] = request.FacilityId?.ToString(),
-            ["runtime_id"] = runtimeId,
+            ["execution_mode"] = execution_mode,
             ["backend_base_url"] = backendBaseUrl,
             ["workflow_type"] = FacilityGuidanceWorkflow.Code
         };
@@ -167,7 +167,7 @@ public sealed class FacilityGuidanceService(
 
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -176,7 +176,7 @@ public sealed class FacilityGuidanceService(
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
                     jobId = job.Id,
-                    runtimeId,
+                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -185,7 +185,7 @@ public sealed class FacilityGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(job.Id.ToString(), runtimeId);
+                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
             }
 
             return new FacilityGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
@@ -196,7 +196,7 @@ public sealed class FacilityGuidanceService(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                runtimeId,
+                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
@@ -214,12 +214,12 @@ public sealed class FacilityGuidanceService(
         {
             var jobId = request.JobId?.Trim();
             if (string.IsNullOrWhiteSpace(jobId)
-                || !runtimeRegistry.TryGetRuntime(jobId, out var runtimeId))
+                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
             {
                 throw new FacilityGuidanceExecutionNotFoundException(jobId ?? string.Empty);
             }
 
-            using var response = await robotCommands.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(execution_mode, new
             {
                 command = "submit_event",
                 job_id = jobId,
@@ -240,11 +240,11 @@ public sealed class FacilityGuidanceService(
     {
         try
         {
-            if (!runtimeRegistry.TryGetRuntime(jobId, out var runtimeId))
+            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
                 throw new FacilityGuidanceExecutionNotFoundException(jobId);
 
             using var response = await robotCommands.SendAsync(
-                runtimeId,
+                execution_mode,
                 new { command = "get_execution", job_id = jobId },
                 cancellationToken);
             return response.RootElement.Clone();

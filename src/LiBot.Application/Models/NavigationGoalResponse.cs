@@ -1,6 +1,6 @@
 
-using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace LiBot.Application.Models;
 
-public sealed record NavigationGoalResponse(string RuntimeId, string CommandId, string Status);
+public sealed record NavigationGoalResponse([property: JsonPropertyName("execution_mode")] string ExecutionMode, string CommandId, string Status);

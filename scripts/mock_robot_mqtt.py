@@ -51,7 +51,7 @@ class MockRobotMqtt:
 
     def __init__(
         self,
-        runtime_id: str,
+        execution_mode: str,
         host: str,
         port: int,
         username: str,
@@ -65,9 +65,9 @@ class MockRobotMqtt:
         use_webcam: bool = False,
         always_stream_camera: bool = False,
     ) -> None:
-        self.runtime_id = runtime_id.strip().lower()
-        if self.runtime_id not in {"real", "sim"}:
-            raise ValueError("runtime_id must be 'real' or 'sim'.")
+        self.execution_mode = execution_mode.strip().lower()
+        if self.execution_mode not in {"real", "sim"}:
+            raise ValueError("execution_mode must be 'real' or 'sim'.")
 
         self.host = host
         self.port = port
@@ -112,7 +112,7 @@ class MockRobotMqtt:
         self.use_webcam = use_webcam
         self.always_stream_camera = always_stream_camera
 
-        client_id = os.getenv("LIBOT_MQTT_CLIENT_ID", f"libot-{self.runtime_id}-mock")
+        client_id = os.getenv("LIBOT_MQTT_CLIENT_ID", f"libot-{self.execution_mode}-mock")
         self._client = mqtt.Client(
             callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
             client_id=client_id,
@@ -129,7 +129,7 @@ class MockRobotMqtt:
             )
         self._client.will_set(
             self._topic("robot/status"),
-            payload=json.dumps({"status": "offline", "runtimeId": self.runtime_id}),
+            payload=json.dumps({"status": "offline", "execution_mode": self.execution_mode}),
             qos=1,
             retain=True,
         )
@@ -142,7 +142,7 @@ class MockRobotMqtt:
     # ------------------------------------------------------------------
 
     def start(self) -> None:
-        self._log(f"Connecting to {self.host}:{self.port} (tls={self.use_tls}, runtime={self.runtime_id}, user={self.username or '<anon>'})...")
+        self._log(f"Connecting to {self.host}:{self.port} (tls={self.use_tls}, runtime={self.execution_mode}, user={self.username or '<anon>'})...")
         self._client.connect_async(self.host, self.port, keepalive=30)
         self._client.loop_start()
         threading.Thread(target=self._telemetry_loop, daemon=True).start()
@@ -154,7 +154,7 @@ class MockRobotMqtt:
             if self._client.is_connected():
                 self._publish_json(
                     self._topic("robot/status"),
-                    {"status": "offline", "runtimeId": self.runtime_id},
+                    {"status": "offline", "execution_mode": self.execution_mode},
                     qos=1,
                     retain=True,
                 )
@@ -176,7 +176,7 @@ class MockRobotMqtt:
         self._ready.set()
         self._publish_json(
             self._topic("robot/status"),
-            {"status": "online", "runtimeId": self.runtime_id},
+            {"status": "online", "execution_mode": self.execution_mode},
             qos=1,
             retain=True,
         )
@@ -208,7 +208,7 @@ class MockRobotMqtt:
             envelope = json.loads(message.payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return
-        if envelope.get("runtimeId") != self.runtime_id:
+        if envelope.get("execution_mode") != self.execution_mode:
             return
 
         if message.topic == self._topic("backend/rpc-reply"):
@@ -250,7 +250,7 @@ class MockRobotMqtt:
             reply = {
                 "messageId": uuid.uuid4().hex,
                 "correlationId": corr,
-                "runtimeId": self.runtime_id,
+                "execution_mode": self.execution_mode,
                 "operation": envelope.get("operation", "command"),
                 "sentAtUtc": utc_now_iso(),
                 "success": succeeded,
@@ -268,7 +268,7 @@ class MockRobotMqtt:
                 {
                     "messageId": uuid.uuid4().hex,
                     "correlationId": corr,
-                    "runtimeId": self.runtime_id,
+                    "execution_mode": self.execution_mode,
                     "operation": envelope.get("operation", "command"),
                     "sentAtUtc": utc_now_iso(),
                     "success": False,
@@ -291,15 +291,15 @@ class MockRobotMqtt:
             return {"status": "ok", "message": "libot mock robot is running", "step_types": STEP_TYPES}
 
         if cmd == "preflight_workflow":
-            return {"status": "ok", "ready": True, "runtime_id": self.runtime_id, "battery": self.battery}
+            return {"status": "ok", "ready": True, "execution_mode": self.execution_mode, "battery": self.battery}
 
         if cmd == "get_simulation_speed":
-            if self.runtime_id != "sim":
+            if self.execution_mode != "sim":
                 return {"status": "error", "message": "Simulation speed is available only for the SIM runtime."}
             return {"status": "ok", "multiplier": self.simulation_speed}
 
         if cmd == "set_simulation_speed":
-            if self.runtime_id != "sim":
+            if self.execution_mode != "sim":
                 return {"status": "error", "message": "Simulation speed is available only for the SIM runtime."}
             self.simulation_speed = int(payload.get("multiplier", 1))
             return {"status": "ok", "multiplier": self.simulation_speed}
@@ -409,7 +409,7 @@ class MockRobotMqtt:
                 snapshot = {
                     "status": ex.get("status", "running"),
                     "job_id": ex.get("job_id"),
-                    "runtime_id": self.runtime_id,
+                    "execution_mode": self.execution_mode,
                     "currentStep": ex.get("current_step"),
                     "currentStepName": ex.get("current_step_name"),
                     "currentStepType": ex.get("current_step_type"),
@@ -604,7 +604,7 @@ class MockRobotMqtt:
             return
         body = {
             "jobId": job_id,
-            "runtimeId": self.runtime_id,
+            "execution_mode": self.execution_mode,
             "status": status,
             "stepId": step_id,
             "stepRunId": step_run_id,
@@ -749,7 +749,7 @@ class MockRobotMqtt:
                 img = Image.new("RGB", (640, 360), (16, 42, 76))
                 d = ImageDraw.Draw(img)
                 d.rectangle([16, 16, 624, 344], outline=(81, 163, 233), width=3)
-                d.text((32, 36), f"LiBot Mock Camera [{self.runtime_id}]", fill=(255, 255, 255))
+                d.text((32, 36), f"LiBot Mock Camera [{self.execution_mode}]", fill=(255, 255, 255))
                 d.text((32, 72), f"Frame #{frame_no}  |  {datetime.now().strftime('%H:%M:%S.%f')[:-3]}", fill=(160, 215, 255))
                 with self._lock:
                     d.text((32, 108), f"Pose: x={self.pose['x']:.2f}, y={self.pose['y']:.2f}, yaw={self.pose['yaw']:.2f}", fill=(200, 240, 200))
@@ -818,7 +818,7 @@ class MockRobotMqtt:
     def _envelope(self, operation: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "messageId": uuid.uuid4().hex,
-            "runtimeId": self.runtime_id,
+            "execution_mode": self.execution_mode,
             "operation": operation,
             "sentAtUtc": utc_now_iso(),
             "payload": payload,
@@ -830,11 +830,11 @@ class MockRobotMqtt:
         self._client.publish(topic, json.dumps(data, separators=(",", ":"), ensure_ascii=False), qos=qos, retain=retain)
 
     def _topic(self, suffix: str) -> str:
-        return f"{ROOT_TOPIC}/{self.runtime_id}/{suffix}"
+        return f"{ROOT_TOPIC}/{self.execution_mode}/{suffix}"
 
     def _log(self, msg: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
-        print(f"[{ts}][{self.runtime_id}] {msg}", flush=True)
+        print(f"[{ts}][{self.execution_mode}] {msg}", flush=True)
 
 
 def run_interactive_cli(robot: MockRobotMqtt) -> None:
@@ -918,7 +918,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Mock LiBot Robot MQTT client for BE testing.")
     parser.add_argument("--target", choices=["local", "vm"], default="local", help="Preset target: local (127.0.0.1) or vm (20.239.60.50).")
     parser.add_argument("--env-file", default=str(default_env), help="Path to .env file for auto-loading MQTT credentials.")
-    parser.add_argument("--runtime", default=os.getenv("LIBOT_RUNTIME_ID", "real"), choices=["real", "sim"])
+    parser.add_argument("--runtime", default=os.getenv("LIBOT_EXECUTION_MODE", "real"), choices=["real", "sim"])
     parser.add_argument("--host", default=None, help="MQTT broker host (overrides --target).")
     parser.add_argument("--port", type=int, default=int(os.getenv("LIBOT_MQTT_PORT", "8883")))
     parser.add_argument("--username", default=None)
@@ -953,7 +953,7 @@ def main() -> None:
     password = args.password if args.password is not None else (os.getenv("LIBOT_MQTT_PASSWORD") or dotenv.get(env_pass_key, ""))
 
     robot = MockRobotMqtt(
-        runtime_id=runtime,
+        execution_mode=runtime,
         host=host,
         port=args.port,
         username=username,

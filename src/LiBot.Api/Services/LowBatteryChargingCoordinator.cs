@@ -32,24 +32,24 @@ public sealed class LowBatteryChargingCoordinator(
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AlertRepeatInterval = TimeSpan.FromMinutes(1);
     private readonly ConcurrentDictionary<string, RuntimeEpisode> _episodes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Channel<(string RuntimeId, RobotTelemetryRequest Telemetry)> _telemetryQueue =
-        Channel.CreateUnbounded<(string RuntimeId, RobotTelemetryRequest Telemetry)>(new UnboundedChannelOptions
+    private readonly Channel<(string ExecutionMode, RobotTelemetryRequest Telemetry)> _telemetryQueue =
+        Channel.CreateUnbounded<(string ExecutionMode, RobotTelemetryRequest Telemetry)>(new UnboundedChannelOptions
         {
             SingleReader = true,
             SingleWriter = false
         });
 
     public Task OnTelemetryUpdatedAsync(
-        string runtimeId,
+        string execution_mode,
         RobotTelemetryRequest telemetry)
     {
-        if (!string.Equals(runtimeId, "real", StringComparison.OrdinalIgnoreCase)
+        if (!string.Equals(execution_mode, "real", StringComparison.OrdinalIgnoreCase)
             || telemetry.Battery is not double battery
             || !double.IsFinite(battery)
             || battery is < 0 or > 100)
             return Task.CompletedTask;
 
-        _telemetryQueue.Writer.TryWrite((runtimeId, telemetry));
+        _telemetryQueue.Writer.TryWrite((execution_mode, telemetry));
         return Task.CompletedTask;
     }
 
@@ -59,7 +59,7 @@ public sealed class LowBatteryChargingCoordinator(
         {
             try
             {
-                await ProcessTelemetryAsync(item.RuntimeId, item.Telemetry, stoppingToken);
+                await ProcessTelemetryAsync(item.ExecutionMode, item.Telemetry, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -73,7 +73,7 @@ public sealed class LowBatteryChargingCoordinator(
     }
 
     private async Task ProcessTelemetryAsync(
-        string runtimeId,
+        string execution_mode,
         RobotTelemetryRequest telemetry,
         CancellationToken cancellationToken)
     {
@@ -142,7 +142,7 @@ public sealed class LowBatteryChargingCoordinator(
                         await PublishAutoChargeStartedAsync(new
                         {
                             jobId = activeJob.Id,
-                            runtimeId = "real",
+                            execution_mode = "real",
                             workflowId = existingWorkflowId,
                             batteryPercent = battery,
                             chargerEndpointId = (Guid?)null,
@@ -162,7 +162,7 @@ public sealed class LowBatteryChargingCoordinator(
                             abandonedTask?.UpdateExecutionState(JsonSerializer.Serialize(new
                             {
                                 jobId = activeJob.Id,
-                                runtimeId = "real",
+                                execution_mode = "real",
                                 status = "FAILED",
                                 error = "Automatic charging dispatch was interrupted before a robot execution was recorded.",
                                 updatedAt = DateTime.UtcNow
@@ -220,7 +220,7 @@ public sealed class LowBatteryChargingCoordinator(
                 using var response = await robotCommands.SendAsync("real", new
                 {
                     command = "preflight_workflow",
-                    runtime_id = "real",
+                    execution_mode = "real",
                     require_hardware = false,
                     allow_active_workflow = true
                 }, cancellationToken);
@@ -309,7 +309,7 @@ public sealed class LowBatteryChargingCoordinator(
                 ["charging_endpoint"] = new { x = charger.PositionX, y = charger.PositionY, theta = charger.Theta },
                 ["charger_endpoint_id"] = charger.Id.ToString(),
                 ["active_map_id"] = mapId.ToString(),
-                ["runtime_id"] = "real",
+                ["execution_mode"] = "real",
                 ["job_id"] = job.Id.ToString(),
                 ["backend_base_url"] = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty
             };
@@ -328,7 +328,7 @@ public sealed class LowBatteryChargingCoordinator(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                runtimeId = "real",
+                execution_mode = "real",
                 status = "QUEUED",
                 currentStep = (string?)null,
                 currentStepType = (string?)null,
@@ -347,7 +347,7 @@ public sealed class LowBatteryChargingCoordinator(
                     workflow_version = storedDocument.Version,
                     workflow_id = storedDocument.WorkflowId,
                     job_id = job.Id.ToString(),
-                    runtime_id = "real",
+                    execution_mode = "real",
                     initial_context = initialContext,
                     steps = storedDocument.Steps
                 }, cancellationToken);
@@ -358,7 +358,7 @@ public sealed class LowBatteryChargingCoordinator(
                 job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    jobId = job.Id, runtimeId = "real", status = "FAILED",
+                    jobId = job.Id, execution_mode = "real", status = "FAILED",
                     error = exception.Message, updatedAt = DateTime.UtcNow
                 }));
                 await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", cancellationToken);
@@ -373,7 +373,7 @@ public sealed class LowBatteryChargingCoordinator(
                 job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    jobId = job.Id, runtimeId = "real", status = "FAILED",
+                    jobId = job.Id, execution_mode = "real", status = "FAILED",
                     error = message, updatedAt = DateTime.UtcNow
                 }));
                 await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", cancellationToken);
@@ -388,7 +388,7 @@ public sealed class LowBatteryChargingCoordinator(
             await PublishAutoChargeStartedAsync(new
             {
                 jobId = job.Id,
-                runtimeId = "real",
+                execution_mode = "real",
                 workflowId = workflow.Id,
                 batteryPercent = battery,
                 chargerEndpointId = charger.Id,
@@ -461,7 +461,7 @@ public sealed class LowBatteryChargingCoordinator(
         hub.Clients.Group(RobotHub.LibrarianGroup).SendAsync("LibrarianNotification", new
         {
             type,
-            runtimeId = "real",
+            execution_mode = "real",
             batteryPercent = battery,
             message,
             createdAt = DateTime.UtcNow

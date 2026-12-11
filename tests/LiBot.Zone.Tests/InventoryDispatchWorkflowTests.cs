@@ -12,10 +12,14 @@ namespace LiBot.Tests.ZonePolicy;
 public sealed class InventoryDispatchWorkflowTests
 {
     [Fact]
-    public void NewInventoryTemplateEnablesShelfScanning()
+    public void NewInventoryTemplateUsesLocalSelectionAndEmptyScanParameters()
     {
+        var selector = InventoryTemplate().Steps.Single(step => step.Name == "ADVANCE_INVENTORY_SHELF");
+        Assert.Equal("selected_shelf", selector.Configuration.GetProperty("output_mapping").GetProperty("data.selected_shelf").GetString());
         var move = InventoryTemplate().Steps.Single(step => step.Name == "MOVE_TO_INVENTORY_SHELF");
-        Assert.True(move.Configuration.GetProperty("params").GetProperty("_inventory_shelf_scan").GetBoolean());
+        Assert.Equal("${selected_shelf.start_endpoint}", move.Configuration.GetProperty("params").GetProperty("target").GetString());
+        var scan = InventoryTemplate().Steps.Single(step => step.Type == "SCAN");
+        Assert.Empty(scan.Configuration.GetProperty("params").EnumerateObject());
     }
 
     [Fact]
@@ -25,9 +29,9 @@ public sealed class InventoryDispatchWorkflowTests
         var service = new WorkflowDocumentService(new Repository(source));
         var document = await service.BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
         var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
-        Assert.True(move.GetProperty("params").GetProperty("_inventory_shelf_scan").GetBoolean());
-        Assert.Equal("${current_shelf.endpoint}", move.GetProperty("params").GetProperty("target").GetString());
-        Assert.Equal("I50", move.GetProperty("transitions").GetProperty("on_success").GetString());
+        Assert.False(move.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
+        Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
+        Assert.Equal("4", move.GetProperty("transitions").GetProperty("on_success").GetString());
         var savedMove = source.Steps.Single(step => step.Configuration.Contains("MOVE_TO_INVENTORY_SHELF"));
         Assert.DoesNotContain("_inventory_shelf_scan", savedMove.Configuration);
     }
@@ -52,12 +56,13 @@ public sealed class InventoryDispatchWorkflowTests
     public async Task InventoryFlagDoesNotDependOnScanStepName()
     {
         var source = CreateSource("BOOKSHELF_INVENTORY", null);
-        var scan = source.Tasks.Single(task => task.Name == "SCAN_QR_ON_BOTH_SHELF_LEVELS");
+        var scanStep = source.Steps.Single(step => step.StepType == "SCAN");
+        var scan = source.Tasks.Single(task => task.Id == scanStep.Id);
         scan.Update(scan.SequenceNumber, "OTHER_SCAN", scan.Description);
         var document = await new WorkflowDocumentService(new Repository(source))
             .BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
         var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
-        Assert.True(move.GetProperty("params").GetProperty("_inventory_shelf_scan").GetBoolean());
+        Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
     }
 
     private static WorkflowTemplateResponse InventoryTemplate() =>

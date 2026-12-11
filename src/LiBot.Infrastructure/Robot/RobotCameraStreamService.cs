@@ -14,10 +14,10 @@ public sealed class RobotCameraStreamService(
 {
     private readonly ConcurrentDictionary<string, RuntimeStreamState> _runtimes = new(StringComparer.OrdinalIgnoreCase);
 
-    public void PublishFrame(string runtimeId, ReadOnlyMemory<byte> jpegBytes)
+    public void PublishFrame(string execution_mode, ReadOnlyMemory<byte> jpegBytes)
     {
         if (jpegBytes.IsEmpty) return;
-        if (!_runtimes.TryGetValue(runtimeId, out var state)) return;
+        if (!_runtimes.TryGetValue(execution_mode, out var state)) return;
         state.LastFrame = jpegBytes;
         state.LastFrameUtc = DateTimeOffset.UtcNow;
         foreach (var subscriber in state.Subscribers.Values)
@@ -26,17 +26,17 @@ public sealed class RobotCameraStreamService(
         }
     }
 
-    public void EnsureStreamingIfNeeded(string runtimeId)
+    public void EnsureStreamingIfNeeded(string execution_mode)
     {
-        if (_runtimes.TryGetValue(runtimeId, out var state) && !state.Subscribers.IsEmpty)
-            _ = SendStreamToggleAsync(runtimeId, start: true);
+        if (_runtimes.TryGetValue(execution_mode, out var state) && !state.Subscribers.IsEmpty)
+            _ = SendStreamToggleAsync(execution_mode, start: true);
     }
 
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> SubscribeAsync(
-        string runtimeId,
+        string execution_mode,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var state = _runtimes.GetOrAdd(runtimeId, _ => new RuntimeStreamState());
+        var state = _runtimes.GetOrAdd(execution_mode, _ => new RuntimeStreamState());
         var subscriptionId = Guid.NewGuid();
         var channel = Channel.CreateBounded<ReadOnlyMemory<byte>>(new BoundedChannelOptions(1)
         {
@@ -55,7 +55,7 @@ public sealed class RobotCameraStreamService(
         }
 
         if (shouldStart)
-            _ = SendStreamToggleAsync(runtimeId, start: true);
+            _ = SendStreamToggleAsync(execution_mode, start: true);
 
         if (!state.LastFrame.IsEmpty)
             channel.Writer.TryWrite(state.LastFrame);
@@ -82,11 +82,11 @@ public sealed class RobotCameraStreamService(
             }
 
             if (shouldStop)
-                _ = SendStreamToggleAsync(runtimeId, start: false);
+                _ = SendStreamToggleAsync(execution_mode, start: false);
         }
     }
 
-    private async Task SendStreamToggleAsync(string runtimeId, bool start)
+    private async Task SendStreamToggleAsync(string execution_mode, bool start)
     {
         try
         {
@@ -94,12 +94,12 @@ public sealed class RobotCameraStreamService(
             object payload = start
                 ? new { command = "start_camera_stream", fps = 10 }
                 : new { command = "stop_camera_stream" };
-            await commands.SendAsync(runtimeId, payload, CancellationToken.None, TimeSpan.FromSeconds(5));
+            await commands.SendAsync(execution_mode, payload, CancellationToken.None, TimeSpan.FromSeconds(5));
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Could not send {Action} to runtime {RuntimeId}.",
-                start ? "start_camera_stream" : "stop_camera_stream", runtimeId);
+            logger.LogDebug(ex, "Could not send {Action} to runtime {ExecutionMode}.",
+                start ? "start_camera_stream" : "stop_camera_stream", execution_mode);
         }
     }
 

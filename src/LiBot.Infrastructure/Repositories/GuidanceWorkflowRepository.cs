@@ -46,7 +46,7 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
         string initialContext,
         CancellationToken cancellationToken)
     {
-        job.SetExecutionParameters(workflowDocument.RuntimeId, initialContext);
+        job.SetExecutionParameters(workflowDocument.ExecutionMode, initialContext);
         db.Jobs.Add(job);
         if (job.WorkflowId != workflowDocument.WorkflowId)
             throw new InvalidOperationException("Job workflow id does not match the execution workflow id.");

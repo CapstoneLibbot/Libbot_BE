@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Domain.Inventory;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
@@ -79,7 +80,6 @@ internal static class InventoryReportDetailMaterializer
             AddCodes(details, Add, "misplaced_qr_codes", "MISPLACED");
             AddCodes(details, Add, "missing_qr_codes", "MISSING");
             AddCodes(details, Add, "unknown_qr_codes", "UNKNOWN");
-            AddCodes(details, Add, "ambiguous_qr_codes", "AMBIGUOUS");
         }
 
         if (candidates.Count == 0) return;
@@ -95,9 +95,8 @@ internal static class InventoryReportDetailMaterializer
         var booksById = books.ToDictionary(item => item.Id);
         var booksByCode = books.GroupBy(item => item.Barcode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        var existingDetails = await db.InventoryReportDetails.AsNoTracking()
+        var existingDetails = await db.InventoryReportDetails
             .Where(item => item.ReportId == report.Id)
-            .Select(item => new { item.BookItemId, item.QrCode })
             .ToListAsync(cancellationToken);
         var existingIds = existingDetails.Where(item => item.BookItemId.HasValue)
             .Select(item => item.BookItemId!.Value).ToHashSet();

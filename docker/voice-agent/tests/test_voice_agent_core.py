@@ -80,7 +80,7 @@ class TestProtocol(unittest.TestCase):
             "startStatus": "ACCEPTED",
             "destinationId": "dest-1",
             "destinationName": "Kệ A1",
-            "runtimeId": "rt-1",
+            "execution_mode": "rt-1",
         }
         events = extract_tool_events("start_book_guidance", {"bookId": "1"}, raw)
         self.assertEqual(len(events), 1)

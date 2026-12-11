@@ -30,7 +30,7 @@ public class InventoryReportTiltedTests
     [Theory]
     [InlineData("Pending", InventoryReportStatus.Process)]
     [InlineData("Running", InventoryReportStatus.Process)]
-    [InlineData("Failed", InventoryReportStatus.Fail)]
+    [InlineData("Failed", InventoryReportStatus.PartiallyCompleted)]
     [InlineData("Cancelled", InventoryReportStatus.PartiallyCompleted)]
     public void TracksJobLifecycle(string status, InventoryReportStatus expected)
     {

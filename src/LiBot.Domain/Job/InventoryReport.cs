@@ -53,7 +53,7 @@ public class InventoryReport : Entity
     public void UpdateJobStatus(string jobStatus)
     {
         if (jobStatus.Equals("Failed", StringComparison.OrdinalIgnoreCase))
-            Status = InventoryReportStatus.Fail;
+            Status = InventoryReportStatus.PartiallyCompleted;
         else if (jobStatus.Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
             Status = InventoryReportStatus.PartiallyCompleted;
         else if (jobStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase))
@@ -73,6 +73,22 @@ public class InventoryReport : Entity
         else if (jobStatus.Equals("Running", StringComparison.OrdinalIgnoreCase)
                  || jobStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))
             Status = InventoryReportStatus.Process;
+    }
+
+    public void UpdateSummary(int totalShelves, int totalBooksScanned, int totalAvailable,
+        int totalMisplaced, int totalMissing, string data)
+    {
+        if (totalShelves < 0 || totalBooksScanned < 0 || totalAvailable < 0 || totalMisplaced < 0 || totalMissing < 0)
+            throw new ArgumentOutOfRangeException(nameof(totalShelves));
+        TotalShelves = totalShelves;
+        TotalBooksScanned = totalBooksScanned;
+        TotalAvailable = totalAvailable;
+        TotalMisplaced = totalMisplaced;
+        TotalMissing = totalMissing;
+        Data = data;
+        using var document = JsonDocument.Parse(data);
+        TotalTilted = document.RootElement.TryGetProperty("totalLeaningBookDetections", out var value)
+            && value.TryGetInt32(out var count) ? count : 0;
     }
 }
 

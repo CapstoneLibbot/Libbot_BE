@@ -42,8 +42,10 @@ internal static class DotEnvLoader
                 value = value[1..^1];
             }
 
-            values[key.Replace("__", ":", StringComparison.Ordinal)] = value;
-            Environment.SetEnvironmentVariable(key, value);
+            var configured = Environment.GetEnvironmentVariable(key);
+            var effective = configured ?? value;
+            values[key.Replace("__", ":", StringComparison.Ordinal)] = effective;
+            if (configured is null) Environment.SetEnvironmentVariable(key, value);
         }
 
         return values;

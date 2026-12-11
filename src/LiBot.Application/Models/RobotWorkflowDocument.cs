@@ -1,5 +1,6 @@
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LiBot.Application.Models;
 
@@ -8,7 +9,7 @@ public sealed record RobotWorkflowDocument(
     Guid WorkflowId,
     string Name,
     string Type,
-    string RuntimeId,
+    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     IReadOnlyList<RobotWorkflowTaskDocument> Tasks)
 {
     public IReadOnlyList<JsonElement> Steps => Tasks

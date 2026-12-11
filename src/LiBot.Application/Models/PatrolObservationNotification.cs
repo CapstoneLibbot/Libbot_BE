@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
+
 namespace LiBot.Application.Models;
 
 public sealed record PatrolObservationNotification(
     Guid JobId,
     Guid EvidenceId,
-    string RuntimeId,
+    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     string Category,
     string Severity,
     string Message,

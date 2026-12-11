@@ -103,7 +103,7 @@ public sealed class ZoneController(
                 runtime.Id, mapId, policies, cancellationToken);
             if (!result.Success)
                 logger.LogWarning(
-                    "Zone changes for map {MapId} were saved but not applied to active runtime {RuntimeId}: {Error}",
+                    "Zone changes for map {MapId} were saved but not applied to active runtime {ExecutionMode}: {Error}",
                     mapId, runtime.Id, result.Error);
         }
     }

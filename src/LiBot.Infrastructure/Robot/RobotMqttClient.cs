@@ -42,12 +42,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     }
 
     public async Task<JsonDocument> SendAsync<TRequest>(
-        string runtimeId,
+        string execution_mode,
         TRequest request,
         CancellationToken cancellationToken = default,
         TimeSpan? responseTimeout = null)
     {
-        ValidateRuntimeId(runtimeId);
+        ValidateExecutionMode(execution_mode);
         var timeout = responseTimeout ?? TimeSpan.FromSeconds(_options.CommandTimeoutSeconds);
         var correlationId = Guid.NewGuid().ToString("N");
         var completion = new TaskCompletionSource<JsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -61,14 +61,14 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             {
                 messageId = correlationId,
                 correlationId,
-                runtimeId,
+                execution_mode = execution_mode,
                 operation = "command",
                 sentAtUtc = DateTimeOffset.UtcNow,
                 expiresAtUtc = DateTimeOffset.UtcNow.Add(timeout),
                 payload = request
             };
             await PublishAsync(
-                RobotMqttTopics.BackendCommand(runtimeId),
+                RobotMqttTopics.BackendCommand(execution_mode),
                 JsonSerializer.Serialize(envelope, JsonOptions),
                 MqttQualityOfServiceLevel.AtLeastOnce,
                 retain: false,
@@ -82,7 +82,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new TimeoutException($"Robot '{runtimeId}' did not reply to MQTT command {correlationId} before timeout.");
+                throw new TimeoutException($"Robot '{execution_mode}' did not reply to MQTT command {correlationId} before timeout.");
             }
         }
         finally
@@ -162,8 +162,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     {
         var topicParts = args.ApplicationMessage.Topic.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (topicParts.Length != 5 || topicParts[0] != "libot" || topicParts[1] != "v1") return;
-        var runtimeId = topicParts[2].ToLowerInvariant();
-        if (runtimeId is not ("real" or "sim")) return;
+        var execution_mode = topicParts[2].ToLowerInvariant();
+        if (execution_mode is not ("real" or "sim")) return;
 
         var channel = topicParts[3] + "/" + topicParts[4];
         if (channel == "robot/camera")
@@ -173,7 +173,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             {
                 var buffer = new byte[payloadSequence.Length];
                 System.Buffers.BuffersExtensions.CopyTo(payloadSequence, buffer);
-                _cameraStream.PublishFrame(runtimeId, buffer);
+                _cameraStream.PublishFrame(execution_mode, buffer);
             }
             return;
         }
@@ -188,8 +188,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             var payload = root.TryGetProperty("payload", out var payloadValue)
                 ? payloadValue
                 : default;
-            if (root.TryGetProperty("runtimeId", out var messageRuntime)
-                && !string.Equals(messageRuntime.GetString(), runtimeId, StringComparison.OrdinalIgnoreCase))
+            if (root.TryGetProperty("execution_mode", out var messageRuntime)
+                && !string.Equals(messageRuntime.GetString(), execution_mode, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning("Rejected MQTT message with mismatched runtime id on {Topic}.", args.ApplicationMessage.Topic);
                 return;
@@ -201,24 +201,24 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                     CompleteCommand(root);
                     break;
                 case "robot/telemetry":
-                    await UpdateTelemetryAsync(runtimeId, payload);
+                    await UpdateTelemetryAsync(execution_mode, payload);
                     break;
                 case "robot/map":
-                    await UpdateMapAsync(runtimeId, payload);
+                    await UpdateMapAsync(execution_mode, payload);
                     break;
                 case "robot/rpc-request":
-                    await DispatchRpcAsync(runtimeId, root, operation, payload);
+                    await DispatchRpcAsync(execution_mode, root, operation, payload);
                     break;
                 case "robot/event":
-                    await DispatchRpcAsync(runtimeId, root, operation, payload);
+                    await DispatchRpcAsync(execution_mode, root, operation, payload);
                     break;
                 case "robot/status":
                     var statusText = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("status", out var ps)
                         ? ps.GetString()
                         : root.TryGetProperty("status", out var rs) ? rs.GetString() : null;
-                    _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, statusText ?? payload.ToString());
+                    _logger.LogInformation("Robot runtime {ExecutionMode} status: {Status}.", execution_mode, statusText ?? payload.ToString());
                     if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
-                        _cameraStream.EnsureStreamingIfNeeded(runtimeId);
+                        _cameraStream.EnsureStreamingIfNeeded(execution_mode);
                     break;
             }
         }
@@ -252,27 +252,27 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         completion.TrySetResult(JsonDocument.Parse(payload));
     }
 
-    private async Task UpdateTelemetryAsync(string runtimeId, JsonElement payload)
+    private async Task UpdateTelemetryAsync(string execution_mode, JsonElement payload)
     {
         var telemetry = payload.Deserialize<RobotTelemetryRequest>(JsonOptions);
         if (telemetry is null) return;
         using var scope = _scopeFactory.CreateScope();
         var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
-        await runtimes.UpdateTelemetryAsync(runtimeId, telemetry, CancellationToken.None);
+        await runtimes.UpdateTelemetryAsync(execution_mode, telemetry, CancellationToken.None);
         foreach (var handler in scope.ServiceProvider.GetServices<IRobotTelemetryUpdatedHandler>())
-            await handler.OnTelemetryUpdatedAsync(runtimeId, telemetry);
+            await handler.OnTelemetryUpdatedAsync(execution_mode, telemetry);
     }
 
-    private async Task UpdateMapAsync(string runtimeId, JsonElement payload)
+    private async Task UpdateMapAsync(string execution_mode, JsonElement payload)
     {
         var map = payload.Deserialize<OccupancyGridDto>(JsonOptions);
         if (map is null) return;
         using var scope = _scopeFactory.CreateScope();
         var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
-        await runtimes.UpdateMapAsync(runtimeId, map, CancellationToken.None);
+        await runtimes.UpdateMapAsync(execution_mode, map, CancellationToken.None);
     }
 
-    private async Task DispatchRpcAsync(string runtimeId, JsonElement root, string operation, JsonElement payload)
+    private async Task DispatchRpcAsync(string execution_mode, JsonElement root, string operation, JsonElement payload)
     {
         var correlationId = root.TryGetProperty("correlationId", out var correlation)
             ? correlation.GetString()
@@ -292,9 +292,9 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             var messageId = root.TryGetProperty("messageId", out var messageIdValue)
                 ? messageIdValue.GetString()
                 : null;
-            var cacheKey = $"{runtimeId}:{messageId ?? correlationId}";
+            var cacheKey = $"{execution_mode}:{messageId ?? correlationId}";
             var candidate = new Lazy<Task<RobotMqttRpcResult>>(
-                () => DispatchOperationAsync(runtimeId, operation, payload),
+                () => DispatchOperationAsync(execution_mode, operation, payload),
                 LazyThreadSafetyMode.ExecutionAndPublication);
             var cached = _rpcRequests.GetOrAdd(cacheKey, candidate);
             if (ReferenceEquals(candidate, cached))
@@ -309,7 +309,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             }
             catch (Exception exception)
             {
-                _logger.LogWarning(exception, "MQTT RPC {Operation} failed for runtime {RuntimeId}.", operation, runtimeId);
+                _logger.LogWarning(exception, "MQTT RPC {Operation} failed for runtime {ExecutionMode}.", operation, execution_mode);
                 result = new RobotMqttRpcResult(500, null, "Backend could not process the robot request.");
             }
         }
@@ -318,7 +318,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         {
             messageId = Guid.NewGuid().ToString("N"),
             correlationId,
-            runtimeId,
+            execution_mode = execution_mode,
             operation,
             sentAtUtc = DateTimeOffset.UtcNow,
             success = result.Succeeded,
@@ -327,7 +327,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             error = result.Error
         };
         await PublishAsync(
-            RobotMqttTopics.BackendRpcReply(runtimeId),
+            RobotMqttTopics.BackendRpcReply(execution_mode),
             JsonSerializer.Serialize(reply, JsonOptions),
             MqttQualityOfServiceLevel.AtLeastOnce,
             retain: false,
@@ -335,7 +335,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     }
 
     private async Task<RobotMqttRpcResult> DispatchOperationAsync(
-        string runtimeId,
+        string execution_mode,
         string operation,
         JsonElement payload)
     {
@@ -343,11 +343,11 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         {
             using var scope = _scopeFactory.CreateScope();
             var dispatcher = scope.ServiceProvider.GetRequiredService<IRobotMqttRpcDispatcher>();
-            return await dispatcher.DispatchAsync(runtimeId, operation, payload, CancellationToken.None);
+            return await dispatcher.DispatchAsync(execution_mode, operation, payload, CancellationToken.None);
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "MQTT RPC {Operation} failed for runtime {RuntimeId}.", operation, runtimeId);
+            _logger.LogWarning(exception, "MQTT RPC {Operation} failed for runtime {ExecutionMode}.", operation, execution_mode);
             return new RobotMqttRpcResult(500, null, "Backend could not process the robot request.");
         }
     }
@@ -406,9 +406,9 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         }
     }
 
-    private static void ValidateRuntimeId(string runtimeId)
+    private static void ValidateExecutionMode(string execution_mode)
     {
-        if (runtimeId is not ("real" or "sim"))
-            throw new ArgumentException("Runtime id must be 'real' or 'sim'.", nameof(runtimeId));
+        if (execution_mode is not ("real" or "sim"))
+            throw new ArgumentException("Runtime id must be 'real' or 'sim'.", nameof(execution_mode));
     }
 }

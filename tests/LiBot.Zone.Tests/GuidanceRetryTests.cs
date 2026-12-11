@@ -39,7 +39,7 @@ public sealed class GuidanceRetryTests
             Mock.Of<IBookGuidanceRepository>(), Mock.Of<IFacilityGuidanceRepository>(),
             Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>());
 
-        var result = await controller.Start(job.Id, new JobStartRequest(RuntimeId: "real"), default);
+        var result = await controller.Start(job.Id, new JobStartRequest(ExecutionMode: "real"), default);
         var conflict = Assert.IsType<ConflictObjectResult>(result);
         Assert.Contains("removed step id format", JsonSerializer.Serialize(conflict.Value));
         Assert.Empty(robot.Requests);
@@ -57,12 +57,12 @@ public sealed class GuidanceRetryTests
         workflow.SetActive(true);
         var facilityId = Guid.NewGuid();
         var original = new Job("Guidance", null, Guid.NewGuid(), workflow.Id);
-        var runtimeId = simulation ? "sim" : "real";
-        original.SetExecutionParameters(runtimeId, JsonSerializer.Serialize(new { facility_id = facilityId }));
+        var execution_mode = simulation ? "sim" : "real";
+        original.SetExecutionParameters(execution_mode, JsonSerializer.Serialize(new { facility_id = facilityId }));
         if (simulation)
         {
             var store = typeof(JobController).Assembly.GetType("LiBot.Api.Controllers.SimulationExecutionStore")!;
-            store.GetMethod("TryStart")!.Invoke(null, [original.Id, runtimeId, new { status = "ACCEPTED" }, false]);
+            store.GetMethod("TryStart")!.Invoke(null, [original.Id, execution_mode, new { status = "ACCEPTED" }, false]);
             store.GetMethod("TryUpdate")!.Invoke(null, [original.Id, new { status = "FAILED" }, false]);
         }
         else if (cancelled) original.Cancel(); else original.Fail();
@@ -82,16 +82,16 @@ public sealed class GuidanceRetryTests
         data.Setup(x => x.GetInitialContextAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => created?.ScopeContext);
         data.Setup(x => x.GetTaskAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, bool _, CancellationToken _) => created is null ? null : new JobTask(id, workflow.Id, 1, "Guidance", runtimeId));
+            .ReturnsAsync((Guid id, bool _, CancellationToken _) => created is null ? null : new JobTask(id, workflow.Id, 1, "Guidance", execution_mode));
         data.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var runtime = new Mock<IRobotRuntimeService>();
-        runtime.Setup(x => x.Get(runtimeId)).Returns(new RobotRuntimeResponse(runtimeId, runtimeId, runtimeId, true, false, true, false, false, null, null, null));
+        runtime.Setup(x => x.Get(execution_mode)).Returns(new RobotRuntimeResponse(execution_mode, execution_mode, execution_mode, true, false, true, false, false, null, null, null));
         var sourceSteps = new[] { "MOVE", "NOTIFY", "END", "END" }.Select((type, index) =>
             new RobotWorkflowTaskDocument(Guid.NewGuid(), index + 1, type, null,
                 [new RobotWorkflowStepDocument(Guid.NewGuid(), index + 1, type, JsonSerializer.SerializeToElement(new { id = index.ToString() }))])).ToArray();
-        var source = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!, runtimeId, sourceSteps);
+        var source = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!, execution_mode, sourceSteps);
         var documents = new Mock<IWorkflowDocumentService>();
-        documents.Setup(x => x.BuildRobotDocumentAsync(workflow.Id, runtimeId, It.IsAny<CancellationToken>())).ReturnsAsync(source);
+        documents.Setup(x => x.BuildRobotDocumentAsync(workflow.Id, execution_mode, It.IsAny<CancellationToken>())).ReturnsAsync(source);
         var facilities = new Mock<IFacilityGuidanceRepository>();
         facilities.Setup(x => x.GetFacilityAsync(facilityId, It.IsAny<CancellationToken>())).ReturnsAsync(
             missingEndpoint ? null : new FacilityGuidanceDetail(facilityId, "Room", "ROOM", null,
@@ -101,7 +101,7 @@ public sealed class GuidanceRetryTests
             Mock.Of<IBookGuidanceRepository>(), facilities.Object, Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>())
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
 
-        var result = await controller.Start(original.Id, new JobStartRequest(RuntimeId: runtimeId), default);
+        var result = await controller.Start(original.Id, new JobStartRequest(ExecutionMode: execution_mode), default);
         if (missingEndpoint)
         {
             Assert.IsType<BadRequestObjectResult>(result);
@@ -124,7 +124,7 @@ public sealed class GuidanceRetryTests
     private sealed class RobotCommands : IRobotCommandClient
     {
         public List<JsonElement> Requests { get; } = [];
-        public Task<JsonDocument> SendAsync<TRequest>(string runtimeId, TRequest request, CancellationToken cancellationToken = default, TimeSpan? responseTimeout = null)
+        public Task<JsonDocument> SendAsync<TRequest>(string execution_mode, TRequest request, CancellationToken cancellationToken = default, TimeSpan? responseTimeout = null)
         {
             var json = JsonSerializer.SerializeToElement(request);
             Requests.Add(json);

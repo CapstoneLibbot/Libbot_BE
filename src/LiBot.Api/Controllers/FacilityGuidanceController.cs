@@ -135,14 +135,14 @@ public sealed class FacilityGuidanceController(
         StartFacilityGuidanceRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.RuntimeId) || request.FacilityId is null)
-            return BadRequest("runtimeId and facilityId are required.");
+        if (string.IsNullOrWhiteSpace(request.ExecutionMode) || request.FacilityId is null)
+            return BadRequest("execution_mode and facilityId are required.");
 
-        var runtimeId = request.RuntimeId.Trim().ToLowerInvariant();
-        var runtime = runtimes.Get(runtimeId);
+        var execution_mode = request.ExecutionMode.Trim().ToLowerInvariant();
+        var runtime = runtimes.Get(execution_mode);
         if (runtime is null)
-            return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { message = $"Robot runtime '{execution_mode}' is not configured." });
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
             return Conflict(new { code = GuidanceErrorCodes.SimUseRunButton, message = "Start Gazebo runs from the job Run button so execution state stays transient." });
 
         var facility = await service.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
@@ -151,7 +151,7 @@ public sealed class FacilityGuidanceController(
         if (!double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
             return UnprocessableEntity(new { code = GuidanceErrorCodes.InvalidEndpoint, message = "Selected facility has no valid navigation endpoint." });
 
-        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, request.ArmLeaseId);
+        var runtimeError = runtimes.ValidateGuidanceStart(execution_mode, request.ArmLeaseId);
         if (runtimeError is not null)
             return Conflict(new { code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError), message = runtimeError });
         if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
@@ -165,7 +165,7 @@ public sealed class FacilityGuidanceController(
         if (robotId == Guid.Empty)
         {
             robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, runtimeId, runtime.DisplayName, cancellationToken);
+                activeMapId, execution_mode, runtime.DisplayName, cancellationToken);
         }
         else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
         {
@@ -181,7 +181,7 @@ public sealed class FacilityGuidanceController(
 
         try
         {
-            var normalizedRequest = request with { Query = queryName, RobotId = robotId, RuntimeId = runtimeId };
+            var normalizedRequest = request with { Query = queryName, RobotId = robotId, ExecutionMode = execution_mode };
             var result = await service.StartAsync(normalizedRequest, baseUrl, cancellationToken);
             if (result.Workflow is null)
             {
@@ -201,7 +201,7 @@ public sealed class FacilityGuidanceController(
                 jobId = result.JobId,
 
                 workflowId = result.Workflow.Id,
-                runtimeId,
+                execution_mode = execution_mode,
                 robot = result.Robot
             });
         }

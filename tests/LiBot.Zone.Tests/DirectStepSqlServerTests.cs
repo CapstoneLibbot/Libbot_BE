@@ -169,7 +169,7 @@ public sealed class DirectStepSqlServerTests
         Assert.Single(workflowDocument!.Steps);
         var document = await new JobDataRepository(db).GetRobotWorkflowDocumentAsync(job.Id, default);
         Assert.Single(document!.Steps);
-        Assert.Equal("real", document.RuntimeId);
+        Assert.Equal("real", document.ExecutionMode);
         Assert.Equal(job.ScopeContext, await new JobDataRepository(db).GetInitialContextAsync(job.Id, default));
         var reportId = await new InventoryWorkflowRepository(db).SaveInventoryReportAsync(job.Id, "IGNORED",
             0, 0, 0, 0, 0, "{\"totalLeaningBookDetections\":2,\"scopeComplete\":true}", default);

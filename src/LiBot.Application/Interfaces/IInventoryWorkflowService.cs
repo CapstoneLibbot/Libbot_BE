@@ -1,4 +1,5 @@
 using LiBot.Application.Models;
+using System.Text.Json;
 
 namespace LiBot.Application.Interfaces;
 
@@ -11,7 +12,13 @@ public interface IInventoryWorkflowService
 
     Task<InventoryWorkflowReportResponse?> GetReportAsync(
         Guid jobId,
-        string runtimeId,
+        string execution_mode,
+        CancellationToken cancellationToken);
+
+    Task<InventoryWorkflowReportResponse> FinalizeAsync(Guid jobId, string execution_mode, JsonElement scope,
+        bool requireComplete, CancellationToken cancellationToken);
+
+    Task<InventoryWorkflowReportResponse> InitializeSimulationAsync(Guid jobId, JsonElement scope,
         CancellationToken cancellationToken);
 
     Task<InventoryReportReviewResult> ReviewReportAsync(

@@ -63,14 +63,14 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         db.Robots.AsNoTracking().Where(item => item.MapId == mapId)
             .OrderBy(item => item.Id).Select(item => (Guid?)item.Id).FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string runtimeId, string robotName,
+    public async Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string execution_mode, string robotName,
         CancellationToken cancellationToken)
     {
         var existingId = await GetRobotIdByMapAsync(mapId, cancellationToken);
         if (existingId.HasValue)
             return existingId.Value;
 
-        var serialNumber = $"RUNTIME-{runtimeId.Trim().ToUpperInvariant()}";
+        var serialNumber = $"RUNTIME-{execution_mode.Trim().ToUpperInvariant()}";
         var robot = await db.Robots.FirstOrDefaultAsync(
             item => item.SerialNumber == serialNumber,
             cancellationToken);
@@ -94,18 +94,34 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
     public Task<bool> MapExistsAsync(Guid id, CancellationToken cancellationToken) =>
         db.Maps.AsNoTracking().AnyAsync(item => item.Id == id, cancellationToken);
 
-    public async Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string runtimeId,
+    public async Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode,
         string? initialContext, CancellationToken cancellationToken)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (job.WorkflowId != workflowDocument.WorkflowId)
             throw new InvalidOperationException("Job workflow id must match the workflow being created.");
-        if (!string.Equals(workflowDocument.RuntimeId, runtimeId, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(workflowDocument.ExecutionMode, execution_mode, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Job runtime id must match the workflow document runtime id.");
         if (workflowDocument.Tasks.Count == 0 || workflowDocument.Tasks.Any(task => task.Steps.Count == 0))
             throw new InvalidOperationException("A job workflow must contain at least one step in every task.");
-        job.SetExecutionParameters(runtimeId, initialContext);
+        job.SetExecutionParameters(execution_mode, initialContext);
         await db.Jobs.AddAsync(job, cancellationToken);
+        var inventorySelector = workflowDocument.Steps.FirstOrDefault(step =>
+            step.TryGetProperty("output_mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
+            && mapping.TryGetProperty("data.selected_shelf", out _));
+        if (!string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && inventorySelector.ValueKind == JsonValueKind.Object)
+        {
+            var shelves = inventorySelector.GetProperty("params").GetProperty("payload").GetProperty("shelves");
+            var reportData = JsonSerializer.Serialize(new
+            {
+                scopeComplete = false,
+                details = new { shelves = shelves.EnumerateArray().Select(shelf => new {
+                    shelf_id = shelf.GetProperty("shelf_id").GetString(), inventory_status = "NOT_COMPLETED" }).ToArray() }
+            });
+            await db.InventoryReports.AddAsync(new InventoryReport(job.Id, job.ScopeContext, shelves.GetArrayLength(),
+                0, 0, 0, 0, reportData), cancellationToken);
+        }
         await db.SaveChangesAsync(cancellationToken);
         var stepSequence = 0;
         foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
@@ -166,7 +182,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             .Select(item => item.ScopeContext)
             .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string runtimeId,
+    public async Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode,
         CancellationToken cancellationToken)
     {
         var workflowSteps = await db.TaskSteps.AsNoTracking().Where(item => item.WorkflowId == workflowId)

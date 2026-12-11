@@ -5,7 +5,7 @@ namespace LiBot.Application.Interfaces;
 public interface IRobotMqttRpcDispatcher
 {
     Task<RobotMqttRpcResult> DispatchAsync(
-        string runtimeId,
+        string execution_mode,
         string operation,
         JsonElement payload,
         CancellationToken cancellationToken);

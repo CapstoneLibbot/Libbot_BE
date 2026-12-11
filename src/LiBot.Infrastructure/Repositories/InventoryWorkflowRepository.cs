@@ -3,6 +3,9 @@ using LiBot.Application.Models;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Library;
 using LiBot.Domain.Job;
+using LiBot.Domain.Inventory;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -47,7 +50,8 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             .Select(item => new { item.Id, item.ShelfId, item.LevelNumber })
             .ToListAsync(cancellationToken);
 
-        return shelves.Select(item => CreateScopeRecord(
+        var requestedOrder = requestedIds.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
+        return shelves.OrderBy(item => requestedOrder[item.Shelf.Id]).Select(item => CreateScopeRecord(
             item.Shelf.Id,
             item.Shelf.Name,
             item.Shelf.Name,
@@ -86,6 +90,34 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         return CreateScopeRecord(item.Id, item.Code, item.Name, item.Endpoint, item.EndEndpoint, levels);
     }
 
+    public async Task<bool> IsShelfInJobScopeAsync(Guid jobId, Guid shelfId, CancellationToken cancellationToken)
+    {
+        var scope = await db.Jobs.AsNoTracking().Where(job => job.Id == jobId)
+            .Select(job => job.ScopeContext).SingleOrDefaultAsync(cancellationToken);
+        if (scope is null) return false;
+        using var document = JsonDocument.Parse(scope);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("target_shelves", out var shelves) || shelves.ValueKind != JsonValueKind.Array)
+            return false;
+        return shelves.EnumerateArray().Any(value => Guid.TryParse(value.ToString(), out var id) && id == shelfId);
+    }
+
+    public async Task<IReadOnlyList<InventoryShelfScopeRecord>?> GetJobShelfSnapshotAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var configurations = await db.JobSteps.AsNoTracking().Where(step => step.JobId == jobId)
+            .Select(step => step.Configuration).ToListAsync(cancellationToken);
+        foreach (var configuration in configurations)
+        {
+            using var document = JsonDocument.Parse(configuration);
+            var root = document.RootElement;
+            if (!root.TryGetProperty("output_mapping", out var mapping) || mapping.ValueKind != JsonValueKind.Object
+                || !mapping.TryGetProperty("data.selected_shelf", out _)) continue;
+            var shelves = root.GetProperty("params").GetProperty("payload").GetProperty("shelves");
+            return JsonSerializer.Deserialize<InventoryShelfScopeRecord[]>(shelves.GetRawText());
+        }
+        return null;
+    }
+
     public async Task<IReadOnlyList<InventoryBookItemRecord>> GetBookItemsAsync(
         IReadOnlyCollection<Guid> shelfLevelIds,
         IReadOnlyCollection<string> qrCodes,
@@ -111,6 +143,14 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         IReadOnlyCollection<InventoryBookItemUpdate> updates,
         CancellationToken cancellationToken)
     {
+        var affected = await StageBookItemsAsync(updates, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return affected;
+    }
+
+    private async Task<int> StageBookItemsAsync(IReadOnlyCollection<InventoryBookItemUpdate> updates,
+        CancellationToken cancellationToken)
+    {
         var byId = updates.Where(item => item.BookItemId != Guid.Empty)
             .GroupBy(item => item.BookItemId)
             .Select(group => group.Last())
@@ -125,7 +165,6 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             item.ApplyInventoryResult(update.ShelfLevelId, update.Status);
         }
 
-        await db.SaveChangesAsync(cancellationToken);
         return items.Count;
     }
 
@@ -138,6 +177,75 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         var id = await JobEventPersistence.AppendJobStepDataAsync(db, jobId, eventType, data, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return id;
+    }
+
+    public async Task<Guid> SaveShelfScanAsync(Guid jobId, string data,
+        IReadOnlyList<VerifiedInventoryBookItem> verified, IReadOnlyList<InventoryQrScanItem> scans,
+        CancellationToken cancellationToken)
+    {
+        var eventId = await StageShelfScanAsync(jobId, data, verified, scans, false, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return eventId;
+    }
+
+    public async Task<int> SaveShelfScanAndUpdateAsync(Guid jobId, string data,
+        IReadOnlyList<VerifiedInventoryBookItem> verified, IReadOnlyList<InventoryQrScanItem> scans,
+        IReadOnlyCollection<InventoryBookItemUpdate> updates, CancellationToken cancellationToken)
+    {
+        using var current = JsonDocument.Parse(data);
+        var key = current.RootElement.GetProperty("idempotency_key").GetString();
+        var fingerprint = current.RootElement.GetProperty("request_fingerprint").GetString();
+        var existingEvents = await JobEventPersistence.GetEventDataAsync(db, jobId, "INVENTORY_SCAN", cancellationToken);
+        foreach (var raw in existingEvents.Where(value => !string.IsNullOrWhiteSpace(value)))
+        {
+            using var existing = JsonDocument.Parse(raw!);
+            if (!existing.RootElement.TryGetProperty("idempotency_key", out var existingKey)
+                || existingKey.ValueKind != JsonValueKind.String || existingKey.GetString() != key) continue;
+            if (!existing.RootElement.TryGetProperty("request_fingerprint", out var existingFingerprint)
+                || existingFingerprint.GetString() != fingerprint)
+                throw new InvalidOperationException("idempotencyKey was already used with a different action or payload.");
+            return existing.RootElement.TryGetProperty("affected_records", out var previousAffected)
+                && previousAffected.TryGetInt32(out var count) ? count : 0;
+        }
+        var affected = await StageBookItemsAsync(updates, cancellationToken);
+        var scanData = JsonNode.Parse(data)!.AsObject();
+        scanData["affected_records"] = affected;
+        await StageShelfScanAsync(jobId, scanData.ToJsonString(), verified, scans, true, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return affected;
+    }
+
+    private async Task<Guid> StageShelfScanAsync(Guid jobId, string data,
+        IReadOnlyList<VerifiedInventoryBookItem> verified, IReadOnlyList<InventoryQrScanItem> scans,
+        bool requireReport, CancellationToken cancellationToken)
+    {
+        var reports = db.InventoryReports.Where(item => item.JobId == jobId);
+        var report = requireReport
+            ? await reports.SingleOrDefaultAsync(cancellationToken)
+            : await reports.OrderByDescending(item => item.CreatedAtUtc).FirstOrDefaultAsync(cancellationToken);
+        if (requireReport && report is null)
+            throw new InvalidOperationException("The inventory report has not been initialized for this job.");
+        var eventId = await JobEventPersistence.AppendJobStepDataAsync(db, jobId, "INVENTORY_SCAN", data, cancellationToken);
+        if (report is not null)
+        {
+            var existing = await db.InventoryReportDetails.Where(item => item.ReportId == report.Id).ToListAsync(cancellationToken);
+            foreach (var item in verified)
+            {
+                var tilted = scans.Any(scan => scan.IsTilted && string.Equals(scan.QrCode.Trim(), item.QrCode, StringComparison.OrdinalIgnoreCase));
+                var result = JsonSerializer.Serialize(new { qr_code = item.QrCode, is_tilted = tilted,
+                    item.Status, item.ExpectedShelfLevelId, item.ActualShelfLevelId });
+                var detail = existing.FirstOrDefault(row => string.Equals(row.QrCode, item.QrCode, StringComparison.OrdinalIgnoreCase));
+                if (detail is null)
+                {
+                    detail = new InventoryReportDetail(report.Id, item.BookItemId, item.QrCode,
+                        item.ExpectedShelfLevelId, item.ActualShelfLevelId, item.Status, result);
+                    existing.Add(detail);
+                    db.InventoryReportDetails.Add(detail);
+                }
+                else detail.UpdateObservation(item.ActualShelfLevelId, item.Status, result);
+            }
+        }
+        return eventId;
     }
 
     public async Task<IReadOnlyList<string?>> GetJobEventDataAsync(
@@ -158,10 +266,16 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         CancellationToken cancellationToken)
     {
         var job = await db.Jobs.AsNoTracking().SingleAsync(item => item.Id == jobId, cancellationToken);
-        var report = new InventoryReport(jobId, job.ScopeContext, totalShelves,
-            totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
+        var report = await db.InventoryReports.FirstOrDefaultAsync(item => item.JobId == jobId, cancellationToken);
+        if (report is null)
+        {
+            report = new InventoryReport(jobId, job.ScopeContext, totalShelves,
+                totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
+            await db.InventoryReports.AddAsync(report, cancellationToken);
+        }
+        else
+            report.UpdateSummary(totalShelves, totalBooksScanned, totalAvailable, totalMisplaced, totalMissing, data);
         report.UpdateJobStatus(job.Status);
-        await db.InventoryReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await InventoryReportDetailMaterializer.EnsureAsync(db, report, cancellationToken);
         return report.Id;
@@ -177,7 +291,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             ? null
             : new InventoryReportRecord(report.Id, jobId, report.ScopeContext, report.TotalShelves,
                 report.TotalBooksScanned, report.TotalAvailable, report.TotalMisplaced, report.TotalMissing,
-                report.Data ?? "{}", report.CreatedAtUtc);
+                report.Data ?? "{}", report.CreatedAtUtc, report.Status.ToString());
     }
 
     private static InventoryShelfScopeRecord CreateScopeRecord(

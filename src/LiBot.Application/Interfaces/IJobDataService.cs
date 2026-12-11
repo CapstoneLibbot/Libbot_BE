@@ -15,16 +15,16 @@ public interface IJobDataService
     Task<bool> JobExistsAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> WorkflowExistsAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> RobotExistsAsync(Guid id, CancellationToken cancellationToken);
-    Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string runtimeId, string robotName,
+    Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string execution_mode, string robotName,
         CancellationToken cancellationToken);
     Task<string?> GetRobotNameAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> MapExistsAsync(Guid id, CancellationToken cancellationToken);
-    Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string runtimeId,
+    Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode,
         string? initialContext, CancellationToken cancellationToken);
     Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken);
     Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken);
-    Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string runtimeId,
+    Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode,
         CancellationToken cancellationToken);
     Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(Guid jobId, CancellationToken cancellationToken);
     Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,

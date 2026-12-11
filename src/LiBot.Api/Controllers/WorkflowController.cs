@@ -38,13 +38,13 @@ public class WorkflowController(
     /// <summary>Xuất workflow thành JSON theo cấu trúc runtime robot có thể chạy.</summary>
     [HttpGet("{id:guid}/robot-json")]
     public async Task<IActionResult> GetRobotJson(
-        Guid id, [FromQuery] string runtimeId = "real", CancellationToken cancellationToken = default)
+        Guid id, [FromQuery] string execution_mode = "real", CancellationToken cancellationToken = default)
     {
-        if (runtimeId is not ("sim" or "real"))
-            return BadRequest(new { message = "runtimeId must be 'sim' or 'real'." });
+        if (execution_mode is not ("sim" or "real"))
+            return BadRequest(new { message = "execution_mode must be 'sim' or 'real'." });
         try
         {
-            var document = await documents.BuildRobotDocumentAsync(id, runtimeId, cancellationToken);
+            var document = await documents.BuildRobotDocumentAsync(id, execution_mode, cancellationToken);
             return document is null ? NotFound() : Ok(document);
         }
         catch (InvalidWorkflowDefinitionException exception)
