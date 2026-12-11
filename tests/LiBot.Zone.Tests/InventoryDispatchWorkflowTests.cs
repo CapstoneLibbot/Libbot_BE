@@ -32,7 +32,7 @@ public sealed class InventoryDispatchWorkflowTests
         Assert.False(move.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
         Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
         Assert.Equal("4", move.GetProperty("transitions").GetProperty("on_success").GetString());
-        var savedMove = source.Steps.Single(step => step.Configuration.Contains("MOVE_TO_INVENTORY_SHELF"));
+        var savedMove = source.Steps.Single(step => step.StepType == "MOVE");
         Assert.DoesNotContain("_inventory_shelf_scan", savedMove.Configuration);
     }
 

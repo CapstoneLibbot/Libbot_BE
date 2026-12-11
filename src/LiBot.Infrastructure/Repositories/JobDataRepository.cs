@@ -134,11 +134,10 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
                 0, 0, 0, 0, reportData), cancellationToken);
         }
         await db.SaveChangesAsync(cancellationToken);
-        var stepSequence = 0;
         foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
         {
             foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
-                await db.JobSteps.AddAsync(new JobStep(job.Id, step.TaskStepId, ++stepSequence, step.Type,
+                await db.JobSteps.AddAsync(new JobStep(job.Id, step.TaskStepId, step.Sequence, step.Type,
                     step.Configuration.GetRawText()), cancellationToken);
         }
         await db.SaveChangesAsync(cancellationToken);
@@ -184,7 +183,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             orderby step.SequenceNo, step.Id
             select new { step.Id, step.SequenceNo, step.StepType, step.Name, step.Description, step.Configuration })
             .ToListAsync(cancellationToken);
-        return rows.Select((row, index) => new WorkflowStepResponse(row.Id, index + 1, row.StepType,
+        return rows.Select(row => new WorkflowStepResponse(row.Id, row.SequenceNo, row.StepType,
             ReadStepName(row.Configuration) ?? row.Name, ParseConfiguration(row.Configuration), row.Description)).ToList();
     }
 

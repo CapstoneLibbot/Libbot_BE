@@ -1,4 +1,5 @@
 using LiBot.Domain.Job;
+using LiBot.Domain.Workflow;
 using LiBot.Infrastructure.Persistence;
 using LiBot.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
@@ -52,6 +53,27 @@ public sealed class JobEventPersistenceTests
 
         var callbacks = await new JobDataRepository(db).GetWorkflowStepEventDataAsync(jobId, default);
         Assert.Equal(new[] { "{\"move_status\":\"COMPLETED\"}" }, callbacks);
+    }
+
+    [Theory]
+    [InlineData("SEARCH_AND_GUIDE_TO_BOOK")]
+    [InlineData("BOOKSHELF_INVENTORY")]
+    public async Task SequenceOnlyStepPersistsCompletionAndOutput(string code)
+    {
+        await using var db = CreateDb();
+        var workflow = new WorkflowDefinition("Workflow", null);
+        workflow.SetCode(code);
+        var job = new Job("Job", null, Guid.NewGuid(), workflow.Id);
+        var step = new JobStep(job.Id, Guid.NewGuid(), 1, "MOVE", "{\"sequence\":\"1\",\"type\":\"MOVE\"}");
+        db.Workflows.Add(workflow);
+        db.Jobs.Add(job);
+        db.JobSteps.Add(step);
+        await db.SaveChangesAsync();
+        var data = "{\"stepRunId\":\"run-1\",\"result\":{\"move_status\":\"COMPLETED\"}}";
+        Assert.True(await new JobDataRepository(db).RecordWorkflowStepResultAsync(job.Id, "1", "STEP_COMPLETED", data, default));
+        Assert.Equal("Completed", step.Status);
+        var callback = Assert.Single(await new JobDataRepository(db).GetWorkflowStepEventDataAsync(job.Id, default));
+        Assert.Contains("COMPLETED", callback);
     }
 
     [Fact]

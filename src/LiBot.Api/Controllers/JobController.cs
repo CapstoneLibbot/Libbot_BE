@@ -29,7 +29,8 @@ public class JobController(
     IHubContext<RobotHub> hub,
     ILogger<JobController> logger,
     IInventoryWorkflowRepository? inventoryRepository = null,
-    IInventoryWorkflowService? inventoryWorkflow = null) : ControllerBase
+    IInventoryWorkflowService? inventoryWorkflow = null,
+    IWorkflowDataService? workflowData = null) : ControllerBase
 {
     /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
@@ -69,116 +70,140 @@ public class JobController(
     [HttpPost]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)
     {
-        request = request with
-        {
-            InitialContext = request.ScopeContext ?? request.InitialContext
-        };
-        if (request.InitialContext is { } suppliedContext && suppliedContext.ValueKind != JsonValueKind.Object)
-            return BadRequest(new { message = "initialContext must be a JSON object." });
-        if (request.WorkflowId is null || !Guid.TryParse(request.WorkflowId, out var workflowId))
+        var robotId = Guid.Parse("8D3CE411-B0C6-474C-ABE4-8E312E008F07");
+        var mapId = Guid.Parse("520FF4F7-A297-475A-86AD-06D2FA57B711");
+        const string executionMode = "real";
+        if (request.ScopeContext is { } context && context.ValueKind != JsonValueKind.Object)
+            return BadRequest(new { message = "scopeContext must be a JSON object." });
+        if (!Guid.TryParse(request.WorkflowId, out var workflowId) || workflowId == Guid.Empty)
             return BadRequest("A valid workflowId is required.");
         var workflow = await jobData.GetWorkflowAsync(workflowId, tracking: false, cancellationToken);
         if (workflow is null) return NotFound("Workflow not found.");
         if (!workflow.IsActive) return Conflict("The workflow is inactive.");
-        var execution_mode = (request.ExecutionMode ?? "real").Trim().ToLowerInvariant();
-        var runtime = runtimes.Get(execution_mode);
-        if (execution_mode is not ("sim" or "real") || runtime is null)
-            return BadRequest(new { message = "execution_mode must identify a configured 'sim' or 'real' runtime." });
-        Guid? requestedMapId = null;
-        if (!string.IsNullOrWhiteSpace(request.MapId))
-        {
-            if (!Guid.TryParse(request.MapId, out var parsedMapId))
-                return BadRequest(new { message = "mapId must be a valid GUID." });
-            requestedMapId = parsedMapId;
-        }
-        if (HasMapId(request.InitialContext) && !ReadMapId(request.InitialContext).HasValue)
-            return BadRequest(new { message = "initialContext.map_id must be a valid GUID." });
-        var contextMapId = ReadMapId(request.InitialContext);
-        if (requestedMapId.HasValue && contextMapId.HasValue && requestedMapId != contextMapId)
-            return BadRequest(new { message = "mapId must match initialContext.map_id." });
-        var selectedMapId = requestedMapId ?? contextMapId;
-        if (selectedMapId.HasValue && !await jobData.MapExistsAsync(selectedMapId.Value, cancellationToken))
-            return NotFound("Job map was not found.");
-
-        Guid? robotId = Guid.TryParse(request.RobotId, out var suppliedRobotId)
-            ? suppliedRobotId
-            : null;
-        if (robotId is null || robotId == Guid.Empty)
-        {
-            var mapId = selectedMapId;
-            if (mapId is null
-                && Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
-                mapId = activeMapId;
-
-            if (mapId is null)
-                return BadRequest("A valid robotId is required, and no job or active runtime map is available to resolve it.");
-            if (!await jobData.MapExistsAsync(mapId.Value, cancellationToken))
-                return NotFound("Job map was not found.");
-
-            robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                mapId.Value, execution_mode, runtime.DisplayName, cancellationToken);
-        }
-        if (!await jobData.RobotExistsAsync(robotId.Value, cancellationToken))
-            return NotFound("Robot not found.");
-        var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
-            robotId.Value, workflowId, priority: ParsePriority(request.Priority));
-        job.Update(job.Name, job.Description, job.Priority, workflowId);
-        var initialContextValues = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        if (request.InitialContext is { ValueKind: JsonValueKind.Object } initialContext)
-        {
-            foreach (var property in initialContext.EnumerateObject())
-                initialContextValues[property.Name] = property.Value.Clone();
-        }
-        if (selectedMapId.HasValue)
-        {
-            foreach (var key in initialContextValues.Keys.Where(key =>
-                         string.Equals(key, "map_id", StringComparison.OrdinalIgnoreCase)
-                         || string.Equals(key, "mapId", StringComparison.OrdinalIgnoreCase)).ToArray())
-                initialContextValues.Remove(key);
-            initialContextValues["map_id"] = JsonSerializer.SerializeToElement(selectedMapId.Value.ToString("D"));
-        }
-        var initialContextJson = initialContextValues.Count > 0
-            ? JsonSerializer.Serialize(initialContextValues)
-            : null;
-        RobotWorkflowDocument workflowDocument;
+        if (!await jobData.RobotExistsAsync(robotId, cancellationToken)) return NotFound("Default robot not found.");
+        if (!await jobData.MapExistsAsync(mapId, cancellationToken)) return NotFound("Default map not found.");
         try
         {
-            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(workflowId, execution_mode, cancellationToken)
-                ?? throw new InvalidWorkflowDefinitionException("Workflow was not found.");
-            if (UsesLocalInventoryScope(workflowDocument))
+            var contextNode = request.ScopeContext is { } supplied
+                ? JsonNode.Parse(supplied.GetRawText())!.AsObject() : new JsonObject();
+            contextNode.Remove("mapId");
+            contextNode["map_id"] = mapId.ToString("D");
+            var steps = await jobData.GetWorkflowStepsAsync(workflowId, cancellationToken);
+            if (steps.Count == 0) throw new InvalidOperationException("Workflow must contain at least one step.");
+            if (steps.GroupBy(step => step.Sequence).Any(group => group.Count() > 1))
+                throw new InvalidOperationException("Workflow step sequences must be unique.");
+            var code = workflow.Code ?? workflow.Type;
+            if (code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY" or "BOOKSHELF_INVENTORY" or "LIBRARY_PATROL"
+                && !steps.Any(step => step.Sequence == 1))
+                throw new InvalidOperationException("Workflow must contain step sequence 1.");
+            var documents = new List<RobotWorkflowTaskDocument>();
+            foreach (var step in steps.OrderBy(item => item.Sequence))
             {
-                if (inventoryRepository is null) throw new InvalidOperationException("Inventory service is unavailable.");
-                if (!selectedMapId.HasValue) throw new InvalidOperationException("Inventory scope requires a map_id.");
-                using var scope = JsonDocument.Parse(initialContextJson ?? "{}");
-                var root = scope.RootElement;
-                if (!root.TryGetProperty("floor_id", out var floorValue)
-                    || !Guid.TryParse(floorValue.ToString(), out var floorId)
-                    || !root.TryGetProperty("target_shelves", out var shelfValues)
-                    || shelfValues.ValueKind != JsonValueKind.Array)
-                    throw new InvalidOperationException("Inventory scope requires floor_id and target_shelves.");
-                var shelfIds = shelfValues.EnumerateArray().Select(value =>
-                    Guid.TryParse(value.ToString(), out var id) ? id : Guid.Empty).ToArray();
-                var shelves = await inventoryRepository.ResolveScopeAsync(floorId, selectedMapId, shelfIds, cancellationToken);
-                workflowDocument = PrepareInventoryDocument(workflowDocument, shelves);
+                if (step.Configuration is not { ValueKind: JsonValueKind.Object } config)
+                    throw new InvalidOperationException($"Workflow step {step.Sequence} configuration must be a JSON object.");
+                var updated = config;
+                if (step.Sequence == 1 && code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY")
+                {
+                    var node = JsonNode.Parse(config.GetRawText())!.AsObject();
+                    Parameters(node)["target"] = ReadTarget(contextNode["target"], "scopeContext.target");
+                    updated = JsonSerializer.SerializeToElement(node);
+                }
+                else if (step.Sequence == 1 && code is "BOOKSHELF_INVENTORY" or "LIBRARY_PATROL")
+                {
+                    var node = JsonNode.Parse(config.GetRawText())!.AsObject();
+                    if (Parameters(node)["payload"] is not JsonObject payload)
+                        throw new InvalidOperationException("First step params.payload must be an object.");
+                    if (code == "BOOKSHELF_INVENTORY")
+                        payload["shelves"] = await ResolveShelvesAsync(contextNode, mapId, cancellationToken);
+                    else
+                        payload["target_endpoints"] = await ResolvePatrolEndpointsAsync(contextNode, mapId, cancellationToken);
+                    updated = JsonSerializer.SerializeToElement(node);
+                }
+                else if (code == "GENERAL" && step.Type.Equals("MOVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    var node = JsonNode.Parse(config.GetRawText())!.AsObject();
+                    var parameters = node["params"] as JsonObject ?? node;
+                    if (IsZeroTarget(parameters["target"]))
+                    {
+                        var target = (contextNode["targets"] as JsonObject)?[step.Sequence.ToString()];
+                        parameters["target"] = ReadTarget(target, $"scopeContext.targets.{step.Sequence}");
+                        updated = JsonSerializer.SerializeToElement(node);
+                    }
+                }
+                var stepDocument = new RobotWorkflowStepDocument(step.Id, step.Sequence, step.Type, updated);
+                documents.Add(new RobotWorkflowTaskDocument(step.Id, step.Sequence, step.Name, step.Description, [stepDocument]));
             }
-            if (GuidanceWireDocument.IsGuidance(workflowDocument.Type))
-            {
-                var target = await ResolveGuidanceEndpointAsync(workflowDocument.Type, request.InitialContext, cancellationToken);
-                if (target is not { } pose || !double.IsFinite(pose.X) || !double.IsFinite(pose.Y) || !double.IsFinite(pose.Theta))
-                    return BadRequest(new { message = "The selected destination has no valid navigation endpoint." });
-                workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, pose.X, pose.Y, pose.Theta);
-            }
+            var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, executionMode, documents);
+            var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
+                robotId, workflowId, priority: ParsePriority(request.Priority));
+            await jobData.CreateJobAsync(job, document, executionMode, contextNode.ToJsonString(), cancellationToken);
+            var robotName = await jobData.GetRobotNameAsync(robotId, cancellationToken);
+            return CreatedAtAction(nameof(GetById), new { id = job.Id }, ToResponse(job, robotName, robotId, executionMode));
         }
-        catch (Exception exception) when (exception is InvalidWorkflowDefinitionException or InvalidOperationException or ArgumentException)
+        catch (Exception exception) when (exception is InvalidWorkflowDefinitionException or InvalidOperationException or ArgumentException or JsonException)
         {
             return BadRequest(new { message = exception.Message });
         }
-        await jobData.CreateJobAsync(job, workflowDocument, execution_mode, initialContextJson, cancellationToken);
-        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
-            SimulationExecutionStore.TryStoreInitialContext(job.Id, initialContextJson);
+    }
 
-        var robotName = await jobData.GetRobotNameAsync(robotId.Value, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = job.Id }, ToResponse(job, robotName, robotId, execution_mode));
+    private static JsonObject Parameters(JsonObject configuration) =>
+        configuration["params"] as JsonObject ?? throw new InvalidOperationException("Step params must be an object.");
+
+    private static JsonObject ReadTarget(JsonNode? value, string field)
+    {
+        if (value is not JsonObject target || !new[] { "x", "y", "theta" }.All(key =>
+                target[key] is JsonValue number && number.TryGetValue<double>(out var coordinate) && double.IsFinite(coordinate)))
+            throw new InvalidOperationException($"{field} must contain finite numeric x, y and theta.");
+        return new JsonObject { ["x"] = target["x"]!.DeepClone(), ["y"] = target["y"]!.DeepClone(), ["theta"] = target["theta"]!.DeepClone() };
+    }
+
+    private static bool IsZeroTarget(JsonNode? value) => value is JsonObject target
+        && new[] { "x", "y", "theta" }.All(key => target[key] is JsonValue number
+            && number.TryGetValue<double>(out var coordinate) && coordinate == 0);
+
+    private async Task<JsonArray> ResolveShelvesAsync(JsonObject context, Guid mapId, CancellationToken ct)
+    {
+        var values = context["shelves"] as JsonArray ?? context["target_shelves"] as JsonArray;
+        if (values is null || values.Count == 0) throw new InvalidOperationException("scopeContext must contain selected shelves.");
+        if (values.All(value => value is JsonObject))
+        {
+            var shelfIds = values.Select(value => Guid.TryParse(value?["shelf_id"]?.ToString(), out var id) ? id : Guid.Empty).ToArray();
+            if (shelfIds.Any(id => id == Guid.Empty) || shelfIds.Distinct().Count() != shelfIds.Length)
+                throw new InvalidOperationException("Each shelf must have a distinct valid shelf_id.");
+            if (!Guid.TryParse(context["floor_id"]?.ToString(), out _))
+            {
+                var map = workflowData is null ? null : await workflowData.GetPatrolMapAsync(mapId, ct);
+                if (map is null) throw new InvalidOperationException("scopeContext.floor_id is required.");
+                context["floor_id"] = map.FloorId.ToString();
+            }
+            var snapshot = (JsonArray)values.DeepClone();
+            context["shelves"] = snapshot.DeepClone();
+            context["target_shelves"] = JsonSerializer.SerializeToNode(shelfIds);
+            return snapshot;
+        }
+        if (inventoryRepository is null) throw new InvalidOperationException("Inventory service is unavailable.");
+        if (!Guid.TryParse(context["floor_id"]?.ToString(), out var floorId))
+            throw new InvalidOperationException("scopeContext.floor_id is required for shelf IDs.");
+        var ids = values.Select(value => Guid.TryParse(value?.ToString(), out var id) ? id : Guid.Empty).ToArray();
+        var shelves = await inventoryRepository.ResolveScopeAsync(floorId, mapId, ids, ct);
+        return JsonSerializer.SerializeToNode(shelves)!.AsArray();
+    }
+
+    private async Task<JsonArray> ResolvePatrolEndpointsAsync(JsonObject context, Guid mapId, CancellationToken ct)
+    {
+        var values = context["target_endpoints"] as JsonArray;
+        if (values is null || values.Count == 0) throw new InvalidOperationException("scopeContext.target_endpoints must not be empty.");
+        if (values.All(value => value is JsonObject)) return (JsonArray)values.DeepClone();
+        if (workflowData is null) throw new InvalidOperationException("Workflow data service is unavailable.");
+        var ids = values.Select(value => Guid.TryParse(value?.ToString(), out var id) ? id : Guid.Empty).ToArray();
+        if (ids.Any(id => id == Guid.Empty) || ids.Distinct().Count() != ids.Length)
+            throw new InvalidOperationException("target_endpoints must contain distinct valid endpoint IDs.");
+        var endpoints = await workflowData.GetPatrolEndpointsAsync(ids, ct);
+        if (endpoints.Count != ids.Length || endpoints.Any(item => !item.IsActive || item.MapId != mapId))
+            throw new InvalidOperationException("Each endpoint must be active and belong to the default map.");
+        var byId = endpoints.ToDictionary(item => item.Id);
+        return JsonSerializer.SerializeToNode(ids.Select(id => new { endpoint_id = id, name = byId[id].Name,
+            map_id = byId[id].MapId, x = byId[id].X, y = byId[id].Y, theta = byId[id].Theta }).ToArray())!.AsArray();
     }
 
     private static bool UsesLocalInventoryScope(RobotWorkflowDocument document) => document.Steps.Any(step =>
@@ -527,15 +552,12 @@ public class JobController(
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
         if (job.WorkflowId == Guid.Empty) return Conflict("Job has no workflow.");
-        var workflowForRetry = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
-        var guidance = GuidanceWireDocument.IsGuidance(workflowForRetry?.Code);
         var simulationFinished = SimulationExecutionStore.TryGet(id, out var priorSimulation)
             && priorSimulation.Status is "FAILED" or "CANCELLED";
         if (job.Status is "Failed" or "Cancelled" || simulationFinished)
         {
             using var scopeDocument = JsonDocument.Parse(job.ScopeContext);
-            var created = await Create(new JobRequest(job.WorkflowId.ToString(), job.RobotId.ToString(),
-                FormatPriority(job.Priority), job.Name, job.Description, ExecutionMode: job.ExecutionMode,
+            var created = await Create(new JobRequest(job.WorkflowId.ToString(), FormatPriority(job.Priority), job.Name, job.Description,
                 ScopeContext: scopeDocument.RootElement.Clone()), cancellationToken);
             if (created.Result is not CreatedAtActionResult { Value: JobResponse newJob })
                 return created.Result ?? BadRequest();
@@ -588,7 +610,12 @@ public class JobController(
                 var selector = document.Steps.Single(step => step.TryGetProperty("output_mapping", out var mapping)
                     && mapping.ValueKind == JsonValueKind.Object && mapping.TryGetProperty("data.selected_shelf", out _));
                 var stored = JsonNode.Parse(selector.GetProperty("params").GetProperty("payload").GetProperty("shelves").GetRawText());
-                if (!JsonNode.DeepEquals(stored, JsonSerializer.SerializeToNode(current)))
+                if (root.TryGetProperty("shelves", out var suppliedShelves) && suppliedShelves.ValueKind == JsonValueKind.Array)
+                {
+                    if (!current.Select(item => item.ShelfId).SequenceEqual(ids))
+                        throw new InvalidOperationException("Inventory shelf configuration changed; create a new job.");
+                }
+                else if (!JsonNode.DeepEquals(stored, JsonSerializer.SerializeToNode(current)))
                     throw new InvalidOperationException("Inventory shelf configuration changed; create a new job.");
             }
             catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or JsonException)
@@ -596,20 +623,13 @@ public class JobController(
                 return Conflict(new { message = exception.Message });
             }
         }
-        if (guidance && document.Steps.Any(step =>
-            !step.TryGetProperty("sequence", out var sequence) || sequence.ValueKind != JsonValueKind.String
-            || string.IsNullOrWhiteSpace(sequence.GetString()) || step.TryGetProperty("id", out _)))
-            return Conflict(new { message = "This guidance job uses the removed step id format. Create a new job to run it." });
 
-        var initialContext = await ReadInitialContextAsync(id, cancellationToken);
-        RestoreLegacyGuidanceQuery(job, initialContext);
-        initialContext["job_id"] = id.ToString();
-        initialContext["mission_id"] = id.ToString();
-        initialContext["missionId"] = id.ToString();
-        initialContext["execution_mode"] = job.ExecutionMode;
-        if (runtimes.Get(execution_mode)?.Telemetry?.Pose is { } currentPose)
-            initialContext["current_pose"] = new { x = currentPose.X, y = currentPose.Y, theta = currentPose.Yaw };
-        initialContext["backend_base_url"] = $"{Request.Scheme}://{Request.Host.Value}";
+        if (document.Steps.Any(step =>
+            !step.TryGetProperty("sequence", out var sequence) || sequence.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(sequence.GetString()) || step.TryGetProperty("id", out _)
+            ))
+            return Conflict(new { message = "Job step configurations must use string sequence and must not contain id. Update the workflow and create a new job." });
+        var backendBaseUrl = $"{Request.Scheme}://{Request.Host.Value}";
 
         JsonElement preflightResponse;
         try
@@ -686,14 +706,10 @@ public class JobController(
 
         try
         {
-            var robotRequest = guidance ? (object)new GuidanceStartRequest("start_workflow", id.ToString(), initialContext, document.Steps) : new {
+            var robotRequest = new {
                 command = "start_workflow",
-                workflow_version = document.Version,
-                workflow_id = document.WorkflowId,
-                workflow_type = document.Type,
                 job_id = id.ToString(),
-                execution_mode = execution_mode,
-                initial_context = initialContext,
+                backend_base_url = backendBaseUrl,
                 steps = document.Steps
             };
             using var response = await robotCommands.SendAsync(execution_mode, robotRequest, cancellationToken);

@@ -24,8 +24,9 @@ public class GuidanceWireDocumentTests
         Assert.Equal("4", steps[0].GetProperty("transitions").GetProperty("on_error").GetString());
         Assert.Equal(announcement, steps[1].GetProperty("params").GetProperty("content").GetString());
         Assert.Equal(failure, steps[3].GetProperty("params").GetProperty("message").GetString());
-        var request = JsonSerializer.SerializeToElement(new GuidanceStartRequest("start_workflow", "job-id", new Dictionary<string, object?>(), steps));
-        Assert.Equal(new[] { "command", "initial_context", "job_id", "steps" },
+        var request = JsonSerializer.SerializeToElement(new GuidanceStartRequest("start_workflow", "job-id", "http://backend:5205", steps));
+        Assert.Equal("http://backend:5205", request.GetProperty("backend_base_url").GetString());
+        Assert.Equal(new[] { "backend_base_url", "command", "job_id", "steps" },
             request.EnumerateObject().Select(property => property.Name).OrderBy(name => name).ToArray());
     }
 }

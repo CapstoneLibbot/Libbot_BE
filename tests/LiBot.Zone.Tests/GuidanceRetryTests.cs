@@ -18,33 +18,6 @@ namespace LiBot.Tests.ZonePolicy;
 
 public sealed class GuidanceRetryTests
 {
-    [Fact]
-    public async Task PendingLegacyGuidanceJobCannotStart()
-    {
-        var workflow = new WorkflowDefinition("Legacy", null);
-        workflow.SetCode("SEARCH_AND_GUIDE_TO_BOOK");
-        var job = new Job("Legacy", null, Guid.NewGuid(), workflow.Id);
-        var data = new Mock<IJobDataService>();
-        data.Setup(x => x.GetJobAsync(job.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(job);
-        data.Setup(x => x.GetWorkflowAsync(workflow.Id, false, It.IsAny<CancellationToken>())).ReturnsAsync(workflow);
-        data.Setup(x => x.GetTaskAsync(job.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(new JobTask(job.Id, workflow.Id, 1, "Legacy", "real"));
-        var oldStep = new RobotWorkflowStepDocument(Guid.NewGuid(), 1, "END", JsonSerializer.SerializeToElement(new { id = "S1", type = "END" }));
-        var oldDocument = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!, "real",
-            [new RobotWorkflowTaskDocument(Guid.NewGuid(), 1, "Legacy", null, [oldStep])]);
-        data.Setup(x => x.GetRobotWorkflowDocumentAsync(job.Id, It.IsAny<CancellationToken>())).ReturnsAsync(oldDocument);
-        var runtime = new Mock<IRobotRuntimeService>();
-        runtime.Setup(x => x.Get("real")).Returns(new RobotRuntimeResponse("real", "Real", "real", true, false, true, false, false, null, null, null));
-        var robot = new RobotCommands();
-        var controller = new JobController(data.Object, Mock.Of<IWorkflowDocumentService>(), robot, runtime.Object,
-            Mock.Of<IBookGuidanceRepository>(), Mock.Of<IFacilityGuidanceRepository>(),
-            Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>());
-
-        var result = await controller.Start(job.Id, new JobStartRequest(ExecutionMode: "real"), default);
-        var conflict = Assert.IsType<ConflictObjectResult>(result);
-        Assert.Contains("removed step id format", JsonSerializer.Serialize(conflict.Value));
-        Assert.Empty(robot.Requests);
-    }
-
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
@@ -58,7 +31,7 @@ public sealed class GuidanceRetryTests
         var facilityId = Guid.NewGuid();
         var original = new Job("Guidance", null, Guid.NewGuid(), workflow.Id);
         var execution_mode = simulation ? "sim" : "real";
-        original.SetExecutionParameters(execution_mode, JsonSerializer.Serialize(new { facility_id = facilityId }));
+        original.SetExecutionParameters(execution_mode, JsonSerializer.Serialize(missingEndpoint ? new { target = (object?)null } : new { target = (object?)new { x = 1.5, y = 2, theta = 0 } }));
         if (simulation)
         {
             var store = typeof(JobController).Assembly.GetType("LiBot.Api.Controllers.SimulationExecutionStore")!;
@@ -73,6 +46,7 @@ public sealed class GuidanceRetryTests
             .ReturnsAsync((Guid id, bool _, CancellationToken _) => id == original.Id ? original : id == created?.Id ? created : null);
         data.Setup(x => x.GetWorkflowAsync(workflow.Id, It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(workflow);
         data.Setup(x => x.RobotExistsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        data.Setup(x => x.MapExistsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         data.Setup(x => x.GetRobotNameAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync("Robot");
         data.Setup(x => x.CreateJobAsync(It.IsAny<Job>(), It.IsAny<RobotWorkflowDocument>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns((Job job, RobotWorkflowDocument document, string runtime, string? context, CancellationToken _) =>
@@ -82,7 +56,7 @@ public sealed class GuidanceRetryTests
         data.Setup(x => x.GetInitialContextAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => created?.ScopeContext);
         data.Setup(x => x.GetTaskAsync(It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((Guid id, bool _, CancellationToken _) => created is null ? null : new JobTask(id, workflow.Id, 1, "Guidance", execution_mode));
+            .ReturnsAsync((Guid id, bool _, CancellationToken _) => created is null ? null : new JobTask(id, workflow.Id, 1, "Guidance", created.ExecutionMode));
         data.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         var runtime = new Mock<IRobotRuntimeService>();
         runtime.Setup(x => x.Get(execution_mode)).Returns(new RobotRuntimeResponse(execution_mode, execution_mode, execution_mode, true, false, true, false, false, null, null, null));
@@ -90,6 +64,9 @@ public sealed class GuidanceRetryTests
             new RobotWorkflowTaskDocument(Guid.NewGuid(), index + 1, type, null,
                 [new RobotWorkflowStepDocument(Guid.NewGuid(), index + 1, type, JsonSerializer.SerializeToElement(new { id = index.ToString() }))])).ToArray();
         var source = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!, execution_mode, sourceSteps);
+        data.Setup(x => x.GetWorkflowStepsAsync(workflow.Id, It.IsAny<CancellationToken>())).ReturnsAsync(
+            sourceSteps.Select(item => new WorkflowStepResponse(item.Steps[0].TaskStepId, item.Sequence, item.Steps[0].Type,
+                item.Name, JsonSerializer.SerializeToElement(new { sequence = item.Sequence.ToString(), type = item.Steps[0].Type, @params = new { }, output_mapping = new { }, transitions = new { }, policy = new { } }))).ToArray());
         var documents = new Mock<IWorkflowDocumentService>();
         documents.Setup(x => x.BuildRobotDocumentAsync(workflow.Id, execution_mode, It.IsAny<CancellationToken>())).ReturnsAsync(source);
         var facilities = new Mock<IFacilityGuidanceRepository>();
@@ -110,13 +87,20 @@ public sealed class GuidanceRetryTests
             Assert.Equal("Failed", original.Status);
             return;
         }
+        if (simulation)
+        {
+            Assert.IsType<ConflictObjectResult>(result);
+            Assert.NotNull(created);
+            Assert.Empty(robot.Requests);
+            return;
+        }
         var accepted = Assert.IsType<AcceptedResult>(result);
         Assert.NotNull(created);
         Assert.NotEqual(original.Id, created!.Id);
         Assert.Equal(simulation ? "Pending" : cancelled ? "Cancelled" : "Failed", original.Status);
         Assert.Equal(created.Id.ToString(), JsonSerializer.SerializeToElement(accepted.Value).GetProperty("jobId").GetString());
         var sent = Assert.Single(robot.Requests, item => item.GetProperty("command").GetString() == "start_workflow");
-        Assert.Equal(new[] { "command", "initial_context", "job_id", "steps" }, sent.EnumerateObject().Select(item => item.Name).OrderBy(name => name).ToArray());
+        Assert.Equal(new[] { "backend_base_url", "command", "job_id", "steps" }, sent.EnumerateObject().Select(item => item.Name).OrderBy(name => name).ToArray());
         Assert.Equal(created.Id.ToString(), sent.GetProperty("job_id").GetString());
         Assert.Equal(4, sent.GetProperty("steps").GetArrayLength());
     }

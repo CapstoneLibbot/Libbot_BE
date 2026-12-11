@@ -344,11 +344,8 @@ public sealed class LowBatteryChargingCoordinator(
                 using var response = await robotCommands.SendAsync("real", new
                 {
                     command = "start_auto_charge",
-                    workflow_version = storedDocument.Version,
-                    workflow_id = storedDocument.WorkflowId,
                     job_id = job.Id.ToString(),
-                    execution_mode = "real",
-                    initial_context = initialContext,
+                    backend_base_url = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty,
                     steps = storedDocument.Steps
                 }, cancellationToken);
                 dispatchResponse = response.RootElement.Clone();

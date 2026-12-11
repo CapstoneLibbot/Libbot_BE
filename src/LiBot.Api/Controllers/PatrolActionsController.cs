@@ -576,8 +576,10 @@ public sealed class PatrolActionsController(
         var result = new List<Guid>();
         foreach (var item in value.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.String || !Guid.TryParse(item.GetString(), out var id))
-                throw new PatrolActionException(StatusCodes.Status400BadRequest, $"{name} must contain only GUIDs.");
+            var idValue = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("endpoint_id", out var endpointId)
+                ? endpointId : item;
+            if (idValue.ValueKind != JsonValueKind.String || !Guid.TryParse(idValue.GetString(), out var id))
+                throw new PatrolActionException(StatusCodes.Status400BadRequest, $"{name} must contain valid endpoint IDs.");
             result.Add(id);
         }
         return result;

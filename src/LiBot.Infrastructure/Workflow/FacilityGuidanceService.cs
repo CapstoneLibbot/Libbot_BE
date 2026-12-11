@@ -163,7 +163,7 @@ public sealed class FacilityGuidanceService(
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new FacilityGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), contextValues, persistedWorkflow.Steps);
+        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), backendBaseUrl, persistedWorkflow.Steps);
 
         try
         {

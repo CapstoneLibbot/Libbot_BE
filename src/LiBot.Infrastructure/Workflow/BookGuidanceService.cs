@@ -174,7 +174,7 @@ public sealed class BookGuidanceService(
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new BookGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), contextValues, persistedWorkflow.Steps);
+        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), backendBaseUrl, persistedWorkflow.Steps);
 
         try
         {
