@@ -77,6 +77,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: read
     env:
       IMAGE_TAG: ${{ github.sha }}
     steps:
@@ -88,7 +89,7 @@ jobs:
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
           VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           missing=0
           for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS GHCR_TOKEN; do
@@ -126,8 +127,8 @@ jobs:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
           VM_PORT: ${{ secrets.VM_PORT || secrets.VM_SSH_PORT }}
-          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
+          GHCR_TOKEN: ${{ github.token }}
+          GHCR_USERNAME: ${{ github.actor }}
         run: |
           port="${VM_PORT:-24700}"
           printf '%s\n' "$GHCR_TOKEN" | ssh -i "$HOME/.ssh/vm_deploy" -p "$port" \
