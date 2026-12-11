@@ -6,6 +6,7 @@ using LiBot.Domain.Library;
 using LiBot.Infrastructure.Persistence;
 using LiBot.Infrastructure.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Xunit;
 
 namespace LiBot.Tests.ZonePolicy;
@@ -53,10 +54,55 @@ public sealed class BookLendingTests
         Assert.Equal(LiBot.Application.BookLending.Models.BookLendingFailure.Conflict, statusChange.Failure);
     }
 
+    [Fact]
+    public async Task UpdateReturnChangesReceiptNote()
+    {
+        await using var db = CreateDbContext();
+        var loan = new BookIssue("BORROW", "PartiallyReturned", 1);
+        var receipt = new BookIssue("RETURN", "Completed", 1, relatedIssueId: loan.Id);
+        db.BookIssues.AddRange(loan, receipt);
+        db.BookIssueDetails.Add(new BookIssueDetail(receipt.Id, Guid.NewGuid(), "old note"));
+        await db.SaveChangesAsync();
+
+        var service = new BookLendingService(new BookLendingRepository(db), TimeProvider.System);
+        var updated = await service.UpdateReturnAsync(
+            receipt.Id, new UpdateBookReturnRequest(" revised receipt note "), default);
+
+        Assert.True(updated.Succeeded);
+        Assert.Equal("revised receipt note", updated.Value!.Note);
+        Assert.Equal("revised receipt note", (await db.BookIssues.SingleAsync(item => item.Id == receipt.Id)).Note);
+    }
+
+    [Fact]
+    public async Task DeleteReturnReceiptRestoresBooksAndReopensLoan()
+    {
+        await using var db = CreateDbContext();
+        var bookId = Guid.NewGuid();
+        var loan = new BookIssue("BORROW", "Returned", 1);
+        var receipt = new BookIssue("RETURN", "Completed", 1, relatedIssueId: loan.Id);
+        var bookItem = new BookItem(bookId, "receipt-delete-test", status: BookItemStatus.Available);
+        db.BookIssues.AddRange(loan, receipt);
+        db.BookIssueDetails.AddRange(
+            new BookIssueDetail(loan.Id, bookItem.Id),
+            new BookIssueDetail(receipt.Id, bookItem.Id));
+        db.BookItems.Add(bookItem);
+        await db.SaveChangesAsync();
+
+        var service = new BookLendingService(new BookLendingRepository(db), TimeProvider.System);
+        var deleted = await service.DeleteReturnAsync(receipt.Id, default);
+
+        Assert.True(deleted.Succeeded);
+        Assert.False(await db.BookIssues.AnyAsync(item => item.Id == receipt.Id));
+        Assert.Equal("Borrowed", (await db.BookIssues.SingleAsync(item => item.Id == loan.Id)).Status);
+        Assert.Equal(BookItemStatus.Borrowed, (await db.BookItems.SingleAsync()).Status);
+        Assert.Single(await db.BookIssueDetails.Where(item => item.IssueId == loan.Id).ToListAsync());
+    }
+
     private static LiBotDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<LiBotDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         return new LiBotDbContext(options);
     }

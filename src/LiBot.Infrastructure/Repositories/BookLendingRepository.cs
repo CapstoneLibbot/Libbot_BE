@@ -53,6 +53,16 @@ public sealed class BookLendingRepository(LiBotDbContext db) : IBookLendingRepos
         db.BookIssues.FirstOrDefaultAsync(
             item => item.Id == id && item.IssueType == "BORROW", cancellationToken);
 
+    public Task<BookIssue?> GetReturnReceiptForUpdateAsync(Guid id, CancellationToken cancellationToken) =>
+        db.BookIssues.FirstOrDefaultAsync(
+            item => item.Id == id && item.IssueType == "RETURN", cancellationToken);
+
+    public async Task<IReadOnlyList<BookIssue>> GetReturnReceiptsForLoanAsync(
+        Guid loanId, CancellationToken cancellationToken) =>
+        await db.BookIssues.AsNoTracking()
+            .Where(item => item.IssueType == "RETURN" && item.RelatedIssueId == loanId)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(
         Guid issueId,
         CancellationToken cancellationToken) =>
@@ -70,6 +80,12 @@ public sealed class BookLendingRepository(LiBotDbContext db) : IBookLendingRepos
             .Where(item => issueIds.Contains(item.IssueId))
             .ToListAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<BookIssueDetail>> GetDetailsForUpdateAsync(
+        Guid issueId, CancellationToken cancellationToken) =>
+        await db.BookIssueDetails
+            .Where(item => item.IssueId == issueId)
+            .ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<BookItem>> GetBookItemsAsync(
         IReadOnlyCollection<Guid> ids,
@@ -96,6 +112,10 @@ public sealed class BookLendingRepository(LiBotDbContext db) : IBookLendingRepos
     public void AddIssue(BookIssue issue) => db.BookIssues.Add(issue);
 
     public void AddDetails(IEnumerable<BookIssueDetail> details) => db.BookIssueDetails.AddRange(details);
+
+    public void RemoveIssue(BookIssue issue) => db.BookIssues.Remove(issue);
+
+    public void RemoveDetails(IEnumerable<BookIssueDetail> details) => db.BookIssueDetails.RemoveRange(details);
 
     public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveChangesAsync(cancellationToken);
 

@@ -25,4 +25,7 @@ public interface IBookLendingService
         CancellationToken cancellationToken);
     Task<BookLendingResult<BookLoanResponse>> CancelAsync(Guid id, CancellationToken cancellationToken);
     Task<BookReturnListResponse> GetReturnsAsync(int page, int pageSize, CancellationToken cancellationToken);
+    Task<BookLendingResult<BookReturnResponse>> UpdateReturnAsync(
+        Guid id, UpdateBookReturnRequest request, CancellationToken cancellationToken);
+    Task<BookLendingResult<object>> DeleteReturnAsync(Guid id, CancellationToken cancellationToken);
 }

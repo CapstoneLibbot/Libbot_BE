@@ -85,6 +85,24 @@ public sealed class BookLendingController(IBookLendingService bookLending) : Con
             await bookLending.GetReturnsAsync(page, pageSize, cancellationToken)));
     }
 
+    [HttpPatch("returns/{id:guid}")]
+    public async Task<ActionResult<BaseResponse<BookReturnResponse>>> UpdateReturn(
+        Guid id,
+        [FromBody] UpdateBookReturnRequest request,
+        CancellationToken cancellationToken) =>
+        ToActionResult(await bookLending.UpdateReturnAsync(id, request, cancellationToken));
+
+    [HttpDelete("returns/{id:guid}")]
+    public async Task<ActionResult<BaseResponse<object>>> DeleteReturn(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var result = await bookLending.DeleteReturnAsync(id, cancellationToken);
+        if (result.Failure != BookLendingFailure.None)
+            return ToActionResult(result);
+        return Ok(BaseResponse<object>.SuccessMessage("Đã xóa biên nhận trả sách và hoàn tác trạng thái sách."));
+    }
+
     private static ActionResult<BaseResponse<T>> ToActionResult<T>(BookLendingResult<T> result) => result.Failure switch
     {
         BookLendingFailure.None => new OkObjectResult(new BaseResponse<T>(result.Value)),

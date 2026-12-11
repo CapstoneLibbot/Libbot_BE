@@ -1,0 +1,44 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Cancel active book loan
+    App->>API: POST /api/book-loans/{id}/cancel
+    API->>Service: CancelAsync(id)
+    Service->>Repo: Begin Serializable transaction
+    Service->>Repo: GetLoanForUpdateAsync(id)
+    Repo->>DB: Find BORROW issue by id
+    DB-->>Repo: Loan or null
+    Repo-->>Service: Loan or null
+    alt Loan not found
+        Service-->>API: Book loan was not found
+        API-->>App: 404 BaseResponse error
+        App-->>Librarian: Display not found message
+    else Loan already returned or cancelled
+        Service-->>API: Status conflict
+        API-->>App: 409 BaseResponse error
+        App-->>Librarian: Display status conflict
+    else Active loan
+        Service->>Repo: GetDetailsAsync(id)
+        Repo->>DB: Read BOOK_ISSUE_DETAIL
+        DB-->>Repo: Loan details
+        Repo-->>Service: Details
+        Service->>Repo: GetBookItemsForUpdateAsync(itemIds)
+        Repo->>DB: Lock BOOK_ITEM rows
+        DB-->>Repo: Book items
+        Repo-->>Service: Items
+        Service->>Service: Return borrowed items to expected shelves
+        Service->>Service: Set BookIssue status to Cancelled
+        Service->>Repo: SaveChangesAsync()
+        Repo->>DB: Update BOOK_ITEM and BOOK_ISSUE
+        DB-->>Repo: Transaction saved
+        Service-->>API: Cancelled BookLoanResponse
+        API-->>App: 200 BaseResponse success
+        App-->>Librarian: Display cancelled loan
+    end
+
+    Note over API,DB: Cancel is the business delete operation. The BOOK_ISSUE record is preserved for transaction history.

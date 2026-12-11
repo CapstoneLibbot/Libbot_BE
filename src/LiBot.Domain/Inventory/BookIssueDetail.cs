@@ -17,4 +17,10 @@ public sealed class BookIssueDetail : Entity
         BookItemId = bookItemId;
         Note = note?.Trim();
     }
+
+    public void UpdateNote(string? note)
+    {
+        Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        SetUpdated();
+    }
 }

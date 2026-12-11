@@ -1,0 +1,63 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>+App: Edit a book loan
+    alt Update loan status
+        App->>+API: PATCH /api/book-loans/{id}/status
+        API->>+Service: UpdateStatusAsync(id, UpdateBookLoanStatusRequest)
+        Service->>+Repo: GetLoanForUpdateAsync(id)
+        Repo->>+DB: Find BORROW issue by id
+        DB-->>-Repo: Loan or null
+        Repo-->>-Service: Loan or null
+        alt Loan not found
+            Service-->>API: Book loan was not found
+            API-->>App: 404 BaseResponse error
+            App-->>Librarian: Display not found message
+        else Requested status is not allowed directly
+            Service-->>API: Use return/cancel workflow for this status
+            API-->>App: 400 BaseResponse error
+            App-->>Librarian: Display validation message
+        else Loan cannot be marked overdue from current state
+            Service-->>API: Status conflict
+            API-->>App: 409 BaseResponse error
+            App-->>Librarian: Display status conflict
+        else Active loan can be marked overdue
+            Service->>Service: Set status to Overdue
+            Service->>Repo: SaveChangesAsync()
+            Repo->>DB: UPDATE BOOK_ISSUE status
+            DB-->>Repo: Updated loan
+            Repo-->>Service: Save completed
+            Service->>Service: Build BookLoanResponse
+            Service-->>API: BookLoanResponse
+            API-->>App: 200 BaseResponse success
+            App-->>Librarian: Display updated loan status
+        end
+    else Update loan note
+        App->>API: PATCH /api/book-loans/{id}/note
+        API->>Service: UpdateNoteAsync(id, UpdateBookLoanNoteRequest)
+        Service->>Repo: GetLoanForUpdateAsync(id)
+        Repo->>DB: Find BORROW issue by id
+        DB-->>Repo: Loan or null
+        Repo-->>Service: Loan or null
+        alt Loan not found
+            Service-->>API: Book loan was not found
+            API-->>App: 404 BaseResponse error
+            App-->>Librarian: Display not found message
+        else Loan exists
+            Service->>Service: Trim or clear note
+            Service->>Service: Update BookIssue.Note
+            Service->>Repo: SaveChangesAsync()
+            Repo->>DB: UPDATE BOOK_ISSUE note
+            DB-->>Repo: Updated loan
+            Repo-->>Service: Save completed
+            Service->>Service: Build BookLoanResponse
+            Service-->>API: BookLoanResponse
+            API-->>App: 200 BaseResponse success
+            App-->>Librarian: Display updated note
+        end
+    end

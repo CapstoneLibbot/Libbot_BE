@@ -12,10 +12,13 @@ public interface IBookLendingRepository
         int page, int pageSize, CancellationToken cancellationToken);
     Task<BookIssue?> GetLoanAsync(Guid id, CancellationToken cancellationToken);
     Task<BookIssue?> GetLoanForUpdateAsync(Guid id, CancellationToken cancellationToken);
+    Task<BookIssue?> GetReturnReceiptForUpdateAsync(Guid id, CancellationToken cancellationToken);
+    Task<IReadOnlyList<BookIssue>> GetReturnReceiptsForLoanAsync(Guid loanId, CancellationToken cancellationToken);
     Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(Guid issueId, CancellationToken cancellationToken);
     Task<IReadOnlyList<BookIssueDetail>> GetDetailsAsync(
         IReadOnlyCollection<Guid> issueIds,
         CancellationToken cancellationToken);
+    Task<IReadOnlyList<BookIssueDetail>> GetDetailsForUpdateAsync(Guid issueId, CancellationToken cancellationToken);
     Task<IReadOnlyList<BookItem>> GetBookItemsAsync(
         IReadOnlyCollection<Guid> ids,
         CancellationToken cancellationToken);
@@ -24,6 +27,8 @@ public interface IBookLendingRepository
         CancellationToken cancellationToken);
     void AddIssue(BookIssue issue);
     void AddDetails(IEnumerable<BookIssueDetail> details);
+    void RemoveIssue(BookIssue issue);
+    void RemoveDetails(IEnumerable<BookIssueDetail> details);
     Task SaveChangesAsync(CancellationToken cancellationToken);
     Task<TResult> ExecuteInTransactionAsync<TResult>(
         Func<CancellationToken, Task<TResult>> operation,

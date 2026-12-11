@@ -127,7 +127,8 @@ public sealed class BookLendingService(
                 "Completed",
                 items.Count,
                 CurrentUtcDate(),
-                request?.Note);
+                request?.Note,
+                id);
             repository.AddIssue(receipt);
             var receiptDetails = new List<BookIssueDetail>(items.Count);
             foreach (var item in items)
@@ -235,6 +236,7 @@ public sealed class BookLendingService(
         var details = await repository.GetDetailsAsync(receiptIds, cancellationToken);
         var items = receipts.Select(receipt => new BookReturnResponse(
             receipt.Id,
+            receipt.RelatedIssueId,
             receipt.IssueType,
             receipt.Status,
             receipt.IssueDate,
@@ -248,6 +250,82 @@ public sealed class BookLendingService(
                 .ToList())).ToList();
         return new BookReturnListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize));
+    }
+
+    public async Task<BookLendingResult<BookReturnResponse>> UpdateReturnAsync(
+        Guid id,
+        UpdateBookReturnRequest request,
+        CancellationToken cancellationToken)
+    {
+        var receipt = await repository.GetReturnReceiptForUpdateAsync(id, cancellationToken);
+        if (receipt is null)
+            return BookLendingResult<BookReturnResponse>.NotFound("Book return receipt was not found.");
+
+        receipt.UpdateNote(request.Note);
+        await repository.SaveChangesAsync(cancellationToken);
+        return BookLendingResult<BookReturnResponse>.Success(
+            await BuildReturnResponseAsync(receipt, cancellationToken));
+    }
+
+    public async Task<BookLendingResult<object>> DeleteReturnAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var operation = await repository.ExecuteInTransactionAsync(async token =>
+        {
+            var receipt = await repository.GetReturnReceiptForUpdateAsync(id, token);
+            if (receipt is null)
+                return BookLendingResult<object>.NotFound("Book return receipt was not found.");
+            if (receipt.RelatedIssueId is not Guid loanId || loanId == Guid.Empty)
+                return BookLendingResult<object>.Conflict(
+                    "This return receipt is not linked to its original book loan and cannot be deleted safely.");
+
+            var loan = await repository.GetLoanForUpdateAsync(loanId, token);
+            if (loan is null)
+                return BookLendingResult<object>.Conflict(
+                    "The original book loan for this return receipt was not found.");
+
+            var receiptDetails = await repository.GetDetailsForUpdateAsync(id, token);
+            var itemIds = receiptDetails.Select(item => item.BookItemId).Distinct().ToArray();
+            var loanDetails = await repository.GetDetailsAsync(loanId, token);
+            var loanItemIds = loanDetails.Select(item => item.BookItemId).ToHashSet();
+            if (itemIds.Any(itemId => !loanItemIds.Contains(itemId)))
+                return BookLendingResult<object>.Conflict(
+                    "The return receipt contains a book that does not belong to its linked loan.");
+
+            var items = await repository.GetBookItemsForUpdateAsync(itemIds, token);
+            if (items.Count != itemIds.Length)
+                return BookLendingResult<object>.Conflict(
+                    "One or more books in this return receipt no longer exist.");
+            if (items.Any(item => item.Status != BookItemStatus.Available))
+                return BookLendingResult<object>.Conflict(
+                    "The return receipt cannot be deleted because one or more books have already been used in another transaction.");
+
+            var otherReceipts = await repository.GetReturnReceiptsForLoanAsync(loanId, token);
+            var otherReceiptIds = otherReceipts
+                .Where(item => item.Id != id)
+                .Select(item => item.Id)
+                .ToArray();
+            var otherDetails = await repository.GetDetailsAsync(otherReceiptIds, token);
+            var returnedItemIds = otherDetails
+                .Select(item => item.BookItemId)
+                .Where(loanItemIds.Contains)
+                .ToHashSet();
+
+            foreach (var item in items)
+                item.Borrow();
+
+            var nextStatus = returnedItemIds.Count == 0
+                ? "Borrowed"
+                : returnedItemIds.IsSupersetOf(loanItemIds) ? "Returned" : "PartiallyReturned";
+            loan.UpdateStatus(nextStatus);
+            repository.RemoveDetails(receiptDetails);
+            repository.RemoveIssue(receipt);
+            await repository.SaveChangesAsync(token);
+            return BookLendingResult<object>.Success(new { id });
+        }, cancellationToken);
+
+        return operation;
     }
 
     private async Task<IReadOnlyList<BookLoanResponse>> BuildLoanResponsesAsync(
@@ -281,6 +359,23 @@ public sealed class BookLendingService(
                         item.CurrentShelfLevelId,
                         detail.Note);
                 }).ToList())).ToList();
+    }
+
+    private async Task<BookReturnResponse> BuildReturnResponseAsync(
+        BookIssue receipt,
+        CancellationToken cancellationToken)
+    {
+        var details = await repository.GetDetailsAsync(receipt.Id, cancellationToken);
+        return new BookReturnResponse(
+            receipt.Id,
+            receipt.RelatedIssueId,
+            receipt.IssueType,
+            receipt.Status,
+            receipt.IssueDate,
+            receipt.Total,
+            receipt.Note,
+            details.Select(item => item.BookItemId).ToList(),
+            details.Select(item => new BookReturnItemResponse(item.BookItemId, item.Note)).ToList());
     }
 
     private DateOnly CurrentUtcDate() => DateOnly.FromDateTime(timeProvider.GetUtcNow().UtcDateTime);

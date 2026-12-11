@@ -1,0 +1,61 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Delete return receipt
+    App->>API: DELETE /api/book-loans/returns/{id}
+    API->>Service: DeleteReturnAsync(id)
+    Service->>Repo: Begin Serializable transaction
+    Service->>Repo: GetReturnReceiptForUpdateAsync(id)
+    Repo->>DB: Find RETURN receipt by id
+    DB-->>Repo: Receipt or null
+    Repo-->>Service: Receipt or null
+    alt Receipt not found
+        Service-->>API: Book return receipt was not found
+        API-->>App: 404 BaseResponse error
+        App-->>Librarian: Display not found message
+    else Receipt has no source loan link
+        Service-->>API: Receipt cannot be deleted safely
+        API-->>App: 409 BaseResponse error
+        App-->>Librarian: Display legacy receipt warning
+    else Receipt has source loan link
+        Service->>Repo: GetLoanForUpdateAsync(RelatedIssueId)
+        Repo->>DB: Find original BORROW loan
+        DB-->>Repo: Loan or null
+        Repo-->>Service: Original loan
+        Service->>Repo: GetDetailsForUpdateAsync(receiptId)
+        Repo->>DB: Read receipt details
+        DB-->>Repo: Returned book item ids
+        Repo-->>Service: Receipt details
+        Service->>Repo: GetBookItemsForUpdateAsync(itemIds)
+        Repo->>DB: Lock BOOK_ITEM rows
+        DB-->>Repo: Book items
+        Repo-->>Service: Book items
+        Service->>Service: Verify items are still Available
+        alt A book was used again
+            Service-->>API: Delete conflict
+            API-->>App: 409 BaseResponse error
+            App-->>Librarian: Display transaction conflict
+        else Items are available
+            Service->>Service: Set returned items back to Borrowed
+            Service->>Repo: Find other receipts for the original loan
+            Repo->>DB: Read remaining RETURN records
+            DB-->>Repo: Remaining receipts
+            Repo-->>Service: Remaining receipt details
+            Service->>Service: Set loan Borrowed or PartiallyReturned
+            Service->>Repo: Remove receipt details and receipt
+            Service->>Repo: SaveChangesAsync()
+            Repo->>DB: Delete BOOK_ISSUE_DETAIL and BOOK_ISSUE
+            Repo->>DB: Update BOOK_ITEM and original loan
+            DB-->>Repo: Transaction saved
+            Service-->>API: Delete succeeded
+            API-->>App: 200 BaseResponse success
+            App-->>Librarian: Remove receipt from the list
+        end
+    end
+
+    Note over Service,DB: Delete is a compensating business operation. It preserves consistency by restoring books and recalculating the source loan status.

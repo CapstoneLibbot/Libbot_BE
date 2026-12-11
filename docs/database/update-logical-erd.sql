@@ -324,7 +324,8 @@ CREATE TABLE [book_issue] (
     [issue_date] DATETIME2(7) NOT NULL,
     [status] VARCHAR(30) NOT NULL,
     [total] INTEGER NOT NULL DEFAULT 0,
-    [note] NVARCHAR(MAX)
+    [note] NVARCHAR(MAX),
+    [related_issue_id] UNIQUEIDENTIFIER
 );
 
 CREATE TABLE [config_battery_robot] (
@@ -373,6 +374,7 @@ ALTER TABLE [inventory_report_detail] ADD CONSTRAINT [fk_inventory_report_detail
 ALTER TABLE [inventory_report_detail] ADD CONSTRAINT [fk_inventory_report_detail_expected_shelf_level_id] FOREIGN KEY ([expected_shelf_level_id]) REFERENCES [shelf_level] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
 ALTER TABLE [inventory_report_detail] ADD CONSTRAINT [fk_inventory_report_detail_detected_shelf_level_id] FOREIGN KEY ([detected_shelf_level_id]) REFERENCES [shelf_level] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
 ALTER TABLE [book_issue_detail] ADD CONSTRAINT [fk_book_issue_detail_issue_id] FOREIGN KEY ([issue_id]) REFERENCES [book_issue] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
+ALTER TABLE [book_issue] ADD CONSTRAINT [fk_book_issue_related_issue_id] FOREIGN KEY ([related_issue_id]) REFERENCES [book_issue] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
 ALTER TABLE [book_issue_detail] ADD CONSTRAINT [fk_book_issue_detail_book_item_id] FOREIGN KEY ([book_item_id]) REFERENCES [book_item] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
 ALTER TABLE [config_battery_robot] ADD CONSTRAINT [fk_config_battery_robot_account_id] FOREIGN KEY ([account_id]) REFERENCES [account] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
 ALTER TABLE [config_battery_robot] ADD CONSTRAINT [fk_config_battery_robot_robot_id] FOREIGN KEY ([robot_id]) REFERENCES [robot] ([id]) ON UPDATE CASCADE ON DELETE NO ACTION;
@@ -415,6 +417,7 @@ CREATE INDEX [ix_inventory_report_detail_book_item_id] ON [inventory_report_deta
 CREATE INDEX [ix_inventory_report_detail_expected_shelf_level_id] ON [inventory_report_detail] ([expected_shelf_level_id]);
 CREATE INDEX [ix_inventory_report_detail_detected_shelf_level_id] ON [inventory_report_detail] ([detected_shelf_level_id]);
 CREATE INDEX [ix_book_issue_detail_issue_id] ON [book_issue_detail] ([issue_id]);
+CREATE INDEX [ix_book_issue_related_issue_id] ON [book_issue] ([related_issue_id]);
 CREATE INDEX [ix_book_issue_detail_book_item_id] ON [book_issue_detail] ([book_item_id]);
 CREATE INDEX [ix_config_battery_robot_account_id] ON [config_battery_robot] ([account_id]);
 CREATE INDEX [ix_config_battery_robot_robot_id] ON [config_battery_robot] ([robot_id]);

@@ -1,0 +1,24 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Open return receipts
+    App->>API: GET /api/book-loans/returns?page=1&pageSize=20
+    API->>Service: GetReturnsAsync(page, pageSize)
+    Service->>Repo: GetReturnReceiptsAsync(page, pageSize)
+    Repo->>DB: Read BOOK_ISSUE where IssueType = RETURN
+    DB-->>Repo: Paginated return receipts
+    Repo-->>Service: Receipt records
+    Service->>Repo: GetDetailsAsync(receiptIds)
+    Repo->>DB: Read BOOK_ISSUE_DETAIL
+    DB-->>Repo: Returned item ids and notes
+    Repo-->>Service: Receipt details
+    Service-->>API: BookReturnListResponse
+    API-->>App: 200 BaseResponse success
+    App-->>Librarian: Display return receipt list
+
+    Note over API,DB: There is no separate BookReceipt entity. Receipts are BookIssue records with IssueType = RETURN.

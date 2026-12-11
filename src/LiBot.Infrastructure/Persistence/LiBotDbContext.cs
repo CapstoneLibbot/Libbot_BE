@@ -369,6 +369,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<BookIssue>(entity =>
         {
             entity.ToTable("BOOK_ISSUE"); entity.HasKey(x => x.Id);
+            entity.HasOne<BookIssue>().WithMany().HasForeignKey(x => x.RelatedIssueId).OnDelete(DeleteBehavior.NoAction);
         });
         modelBuilder.Entity<BookIssueDetail>(entity =>
         {

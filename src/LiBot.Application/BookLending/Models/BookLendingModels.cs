@@ -12,6 +12,8 @@ public sealed record UpdateBookLoanStatusRequest(string Status);
 
 public sealed record UpdateBookLoanNoteRequest(string? Note);
 
+public sealed record UpdateBookReturnRequest(string? Note);
+
 public sealed record BookLoanListResponse(
     IReadOnlyList<BookLoanResponse> Items,
     int Page,
@@ -47,6 +49,7 @@ public sealed record BookLoanResponse(
 
 public sealed record BookReturnResponse(
     Guid Id,
+    Guid? RelatedIssueId,
     string ReceiptType,
     string Status,
     DateOnly? ReceivedDate,

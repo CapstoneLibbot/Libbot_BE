@@ -9,8 +9,10 @@ public sealed class BookIssue : Entity
     public string Status { get; private set; }
     public int Total { get; private set; }
     public string? Note { get; private set; }
+    public Guid? RelatedIssueId { get; private set; }
 
-    public BookIssue(string issueType, string status, int total, DateOnly? issueDate = null, string? note = null)
+    public BookIssue(string issueType, string status, int total, DateOnly? issueDate = null, string? note = null,
+        Guid? relatedIssueId = null)
     {
         if (string.IsNullOrWhiteSpace(issueType) || string.IsNullOrWhiteSpace(status))
             throw new ArgumentException("Issue type and status are required.");
@@ -22,6 +24,7 @@ public sealed class BookIssue : Entity
         Total = total;
         IssueDate = issueDate;
         Note = note?.Trim();
+        RelatedIssueId = relatedIssueId;
     }
 
     public void UpdateStatus(string status)

@@ -1,0 +1,28 @@
+%%{init: {"theme": "base", "flowchart": {"htmlLabels": false, "nodeSpacing": 60, "rankSpacing": 55, "curve": "linear"}, "themeVariables": {"primaryColor": "#ffffff", "primaryBorderColor": "#000000", "primaryTextColor": "#000000", "lineColor": "#000000"}}}%%
+flowchart TD
+    classDef box fill:#ffffff,stroke:#000000,color:#000000,stroke-width:1.2px;
+    classDef note fill:#fff2cc,stroke:#d6b656,color:#000000,stroke-width:1.2px;
+
+    Controller["BookLendingController<br/><br/>GET loans<br/>GET loan by id<br/>POST borrow<br/>POST return<br/>PATCH status<br/>PATCH note<br/>POST cancel<br/>GET returns"]:::box
+    Models["Book Lending Models<br/><br/>BorrowBooksRequest<br/>ReturnBooksRequest<br/>UpdateBookLoanStatusRequest<br/>UpdateBookLoanNoteRequest<br/>BookLoanResponse<br/>BookReturnResponse<br/>Paged responses"]:::box
+    IService["«interface»<br/>IBookLendingService<br/><br/>GetLoansAsync<br/>GetLoanAsync<br/>BorrowAsync<br/>ReturnAsync<br/>UpdateStatusAsync<br/>UpdateNoteAsync<br/>CancelAsync<br/>GetReturnsAsync"]:::box
+    Service["BookLendingService<br/><br/>Lending rules<br/>Return workflow<br/>Status and note updates<br/>Transaction boundary"]:::box
+    IRepository["«interface»<br/>IBookLendingRepository<br/><br/>Loan and receipt queries<br/>Details and book items<br/>Persistence operations"]:::box
+    Repository["BookLendingRepository<br/><br/>Filters BORROW / RETURN<br/>Pagination<br/>EF Core persistence"]:::box
+    Db["LiBotDbContext<br/><br/>BOOK_ISSUE<br/>BOOK_ISSUE_DETAIL<br/>BOOK_ITEM"]:::box
+    Issue["BookIssue<br/><br/>IssueType = BORROW<br/>IssueType = RETURN<br/>Status<br/>Total<br/>Note"]:::box
+    Detail["BookIssueDetail<br/><br/>IssueId<br/>BookItemId<br/>Note"]:::box
+    Item["BookItem<br/><br/>Barcode<br/>Status<br/>Expected shelf<br/>Current shelf"]:::box
+    Note["Design note<br/><br/>The current backend represents a return receipt with BookIssue where IssueType = RETURN. There is no separate BookReceipt entity."]:::note
+
+    Controller -->|uses| IService
+    Controller -.->|request / response| Models
+    Service -.->|implements| IService
+    Service -->|uses| IRepository
+    Repository -.->|implements| IRepository
+    Repository -->|persists| Db
+    Service -->|creates / updates| Issue
+    Issue -->|contains| Detail
+    Service -->|updates status| Item
+    Detail -->|references| Item
+    Issue -->|maps to| Db

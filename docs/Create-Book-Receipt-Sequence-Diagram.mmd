@@ -1,0 +1,37 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Select active loan and enter return details
+    App->>API: POST /api/book-loans/{loanId}/return
+    API->>Service: ReturnAsync(loanId, ReturnBooksRequest)
+    Service->>Repo: Begin Serializable transaction
+    Service->>Repo: GetLoanForUpdateAsync(loanId)
+    Repo->>DB: Find BORROW record in BOOK_ISSUE
+    DB-->>Repo: Loan or null
+    Repo-->>Service: Active loan
+    Service->>Repo: GetDetailsAsync(loanId)
+    Repo->>DB: Read BOOK_ISSUE_DETAIL
+    DB-->>Repo: Loan item details
+    Repo-->>Service: Details
+    Service->>Service: Select all or validate selected BookItemIds
+    Service->>Repo: GetBookItemsForUpdateAsync(selectedIds)
+    Repo->>DB: Lock BOOK_ITEM rows
+    DB-->>Repo: Borrowed items
+    Repo-->>Service: BookItems
+    Service->>Service: Create BookIssue with IssueType RETURN
+    Service->>Service: Create BookIssueDetail rows
+    Service->>Service: Return items to expected shelves
+    Service->>Service: Set loan Returned or PartiallyReturned
+    Service->>Repo: AddIssue + AddDetails + SaveChangesAsync
+    Repo->>DB: Insert receipt and details
+    Repo->>DB: Update items and loan status
+    DB-->>Repo: Transaction saved
+    Repo-->>Service: Return receipt id
+    Service-->>API: BookLoanResponse with ReturnReceiptId
+    API-->>App: 200 BaseResponse success
+    App-->>Librarian: Display created return receipt

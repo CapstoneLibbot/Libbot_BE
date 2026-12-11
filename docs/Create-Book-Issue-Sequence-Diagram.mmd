@@ -1,0 +1,29 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Select available book items and enter note
+    App->>API: POST /api/book-loans
+    API->>Service: BorrowAsync(BorrowBooksRequest)
+    Service->>Repo: Begin Serializable transaction
+    Service->>Repo: Normalize BookItemIds
+    Service->>Repo: GetBookItemsForUpdateAsync(ids)
+    Repo->>DB: Read and lock BOOK_ITEM rows
+    DB-->>Repo: Book items
+    Repo-->>Service: Book items
+    Service->>Service: Verify all items exist and are Available
+    Service->>Service: Create BookIssue with IssueType BORROW
+    Service->>Service: Create BookIssueDetail for each item
+    Service->>Service: Set each item status to Borrowed
+    Service->>Repo: AddIssue + AddDetails + SaveChangesAsync
+    Repo->>DB: Insert BOOK_ISSUE and BOOK_ISSUE_DETAIL
+    Repo->>DB: Update BOOK_ITEM status
+    DB-->>Repo: Transaction saved
+    Repo-->>Service: Created issue
+    Service-->>API: BookLoanResponse
+    API-->>App: 201 Created
+    App-->>Librarian: Display borrowed loan

@@ -1,0 +1,122 @@
+%%{init: {"theme":"base","themeVariables":{"background":"#ffffff","primaryColor":"#ffffff","primaryTextColor":"#000000","primaryBorderColor":"#000000","lineColor":"#000000","actorBkg":"#ffffff","actorBorder":"#000000","actorTextColor":"#000000","actorLineColor":"#000000","signalColor":"#000000","signalTextColor":"#000000","labelBoxBkgColor":"#ffffff","labelBoxBorderColor":"#000000","labelTextColor":"#000000","noteBkgColor":"#fff2cc","noteBorderColor":"#d6b656","noteTextColor":"#000000"}}}%%
+sequenceDiagram
+actor Librarian
+participant App as Library Admin UI
+participant API as BookLendingController
+participant Service as BookLendingService
+participant Repo as BookLendingRepository
+participant DB as LiBotDbContext
+
+rect rgb(245, 250, 255)
+    Note over Librarian,DB: CREATE BOOK ISSUE - borrow books
+    Librarian->>+App: Select available book items and enter note
+    App->>+API: POST /api/book-loans
+    API->>+Service: BorrowAsync(BorrowBooksRequest)
+    Service->>+Repo: Begin Serializable transaction
+    Service->>Repo: Normalize BookItemIds
+    Service->>Repo: GetBookItemsForUpdateAsync(ids)
+    Repo->>+DB: Read and lock BOOK_ITEM rows
+    DB-->>-Repo: Book items
+    Repo-->>Service: Book items
+    Service->>Service: Verify all items exist and are Available
+    Service->>Service: Create BookIssue with IssueType BORROW
+    Service->>Service: Create BookIssueDetail for each item
+    Service->>Service: Set each item status to Borrowed
+    Service->>Repo: AddIssue + AddDetails + SaveChangesAsync
+    Repo->>DB: Insert BOOK_ISSUE and BOOK_ISSUE_DETAIL
+    Repo->>DB: Update BOOK_ITEM status
+    DB-->>Repo: Transaction saved
+    Repo-->>-Service: Created issue
+    Service->>Service: Build BookLoanResponse
+    Service-->>API: BookLoanResponse
+    API-->>App: 201 Created
+    App-->>-Librarian: Display borrowed loan
+end
+
+rect rgb(250, 250, 250)
+    Note over Librarian,DB: READ BOOK ISSUES
+    Librarian->>+App: Open book loans
+    App->>+API: GET /api/book-loans?status={status}&page=1&pageSize=20
+    API->>+Service: GetLoansAsync(status, page, pageSize)
+    Service->>+Repo: GetLoansAsync(status, page, pageSize)
+    Repo->>+DB: Read BOOK_ISSUE where IssueType = BORROW
+    DB-->>-Repo: Paginated loan records
+    Repo-->>-Service: Loan records
+    Service->>Repo: GetDetailsAsync(issueIds)
+    Repo->>DB: Read BOOK_ISSUE_DETAIL and BOOK_ITEM
+    DB-->>Repo: Loan item data
+    Repo-->>-Service: Item details
+    Service-->>API: BookLoanListResponse
+    API-->>App: 200 BaseResponse success
+    App-->>-Librarian: Display loan list
+
+    Librarian->>App: Open one loan
+    App->>API: GET /api/book-loans/{id}
+    API->>Service: GetLoanAsync(id)
+    Service->>Repo: GetLoanAsync(id)
+    Repo->>DB: Find BORROW issue by id
+    DB-->>Repo: Loan or null
+    Repo-->>Service: Loan
+    Service->>Service: Build BookLoanResponse
+    Service-->>API: BookLoanResponse or not found
+    API-->>App: 200 OK or 404 Not Found
+end
+
+rect rgb(245, 250, 255)
+    Note over Librarian,DB: UPDATE BOOK ISSUE STATUS OR NOTE
+    Librarian->>+App: Edit loan status or note
+    alt Mark loan overdue
+        App->>+API: PATCH /api/book-loans/{id}/status
+        API->>+Service: UpdateStatusAsync(id, Overdue)
+        Service->>+Repo: GetLoanForUpdateAsync(id)
+        Repo->>+DB: Find active BORROW issue
+        DB-->>-Repo: Loan or null
+        Repo-->>Service: Loan
+        Service->>Service: Verify current status is active
+        Service->>Service: Update status to Overdue
+    else Edit loan note
+        App->>API: PATCH /api/book-loans/{id}/note
+        API->>Service: UpdateNoteAsync(id, request)
+        Service->>Repo: GetLoanForUpdateAsync(id)
+        Repo->>DB: Find BORROW issue
+        DB-->>Repo: Loan or null
+        Repo-->>Service: Loan
+        Service->>Service: Update Note
+    end
+    Service->>Repo: SaveChangesAsync()
+    Repo->>DB: UPDATE BOOK_ISSUE
+    DB-->>Repo: Updated loan
+    Service-->>API: BookLoanResponse
+    API-->>App: 200 BaseResponse success
+    App-->>-Librarian: Display updated loan
+end
+
+rect rgb(250, 250, 250)
+    Note over Librarian,DB: CANCEL BOOK ISSUE - business delete
+    Librarian->>+App: Cancel active loan
+    App->>+API: POST /api/book-loans/{id}/cancel
+    API->>+Service: CancelAsync(id)
+    Service->>+Repo: Begin Serializable transaction
+    Service->>Repo: GetLoanForUpdateAsync(id)
+    Repo->>+DB: Find BORROW issue
+    DB-->>-Repo: Loan or null
+    Repo-->>Service: Loan
+    Service->>Repo: GetDetailsAsync(id)
+    Repo->>DB: Read loan items
+    DB-->>Repo: Details
+    Repo-->>Service: Details
+    Service->>Repo: GetBookItemsForUpdateAsync(itemIds)
+    Repo->>DB: Lock BOOK_ITEM rows
+    DB-->>Repo: Borrowed items
+    Repo-->>Service: Items
+    Service->>Service: Return borrowed items to expected shelves
+    Service->>Service: Set loan status to Cancelled
+    Service->>Repo: SaveChangesAsync()
+    Repo->>DB: Update BOOK_ITEM and BOOK_ISSUE
+    DB-->>Repo: Transaction saved
+    Service-->>API: Cancelled BookLoanResponse
+    API-->>App: 200 BaseResponse success
+    App-->>-Librarian: Display cancelled loan
+end
+
+Note over API,DB: There is no hard-delete endpoint for BookIssue. Return and cancel preserve transaction history while changing business state.

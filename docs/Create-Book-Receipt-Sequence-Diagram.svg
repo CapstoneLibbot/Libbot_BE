@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1500" viewBox="0 0 1600 1500" role="img" aria-labelledby="title desc">
+  <title id="title">Create Book Receipt Sequence Diagram</title>
+  <desc id="desc">Sequence diagram for returning borrowed books and creating a return receipt in LiBot.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#111" />
+    </marker>
+    <marker id="arrowOpen" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="strokeWidth">
+      <path d="M1,1 L9,4 L1,7" fill="none" stroke="#111" stroke-width="1.5" />
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #111; }
+      .participant { fill: #fff; stroke: #111; stroke-width: 1.5; }
+      .life { stroke: #555; stroke-width: 1.2; stroke-dasharray: 7 6; }
+      .call { stroke: #111; stroke-width: 1.5; marker-end: url(#arrow); }
+      .reply { stroke: #111; stroke-width: 1.4; stroke-dasharray: 6 4; marker-end: url(#arrowOpen); }
+      .self { fill: none; stroke: #111; stroke-width: 1.5; marker-end: url(#arrow); }
+      .label { font-size: 15px; text-anchor: middle; }
+      .actor { font-size: 16px; text-anchor: middle; font-weight: 600; }
+      .frame { fill: none; stroke: #111; stroke-width: 1.2; }
+      .frame-title { fill: #fff; stroke: #111; stroke-width: 1.2; }
+      .note { fill: #fff2cc; stroke: #d6b656; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1500" fill="#fff" />
+  <text x="800" y="32" text-anchor="middle" font-size="23" font-weight="700">Create Book Receipt</text>
+
+  <!-- Participants and lifelines -->
+  <g class="participant"><rect x="35" y="55" width="170" height="52"/><text class="actor" x="120" y="87">Librarian</text></g>
+  <g class="participant"><rect x="275" y="55" width="190" height="52"/><text class="actor" x="370" y="87">Library Admin UI</text></g>
+  <g class="participant"><rect x="535" y="55" width="210" height="52"/><text class="actor" x="640" y="87">BookLendingController</text></g>
+  <g class="participant"><rect x="815" y="55" width="190" height="52"/><text class="actor" x="910" y="87">BookLendingService</text></g>
+  <g class="participant"><rect x="1075" y="55" width="210" height="52"/><text class="actor" x="1180" y="87">BookLendingRepository</text></g>
+  <g class="participant"><rect x="1355" y="55" width="190" height="52"/><text class="actor" x="1450" y="87">LiBotDbContext</text></g>
+  <path class="life" d="M120 107 V1365 M370 107 V1365 M640 107 V1365 M910 107 V1365 M1180 107 V1365 M1450 107 V1365" />
+
+  <!-- Request and transaction setup -->
+  <path class="call" d="M120 150 H370"/><text class="label" x="245" y="140">Select loan and enter return details</text>
+  <path class="call" d="M370 205 H640"/><text class="label" x="505" y="195">POST /api/book-loans/{loanId}/return</text>
+  <path class="call" d="M640 260 H910"/><text class="label" x="775" y="250">ReturnAsync(loanId, ReturnBooksRequest)</text>
+  <path class="call" d="M910 315 H1180"/><text class="label" x="1045" y="305">Begin Serializable transaction</text>
+  <path class="call" d="M910 370 H1180"/><text class="label" x="1045" y="360">GetLoanForUpdateAsync(loanId)</text>
+  <path class="call" d="M1180 425 H1450"/><text class="label" x="1315" y="415">Find BORROW in BOOK_ISSUE</text>
+  <path class="reply" d="M1450 480 H1180"/><text class="label" x="1315" y="470">Loan or not found</text>
+  <path class="reply" d="M1180 535 H910"/><text class="label" x="1045" y="525">Loan record</text>
+
+  <!-- Alternative outcomes -->
+  <rect class="frame" x="520" y="565" width="1035" height="190" />
+  <rect class="frame-title" x="520" y="565" width="140" height="30" />
+  <text x="535" y="586" font-size="15" font-weight="700">alt outcomes</text>
+  <path d="M520 650 H1555" stroke="#111" stroke-width="1" stroke-dasharray="5 4" />
+  <text x="535" y="620" font-size="14" font-weight="700">[Loan not found]</text>
+  <path class="reply" d="M910 635 H640"/><text class="label" x="775" y="625">Book loan was not found</text>
+  <path class="reply" d="M640 645 H370"/><text class="label" x="505" y="635">404 BaseResponse error</text>
+  <text x="535" y="680" font-size="14" font-weight="700">[Already returned or cancelled]</text>
+  <path class="reply" d="M910 700 H640"/><text class="label" x="775" y="690">Status conflict</text>
+  <path class="reply" d="M640 725 H370"/><text class="label" x="505" y="715">409 BaseResponse error</text>
+
+  <!-- Active loan return -->
+  <path class="call" d="M910 800 H1180"/><text class="label" x="1045" y="790">GetDetailsAsync(loanId)</text>
+  <path class="call" d="M1180 850 H1450"/><text class="label" x="1315" y="840">Read BOOK_ISSUE_DETAIL</text>
+  <path class="reply" d="M1450 900 H1180"/><text class="label" x="1315" y="890">Loan book item details</text>
+  <path class="reply" d="M1180 950 H910"/><text class="label" x="1045" y="940">BookIssueDetail list</text>
+
+  <rect class="frame" x="790" y="975" width="510" height="135" />
+  <rect class="frame-title" x="790" y="975" width="190" height="30" />
+  <text x="805" y="996" font-size="15" font-weight="700">alt item selection</text>
+  <text x="810" y="1030" font-size="14">[BookItemIds supplied] Validate membership in this loan</text>
+  <path d="M790 1050 H1300" stroke="#111" stroke-width="1" stroke-dasharray="5 4" />
+  <text x="810" y="1080" font-size="14">[No selection] Return all remaining borrowed items</text>
+
+  <path class="call" d="M910 1140 H1180"/><text class="label" x="1045" y="1130">GetBookItemsForUpdateAsync(selectedIds)</text>
+  <path class="call" d="M1180 1190 H1450"/><text class="label" x="1315" y="1180">Lock/read BOOK_ITEM rows</text>
+  <path class="reply" d="M1450 1240 H1180"/><text class="label" x="1315" y="1230">Borrowed book items</text>
+  <path class="reply" d="M1180 1290 H910"/><text class="label" x="1045" y="1280">BookItem list</text>
+
+  <!-- Service work and persistence -->
+  <path class="self" d="M910 1320 h45 v28 h-45"/><text class="label" x="1015" y="1330">Validate borrowed status; create RETURN BookIssue + details</text>
+  <text class="label" x="910" y="1380">Restore items to expected shelves; set loan to Returned / PartiallyReturned</text>
+
+  <rect class="note" x="50" y="1410" width="1490" height="65" rx="2" />
+  <text x="70" y="1435" font-size="14" font-weight="700">Design note</text>
+  <text x="70" y="1458" font-size="14">The current backend has no separate BookReceipt entity. A return receipt is stored as BookIssue with IssueType = RETURN. Return persistence and loan/item updates occur in one Serializable transaction.</text>
+</svg>
