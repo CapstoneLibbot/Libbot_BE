@@ -1,11 +1,13 @@
 
-using System.Text.Json;
+using LiBot.Domain.Enums;
 
 namespace LiBot.Application.Models;
 
-public record WorkflowResponse(Guid Id, string Name, string? Description, string Type, string? Code, bool IsActive,
-    IReadOnlyList<WorkflowTaskResponse> Tasks)
-{
-    public IReadOnlyList<WorkflowStepResponse> Steps => Tasks.OrderBy(task => task.Sequence)
-        .SelectMany(task => task.Steps.OrderBy(step => step.Sequence)).ToArray();
-}
+public record WorkflowResponse(
+    Guid Id,
+    string Name,
+    string? Description,
+    string Type,
+    string? Code,
+    WorkflowStatus Status,
+    IReadOnlyList<WorkflowStepResponse> Steps);

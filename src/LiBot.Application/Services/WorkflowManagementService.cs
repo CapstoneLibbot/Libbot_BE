@@ -49,14 +49,16 @@ public sealed class WorkflowManagementService(
         if (WorkflowTypeCatalog.IsSystemWorkflow(normalizedType))
             return Invalid<WorkflowResponse>($"System workflow '{normalizedType}' must be created from its built-in template.");
 
+        if (!TryParseStatus(request.Status, out var status))
+            return Invalid<WorkflowResponse>("status must be Draft, Active or Inactive.");
         var tasks = GetTasks(request);
         var validationError = documents.ValidateTasksForWorkflowType(normalizedType, tasks);
         if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
 
         var workflow = new WorkflowDefinition(request.Name, request.Description ?? string.Empty);
         workflow.SetType(normalizedType);
-        workflow.SetCode(null);
-        workflow.SetActive(request.IsActive ?? true);
+        workflow.SetCode(request.Code);
+        workflow.SetStatus(status);
         await repository.CreateAsync(workflow, tasks, cancellationToken);
         var aggregate = await repository.GetByIdAsync(workflow.Id, tracking: false, cancellationToken);
         return Success(ToResponse(aggregate!));
@@ -71,7 +73,7 @@ public sealed class WorkflowManagementService(
             step.Sequence,
             step.Name,
             step.Name,
-            [new WorkflowStepWriteRequest(1, step.Type, step.Name, step.Configuration, step.Name)])).ToList();
+            [new WorkflowStepWriteRequest(1, step.Type, step.Name, step.Configuration)])).ToList();
         var validationError = documents.ValidateTasks(tasks);
         if (validationError is not null) return Invalid<WorkflowResponse>(validationError);
 
@@ -97,6 +99,8 @@ public sealed class WorkflowManagementService(
         var requestedType = string.IsNullOrWhiteSpace(request.Type) ? workflow.Type : request.Type;
         if (!WorkflowTypeCatalog.TryNormalize(requestedType, out var normalizedType))
             return Invalid<WorkflowResponse>($"Unsupported workflow type '{request.Type}'.");
+        if (!TryParseStatus(request.Status, out var status, workflow.Status))
+            return Invalid<WorkflowResponse>("status must be Draft, Active or Inactive.");
 
         var tasks = GetTasks(request);
         if (WorkflowTypeCatalog.IsSystemWorkflow(workflow.Type))
@@ -112,7 +116,8 @@ public sealed class WorkflowManagementService(
 
         workflow.Update(request.Name, request.Description ?? string.Empty);
         workflow.SetType(normalizedType);
-        workflow.SetActive(request.IsActive ?? workflow.IsActive);
+        workflow.SetCode(request.Code);
+        workflow.SetStatus(status);
         if (!await repository.UpdateAsync(workflow, tasks, cancellationToken))
             return Conflict<WorkflowResponse>("This workflow has job history and its steps cannot be replaced.");
         var updated = await repository.GetByIdAsync(id, tracking: false, cancellationToken);
@@ -151,31 +156,36 @@ public sealed class WorkflowManagementService(
     }
 
     private static IReadOnlyList<WorkflowTaskWriteRequest> GetTasks(WorkflowWriteRequest request) =>
-        request.Steps is null ? request.Tasks ?? [] : request.Steps.OrderBy(step => step.Sequence)
+        request.Steps is null ? [] : request.Steps.OrderBy(step => step.Sequence)
             .Select(step => new WorkflowTaskWriteRequest(step.Sequence, step.Name ?? step.Type,
                 step.Description, [step])).ToList();
 
     private static WorkflowResponse ToResponse(LiBot.Application.Workflow.WorkflowAggregate aggregate)
     {
-        var tasks = new List<WorkflowTaskResponse>();
+        var steps = new List<WorkflowStepResponse>();
         foreach (var task in aggregate.Tasks.OrderBy(item => item.SequenceNumber))
         {
             var taskSteps = aggregate.Steps.TryGetValue(task.Id, out var values)
                 ? values.OrderBy(item => item.SequenceNo).ToList()
                 : [];
-            var responses = new List<WorkflowStepResponse>(taskSteps.Count);
             foreach (var step in taskSteps)
             {
                 var configuration = ParseConfiguration(step.Configuration);
                 var stepName = ReadStepName(configuration) ?? (taskSteps.Count == 1 ? task.Name : $"{task.Name} {step.SequenceNo}");
-                responses.Add(new WorkflowStepResponse(step.Id, step.SequenceNo, step.StepType, stepName,
+                steps.Add(new WorkflowStepResponse(step.Id, step.SequenceNo, step.StepType, stepName,
                     configuration, step.Description));
             }
-            tasks.Add(new WorkflowTaskResponse(task.Id, task.SequenceNumber, task.Name, task.Description, responses));
         }
         var workflow = aggregate.Workflow;
         return new WorkflowResponse(workflow.Id, workflow.Name, workflow.Description, workflow.Type,
-            workflow.Code, workflow.IsActive, tasks);
+            workflow.Code, workflow.Status, steps);
+    }
+
+    private static bool TryParseStatus(WorkflowStatus? value, out WorkflowStatus status,
+        WorkflowStatus defaultStatus = WorkflowStatus.Draft)
+    {
+        status = value ?? defaultStatus;
+        return Enum.IsDefined(status);
     }
 
     private static string? ReadStepName(System.Text.Json.JsonElement? configuration) =>

@@ -82,7 +82,7 @@ public sealed class DirectStepSqlServerTests
         var repository = new WorkflowRepository(db);
         var service = new WorkflowManagementService(repository,
             new WorkflowDocumentService(new LiBot.Infrastructure.Workflow.WorkflowDocumentRepository(db)));
-        var request = new WorkflowWriteRequest("Direct API test", null, "GENERAL", false, Steps:
+        var request = new WorkflowWriteRequest("Direct API test", null, "GENERAL", null, LiBot.Domain.Enums.WorkflowStatus.Inactive, Steps:
         [new WorkflowStepWriteRequest(1, "END", "Finish", JsonSerializer.SerializeToElement(new { result_status = "SUCCEEDED" }))]);
         var created = await service.CreateAsync(request, default);
         Assert.NotNull(created.Value);

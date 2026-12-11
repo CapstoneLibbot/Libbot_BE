@@ -22,7 +22,6 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
                 item.Type,
                 item.Code,
                 item.Status,
-                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
                 item.CreateAt))
             .ToListAsync(cancellationToken);
 
@@ -64,7 +63,6 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
                 item.Type,
                 item.Code,
                 item.Status,
-                item.Status == LiBot.Domain.Enums.WorkflowStatus.Active,
                 item.CreateAt))
             .ToListAsync(cancellationToken);
 

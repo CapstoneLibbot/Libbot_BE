@@ -82,13 +82,18 @@ public class WorkflowController(
         return workflow is null ? NotFound() : Ok(workflow);
     }
 
-    /// <summary>Tạo workflow mới.</summary>
+    /// <summary>Tạo workflow động.</summary>
+    /// <remarks>
+    /// Tạo bản ghi WORKFLOW và toàn bộ WORKFLOW_STEP trong cùng một transaction.
+    /// Mỗi Configuration do FE gửi phải là JSON object và sẽ được lưu cùng step tương ứng.
+    /// </remarks>
     [HttpPost]
-    public async Task<ActionResult<WorkflowResponse>> Create(WorkflowWriteRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult<BaseResponse<WorkflowResponse>>> Create(WorkflowWriteRequest request, CancellationToken cancellationToken)
     {
         var result = await workflows.CreateAsync(request, cancellationToken);
         if (result.Status == WorkflowOperationStatus.Invalid) return BadRequest(new { message = result.Message });
-        return CreatedAtAction(nameof(GetById), new { id = result.Value!.Id }, result.Value);
+        return CreatedAtAction(nameof(GetById), new { id = result.Value!.Id },
+            new BaseResponse<WorkflowResponse>(result.Value, "Tạo workflow thành công."));
     }
 
     /// <summary>Cập nhật workflow theo ID.</summary>

@@ -27,6 +27,13 @@ var dotEnvSettings = DotEnvLoader.Load();
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddInMemoryCollection(dotEnvSettings);
 
+// The default Windows Event Log provider requires elevated permissions on some
+// development machines. Keep application logs in the console so the API can
+// start normally when it is run from a regular user account.
+builder.Logging.ClearProviders();
+builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
+builder.Logging.AddConsole();
+
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwtOptions.Key) || Encoding.UTF8.GetByteCount(jwtOptions.Key) < 32)
@@ -257,10 +264,11 @@ using (var scope = app.Services.CreateScope())
         var wfService = scope.ServiceProvider.GetRequiredService<LiBot.Application.Interfaces.IWorkflowManagementService>();
         var operational = await wfService.GetAllOperationalAsync(CancellationToken.None);
         var activeInventory = operational
-            .Where(w => w.IsActive && string.Equals(w.Code, LiBot.Domain.Workflow.SystemWorkflowCodes.BookshelfInventory, StringComparison.OrdinalIgnoreCase))
+            .Where(w => w.Status == LiBot.Domain.Enums.WorkflowStatus.Active
+                && string.Equals(w.Code, LiBot.Domain.Workflow.SystemWorkflowCodes.BookshelfInventory, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        var hasNewSweep = activeInventory.Any(w => w.Tasks.Any(t => t.Steps.Any(s =>
-            string.Equals(s.Name, "SWEEP_AND_SCAN_SHELF", StringComparison.OrdinalIgnoreCase))));
+        var hasNewSweep = activeInventory.Any(w => w.Steps.Any(s =>
+            string.Equals(s.Name, "SWEEP_AND_SCAN_SHELF", StringComparison.OrdinalIgnoreCase)));
         if (!hasNewSweep)
         {
             foreach (var oldWf in activeInventory)
