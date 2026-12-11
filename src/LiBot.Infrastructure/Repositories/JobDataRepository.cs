@@ -32,6 +32,17 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             .Select(item => item.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(string? executionMode, CancellationToken cancellationToken)
+    {
+        var query = db.Jobs.Where(item => item.Status == "Running" || item.Status == "Pending");
+        if (!string.IsNullOrWhiteSpace(executionMode))
+        {
+            var normalized = executionMode.Trim().ToLowerInvariant();
+            query = query.Where(item => item.ExecutionMode == normalized);
+        }
+        return await query.OrderByDescending(item => item.CreatedAtUtc).ToListAsync(cancellationToken);
+    }
+
     public Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken)
     {
         var query = tracking ? db.Jobs : db.Jobs.AsNoTracking();

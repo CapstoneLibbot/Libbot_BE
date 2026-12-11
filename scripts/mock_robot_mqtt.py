@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 import paho.mqtt.client as mqtt
 
 ROOT_TOPIC = "libot/v1"
-STEP_TYPES = ["DISPLAY", "EVALUATE", "MOVE", "NOTIFY", "PROCESS_DATA", "SCAN", "WAIT"]
+STEP_TYPES = ["DISPLAY", "END", "EVALUATE", "MOVE", "NOTIFY", "PROCESS_DATA", "SCAN", "WAIT"]
 
 
 def utc_now_iso(offset_sec: float = 0.0) -> str:
@@ -411,13 +411,16 @@ class MockRobotMqtt:
                     "job_id": ex.get("job_id"),
                     "execution_mode": self.execution_mode,
                     "currentStep": ex.get("current_step"),
+                    "stepRunId": ex.get("current_step_run_id"),
                     "currentStepName": ex.get("current_step_name"),
                     "currentStepType": ex.get("current_step_type"),
                     "expectedEventType": None,
                     "allowedValues": [],
                     "expectedBookId": ex.get("book_id"),
-                    "last_result": {"status": "ok"},
-                    "last_error": None,
+                    "result": ex.get("last_result"),
+                    "last_result": ex.get("last_result"),
+                    "last_error": ex.get("last_error"),
+                    "error": ex.get("last_error"),
                 }
             return {"status": "ok", "job_id": job_id, "execution": snapshot}
 
@@ -475,6 +478,152 @@ class MockRobotMqtt:
         threading.Thread(target=_nav_worker, daemon=True).start()
         return {"status": "accepted", "command_id": goal_id}
 
+    @staticmethod
+    def _step_identifier(step: Dict[str, Any], index: int) -> str:
+        raw = step.get("sequence") if step.get("sequence") is not None else step.get("id")
+        return str(raw) if raw is not None and str(raw).strip() else f"step-{index + 1}"
+
+    @staticmethod
+    def _next_step_id(step_def: Dict[str, Any], step_result: Dict[str, Any], succeeded: bool) -> Any:
+        transitions = step_def.get("transitions") or {}
+        if not isinstance(transitions, dict):
+            transitions = {}
+        merged = {**step_def, **transitions}
+        step_type = str(step_def.get("type", "")).upper()
+
+        if step_type == "EVALUATE":
+            if step_result.get("status") == "error":
+                return merged.get("on_error")
+            if step_result.get("result"):
+                return merged.get("on_true", merged.get("on_true_step"))
+            return merged.get("on_false", merged.get("on_false_step"))
+        if step_type == "WAIT":
+            status = step_result.get("status")
+            if status == "event":
+                return merged.get("on_event", merged.get("on_success"))
+            if status == "timeout":
+                return merged.get("on_timeout", merged.get("on_timeout_step"))
+            if status == "cancelled":
+                return merged.get("on_cancel", merged.get("on_cancel_step"))
+        if succeeded:
+            return merged.get("on_success")
+        if step_result.get("status") == "timeout":
+            return merged.get("on_timeout", merged.get("on_timeout_step", merged.get("on_error")))
+        return merged.get("on_error")
+
+    def _validate_workflow_steps(self, steps: List[Any], workflow_type: str) -> Optional[str]:
+        if workflow_type in {"SEARCH_AND_GUIDE_TO_BOOK", "SEARCH_AND_GUIDE_TO_FACILITY"}:
+            for idx, step in enumerate(steps):
+                if not isinstance(step, dict) or not str(step.get("sequence") or "").strip():
+                    return f"Guidance step at index {idx} requires a non-empty string 'sequence'."
+                if "id" in step:
+                    return f"Guidance step '{step.get('sequence')}' must not contain 'id'."
+        known_ids = set()
+        for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                return f"Step at index {idx} must be a JSON object."
+            sid = self._step_identifier(step, idx)
+            if sid in known_ids:
+                return f"Duplicate step identifier '{sid}'."
+            known_ids.add(sid)
+        for idx, step in enumerate(steps):
+            transitions = step.get("transitions")
+            if transitions is None:
+                continue
+            if not isinstance(transitions, dict):
+                return f"Step '{self._step_identifier(step, idx)}' transitions must be an object."
+            for key, target in transitions.items():
+                if " " in str(key):
+                    return f"Step '{self._step_identifier(step, idx)}' has invalid transition key '{key}'."
+                if target is not None and str(target) not in known_ids:
+                    return f"Step '{self._step_identifier(step, idx)}' transition '{key}' points to unknown step '{target}'."
+        return None
+
+    def _execute_mock_step(self, job_id: str, step: Dict[str, Any]) -> Dict[str, Any]:
+        step_type = str(step.get("type", "UNKNOWN")).upper()
+        params = step.get("params") if isinstance(step.get("params"), dict) else step
+
+        if step_type == "MOVE":
+            target = params.get("target") or {}
+            with self._lock:
+                self.navigation_state = "NAVIGATING"
+                sx, sy, syaw = self.pose["x"], self.pose["y"], self.pose["yaw"]
+                if isinstance(target, dict) and "x" in target and "y" in target:
+                    tx = float(target["x"])
+                    ty = float(target["y"])
+                    tyaw = float(target.get("yaw", target.get("theta", syaw)))
+                    self.planned_path = [
+                        {"x": sx, "y": sy},
+                        {"x": (sx + tx) / 2.0, "y": (sy + ty) / 2.0},
+                        {"x": tx, "y": ty},
+                    ]
+                else:
+                    tx, ty, tyaw = sx, sy, syaw
+            nav_ticks = 6
+            for tick in range(1, nav_ticks + 1):
+                with self._lock:
+                    if self._executions.get(job_id, {}).get("cancelled") or self._stop_event.is_set():
+                        self.navigation_state = "IDLE"
+                        self.planned_path = []
+                        return {"status": "cancelled", "type": "MOVE", "move_status": "CANCELLED"}
+                    self.pose["x"] = sx + (tx - sx) * (tick / nav_ticks)
+                    self.pose["y"] = sy + (ty - sy) * (tick / nav_ticks)
+                    self.pose["yaw"] = tyaw
+                time.sleep(0.15)
+            with self._lock:
+                self.navigation_state = "IDLE"
+                self.planned_path = []
+                final_pose = dict(self.pose)
+            return {
+                "status": "ok",
+                "type": "MOVE",
+                "move_status": "COMPLETED",
+                "final_pose": final_pose,
+            }
+
+        if step_type == "NOTIFY":
+            channel = params.get("channel", "LOG")
+            message = params.get("content", params.get("message", "Notification"))
+            delivery = "simulated" if self.execution_mode == "sim" else "delivered"
+            time.sleep(0.25)
+            return {
+                "status": "notified",
+                "type": "NOTIFY",
+                "channel": channel,
+                "event_type": params.get("event_type"),
+                "message": message,
+                "payload": params.get("payload"),
+                "delivery": delivery,
+            }
+
+        if step_type == "END":
+            workflow_status = str(params.get("result_status", params.get("status", "SUCCEEDED"))).upper()
+            return {
+                "status": "ended" if workflow_status == "SUCCEEDED" else "failed",
+                "type": "END",
+                "workflow_status": workflow_status,
+                "message": params.get("message"),
+                "final_output": params.get("output", {}),
+            }
+
+        if step_type == "WAIT":
+            ev = threading.Event()
+            with self._lock:
+                self._executions[job_id]["wait_event"] = ev
+                self._executions[job_id]["wait_payload"] = None
+            woken = ev.wait(timeout=float(min(params.get("timeout_sec", 1.5), 2.0)))
+            with self._lock:
+                wait_payload = self._executions[job_id].get("wait_payload")
+                self._executions[job_id]["wait_event"] = None
+            return {
+                "status": "event" if woken else "timeout",
+                "type": "WAIT",
+                "data": wait_payload,
+            }
+
+        time.sleep(0.4)
+        return {"status": "ok", "type": step_type}
+
     def _handle_start_workflow(self, payload: Dict[str, Any], is_auto_charge: bool = False) -> Dict[str, Any]:
         steps = payload.get("steps")
         if not isinstance(steps, list):
@@ -484,6 +633,12 @@ class MockRobotMqtt:
         if not job_id:
             return {"status": "error", "message": "job_id is required."}
         initial_ctx = payload.get("initial_context") or {}
+        workflow_type = str(initial_ctx.get("workflow_type") or "").upper()
+        validation_error = self._validate_workflow_steps(steps, workflow_type)
+        if validation_error is not None:
+            return {"status": "error", "message": validation_error}
+
+        indexed = {self._step_identifier(step, idx): (idx, step) for idx, step in enumerate(steps)}
 
         with self._lock:
             self._executions[job_id] = {
@@ -491,8 +646,11 @@ class MockRobotMqtt:
                 "book_id": initial_ctx.get("book_id"),
                 "status": "accepted",
                 "current_step": None,
+                "current_step_run_id": None,
                 "current_step_name": None,
                 "current_step_type": None,
+                "last_result": None,
+                "last_error": None,
                 "cancelled": False,
                 "wait_event": None,
                 "wait_payload": None,
@@ -505,22 +663,27 @@ class MockRobotMqtt:
             time.sleep(0.2)
             final_status = "SUCCEEDED"
             error_msg = None
+            index = 0
+            visited = 0
+            maximum_steps = max(len(steps) * 4, 1)
 
-            for idx, step in enumerate(steps):
+            while 0 <= index < len(steps) and visited < maximum_steps:
                 with self._lock:
                     if self._executions[job_id]["cancelled"]:
                         final_status = "CANCELLED"
                         break
+                step = steps[index]
                 step_type = str(step.get("type", "UNKNOWN")).upper()
-                step_id = step.get("sequence") or step.get("id") or f"step-{idx + 1}"
-                step_name = step.get("name") or step_type
+                step_id = self._step_identifier(step, index)
+                step_name = step.get("name") or step_id
                 step_run_id = uuid.uuid4().hex
 
-                self._log(f"  [Workflow {job_id[:8]}] Step {idx + 1}/{len(steps)}: {step_type} ({step_name})")
+                self._log(f"  [Workflow {job_id[:8]}] Step {step_id} ({step_type})")
                 with self._lock:
                     ex_state = self._executions[job_id]
                     ex_state["status"] = "running"
                     ex_state["current_step"] = step_id
+                    ex_state["current_step_run_id"] = step_run_id
                     ex_state["current_step_name"] = step_name
                     ex_state["current_step_type"] = step_type
                 self._emit_job_state(
@@ -539,7 +702,7 @@ class MockRobotMqtt:
                     step_ev = ex_state["step_event"]
                     step_ev.clear()
                 if pause_here:
-                    self._log(f"  [Paused] Step {idx + 1}/{len(steps)} ({step_type}). Type 'n' for next step or 'auto' to finish.")
+                    self._log(f"  [Paused] Step {step_id} ({step_type}). Type 'n' for next step or 'auto' to finish.")
                     while not step_ev.wait(timeout=0.5):
                         with self._lock:
                             if ex_state["cancelled"] or self._stop_event.is_set():
@@ -549,31 +712,65 @@ class MockRobotMqtt:
                             final_status = "CANCELLED"
                             break
 
-                if step_type == "MOVE":
-                    target = (step.get("params") or step).get("target") or {}
-                    with self._lock:
-                        self.navigation_state = "NAVIGATING"
-                        if isinstance(target, dict) and "x" in target and "y" in target:
-                            self.pose["x"] = float(target["x"])
-                            self.pose["y"] = float(target["y"])
-                            self.pose["yaw"] = float(target.get("yaw", target.get("theta", self.pose["yaw"])))
-                    time.sleep(0.8)
-                    with self._lock:
-                        self.navigation_state = "IDLE"
-                elif step_type == "WAIT":
-                    # Short simulated wait; can be woken early by submit_workflow_input
-                    ev = threading.Event()
-                    with self._lock:
-                        self._executions[job_id]["wait_event"] = ev
-                    ev.wait(timeout=float(min(step.get("timeout_sec", 1.5), 2.0)))
-                else:
-                    time.sleep(0.5)
+                step_result = self._execute_mock_step(job_id, step)
+                visited += 1
+                if step_result.get("status") == "cancelled":
+                    final_status = "CANCELLED"
+                    break
+
+                succeeded = step_result.get("status") not in {"error", "failed", "timeout"}
+                if step_type == "END":
+                    succeeded = step_result.get("workflow_status") == "SUCCEEDED"
+                step_error = None if succeeded else str(step_result.get("message") or step_result.get("error") or f"Step {step_name} failed.")
+
+                with self._lock:
+                    ex_state = self._executions[job_id]
+                    ex_state["last_result"] = step_result
+                    ex_state["last_error"] = step_error
+
+                self._emit_job_state(
+                    job_id,
+                    "STEP_COMPLETED" if succeeded else "STEP_FAILED",
+                    initial_ctx.get("book_id"),
+                    step_id=step_id,
+                    step_run_id=step_run_id,
+                    step_name=step_name,
+                    step_type=step_type,
+                    result=step_result,
+                    error=step_error,
+                )
+
+                if step_type == "END":
+                    if step_result.get("workflow_status") != "SUCCEEDED":
+                        final_status = "FAILED"
+                        error_msg = step_result.get("message") or "Workflow ended with a failure status."
+                    break
+
+                next_id = self._next_step_id(step, step_result, succeeded)
+                if next_id is not None:
+                    target = indexed.get(str(next_id))
+                    if target is None:
+                        final_status = "FAILED"
+                        error_msg = f"Unknown target step: {next_id}"
+                        break
+                    index = target[0]
+                    continue
+
+                if not succeeded:
+                    final_status = "FAILED"
+                    error_msg = step_error
+                    break
+                index += 1
 
             if is_auto_charge and final_status == "SUCCEEDED":
                 self.set_battery(100.0)
 
             with self._lock:
-                self._executions[job_id]["status"] = final_status.lower()
+                self._executions[job_id]["status"] = (
+                    "completed" if final_status == "SUCCEEDED"
+                    else "cancelled" if final_status == "CANCELLED"
+                    else "error"
+                )
             self._emit_job_completed(job_id, final_status, error_msg)
             self._log(f"  [Workflow {job_id[:8]}] Finished -> {final_status}")
 
@@ -599,6 +796,8 @@ class MockRobotMqtt:
         step_run_id: Optional[str] = None,
         step_name: Optional[str] = None,
         step_type: Optional[str] = None,
+        result: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None,
     ) -> None:
         if not job_id:
             return
@@ -613,8 +812,8 @@ class MockRobotMqtt:
             "expectedEventType": None,
             "allowedValues": [],
             "expectedBookId": book_id,
-            "result": {"status": "ok"},
-            "error": None,
+            "result": result,
+            "error": error,
         }
         try:
             self.send_rpc("job.execution.state", body, topic_suffix="robot/event", timeout=5.0)

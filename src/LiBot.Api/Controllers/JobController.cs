@@ -427,6 +427,98 @@ public class JobController(
         return NoContent();
     }
 
+    /// <summary>Làm sạch toàn bộ job đang kẹt (Running/Pending), nhả lease runtime và gửi lệnh dừng robot.</summary>
+    [HttpPost("reset")]
+    public async Task<IActionResult> ResetStuckJobs(
+        [FromQuery] string? execution_mode = null,
+        CancellationToken cancellationToken = default)
+    {
+        string? normalizedMode = string.IsNullOrWhiteSpace(execution_mode)
+            ? null
+            : execution_mode.Trim().ToLowerInvariant();
+        if (normalizedMode is not null && normalizedMode is not ("real" or "sim"))
+            return BadRequest(new { message = "execution_mode must be 'real' or 'sim'." });
+
+        var stuckJobs = await jobData.GetNonTerminalJobsAsync(normalizedMode, cancellationToken);
+        var cancelledJobIds = new List<Guid>(stuckJobs.Count);
+        var now = DateTime.UtcNow;
+
+        foreach (var job in stuckJobs)
+        {
+            var task = await jobData.GetTaskAsync(job.Id, tracking: true, cancellationToken);
+            if (job.Status is "Running" or "Pending")
+            {
+                job.Cancel();
+            }
+            if (task is not null)
+            {
+                task.UpdateExecutionState(JsonSerializer.Serialize(new
+                {
+                    jobId = job.Id,
+                    execution_mode = task.ExecutionMode,
+                    status = "CANCELLED",
+                    updatedAt = now
+                }));
+            }
+            if (SimulationExecutionStore.TryGet(job.Id, out _))
+            {
+                SimulationExecutionStore.TryUpdate(job.Id, new
+                {
+                    jobId = job.Id,
+                    execution_mode = job.ExecutionMode,
+                    status = "CANCELLED",
+                    updatedAt = now
+                });
+            }
+            await jobData.SetJobTaskStatusesAsync(job.Id, "Cancelled", cancellationToken);
+            cancelledJobIds.Add(job.Id);
+        }
+
+        if (cancelledJobIds.Count > 0)
+            await jobData.SaveChangesAsync(cancellationToken);
+
+        foreach (var job in stuckJobs)
+        {
+            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = job.Id, status = "CANCELLED" }, cancellationToken);
+            await hub.Clients.All.SendAsync("JobStepChanged", new
+            {
+                jobId = job.Id,
+                execution_mode = job.ExecutionMode,
+                status = "CANCELLED",
+                updatedAt = now
+            }, cancellationToken);
+        }
+
+        var modesToReset = normalizedMode is not null ? new[] { normalizedMode } : new[] { "real", "sim" };
+        var robotReset = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mode in modesToReset)
+        {
+            runtimes.Disarm(mode);
+            try
+            {
+                using var wfResp = await robotCommands.SendAsync(mode, new { command = "cancel_all_workflows" }, cancellationToken);
+                using var navResp = await robotCommands.SendAsync(mode, new { command = "cancel_navigation" }, cancellationToken);
+                robotReset[mode] = HasStatus(wfResp.RootElement, "accepted") ? "reset" : "acknowledged";
+            }
+            catch (RobotCommandException ex)
+            {
+                logger.LogInformation(ex, "Robot '{Mode}' did not respond during reset; DB and runtime locks were cleared.", mode);
+                robotReset[mode] = "offline_or_skipped";
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                robotReset[mode] = "timeout_skipped";
+            }
+        }
+
+        return Ok(new
+        {
+            cancelledCount = cancelledJobIds.Count,
+            cancelledJobIds,
+            robotReset
+        });
+    }
+
     /// <summary>Chạy workflow của job trên runtime SIM hoặc REAL.</summary>
     /// <remarks>Với SIM, trạng thái được giữ trong bộ nhớ và không cập nhật trạng thái job trong database.</remarks>
     [HttpPost("{id:guid}/start")]

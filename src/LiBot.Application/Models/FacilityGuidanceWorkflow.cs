@@ -40,9 +40,8 @@ public static class FacilityGuidanceWorkflow
         Dictionary<string, object?> transitions) =>
         new Dictionary<string, object?>
         {
-            ["id"] = id,
+            ["sequence"] = id,
             ["type"] = type,
-            ["name"] = name,
             ["params"] = parameters,
             ["output_mapping"] = type == "MOVE" ? new Dictionary<string, object?> { ["move_status"] = "move_status", ["final_pose"] = "current_pose" } : new Dictionary<string, object?>(),
             ["transitions"] = transitions,
