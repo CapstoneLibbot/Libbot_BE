@@ -168,6 +168,13 @@ builder.Services.AddHttpClient("RobotMqttRpc", client =>
     client.BaseAddress = new Uri(robotRpcBaseUrl, UriKind.Absolute);
     client.Timeout = TimeSpan.FromSeconds(30);
 });
+var inventoryVisionBaseUrl = builder.Configuration["InventoryVision:BaseUrl"]
+    ?? "http://127.0.0.1:8001";
+builder.Services.AddHttpClient("InventoryVision", client =>
+{
+    client.BaseAddress = new Uri(inventoryVisionBaseUrl.TrimEnd('/') + "/", UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {

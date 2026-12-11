@@ -45,17 +45,22 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     return $"Step '{ids[index]}' params must be a JSON object.";
-                if (!objectConfiguration.TryGetProperty("id", out var envelopeId)
-                    || envelopeId.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(envelopeId.GetString()))
-                    return $"Step '{ids[index]}' envelope id is required.";
+                var hasId = objectConfiguration.TryGetProperty("id", out var envelopeId)
+                    && envelopeId.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(envelopeId.GetString());
+                var hasSequence = objectConfiguration.TryGetProperty("sequence", out var envelopeSeq)
+                    && envelopeSeq.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(envelopeSeq.GetString());
+                if (!hasId && !hasSequence)
+                    return $"Step '{ids[index]}' envelope id or sequence is required.";
                 if (!objectConfiguration.TryGetProperty("type", out var envelopeType)
                     || envelopeType.ValueKind != JsonValueKind.String
                     || !string.Equals(envelopeType.GetString(), step.Type, StringComparison.OrdinalIgnoreCase))
                     return $"Step '{ids[index]}' envelope type must match the configured step type.";
-                if (!objectConfiguration.TryGetProperty("name", out var envelopeName)
-                    || envelopeName.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(envelopeName.GetString()))
+                if (hasId && !hasSequence
+                    && (!objectConfiguration.TryGetProperty("name", out var envelopeName)
+                        || envelopeName.ValueKind != JsonValueKind.String
+                        || string.IsNullOrWhiteSpace(envelopeName.GetString())))
                     return $"Step '{ids[index]}' envelope name is required.";
                 if (!objectConfiguration.TryGetProperty("output_mapping", out var outputMapping)
                     || outputMapping.ValueKind != JsonValueKind.Object)
@@ -464,11 +469,17 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
     private static string GetStepId(JsonElement? configuration, string? name, int index)
     {
-        if (configuration is { ValueKind: JsonValueKind.Object } config
-            && config.TryGetProperty("id", out var configuredId)
-            && configuredId.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(configuredId.GetString()))
-            return configuredId.GetString()!;
+        if (configuration is { ValueKind: JsonValueKind.Object } config)
+        {
+            if (config.TryGetProperty("id", out var configuredId)
+                && configuredId.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(configuredId.GetString()))
+                return configuredId.GetString()!;
+            if (config.TryGetProperty("sequence", out var configuredSequence)
+                && configuredSequence.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(configuredSequence.GetString()))
+                return configuredSequence.GetString()!;
+        }
         return string.IsNullOrWhiteSpace(name) ? $"step-{index + 1}" : name;
     }
 

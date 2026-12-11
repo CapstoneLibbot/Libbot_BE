@@ -59,7 +59,7 @@ public static class WorkflowTemplates
                 new { }, new { })
         }),
         CreateFacilityGuidanceTemplate(),
-        new("bookshelf-inventory", "Ki?m k? k? s?ch", "Qu?t v? ??i so?t c?c k? ?? ch?n.", "SYSTEM", "BOOKSHELF_INVENTORY", new[]
+        new("bookshelf-inventory", "Kiểm kê kệ sách", "Quét và đối soát các kệ đã chọn.", "SYSTEM", "BOOKSHELF_INVENTORY", new[]
         {
             MakeEnvelopeStep(1, "1", "PROCESS_DATA", "ADVANCE_INVENTORY_SHELF",
                 new() { ["action"] = "ADVANCE_INVENTORY_SCOPE", ["payload"] = new { shelves = Array.Empty<object>() } },
@@ -72,16 +72,16 @@ public static class WorkflowTemplates
                 new() { ["target"] = "${selected_shelf.start_endpoint}" },
                 new Dictionary<string, string> { ["move_status"] = "move_status", ["final_pose"] = "current_pose" },
                 new { on_success = "4", on_error = "7", on_timeout = "7" }, new { }),
-            MakeEnvelopeStep(4, "4", "SCAN", "Qu?t s?ch tr?n k?", new(),
+            MakeEnvelopeStep(4, "4", "SCAN", "Quét sách trên kệ", new(),
                 new Dictionary<string, string> { ["scanned_items"] = "scanned_items" },
                 new { on_success = "5", on_error = "7", on_timeout = "7" }, new { }),
             MakeEnvelopeStep(5, "5", "PROCESS_DATA", "VERIFY_SCANNED_BOOKS",
                 new() { ["action"] = "VERIFY_BOOK", ["payload"] = new { shelf_id = "${selected_shelf.shelf_id}", scanned_items = "${scanned_items}" }, ["timeout_sec"] = 10 }, null,
                 new { on_success = "1", on_error = "7" }, new { }),
             MakeEnvelopeStep(6, "6", "END", "INVENTORY_SUCCEEDED",
-                new() { ["result_status"] = "SUCCEEDED", ["message"] = "Ki?m k? ho?n t?t." }, null, new { }, new { }),
+                new() { ["result_status"] = "SUCCEEDED", ["message"] = "Kiểm kê hoàn tất." }, null, new { }, new { }),
             MakeEnvelopeStep(7, "7", "END", "INVENTORY_FAILED",
-                new() { ["result_status"] = "FAILED", ["message"] = "Ki?m k? kh?ng ho?n t?t." }, null, new { }, new { })
+                new() { ["result_status"] = "FAILED", ["message"] = "Kiểm kê không hoàn tất." }, null, new { }, new { })
         }),
         new("library-patrol", "Library Patrol", "Patrol an ordered set of active map endpoints, capture endpoint evidence, classify observations, record route coverage and notify librarians.", "SYSTEM", "LIBRARY_PATROL", new[]
         {

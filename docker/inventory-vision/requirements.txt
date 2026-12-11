@@ -1,0 +1,7 @@
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+numpy>=1.26,<3
+pillow>=10.0,<13
+onnxruntime>=1.19,<2
+pyzbar>=0.1.9,<1
+opencv-python-headless>=4.10,<5

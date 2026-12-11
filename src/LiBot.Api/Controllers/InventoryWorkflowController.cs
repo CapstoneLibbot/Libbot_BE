@@ -1,3 +1,6 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Infrastructure.Workflow;
@@ -12,7 +15,8 @@ namespace LiBot.Api.Controllers;
 [Route("api/workflow-data/inventory")]
 public sealed class InventoryWorkflowController(
     IInventoryWorkflowService inventoryWorkflow,
-    IWorkflowDataService workflowData) : ControllerBase
+    IWorkflowDataService workflowData,
+    IHttpClientFactory httpClientFactory) : ControllerBase
 {
     [HttpPost("actions")]
     public async Task<IActionResult> ExecuteAction(
@@ -118,5 +122,44 @@ public sealed class InventoryWorkflowController(
         }
     }
 
+    [HttpPost("inspect-frame")]
+    public async Task<IActionResult> InspectFrame(
+        [FromBody] InventoryInspectFrameRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.ImageBase64))
+            return BadRequest(new { message = "image_base64 is required." });
+
+        try
+        {
+            var client = httpClientFactory.CreateClient("InventoryVision");
+            using var response = await client.PostAsJsonAsync(
+                "inspect",
+                new { image_base64 = request.ImageBase64, with_overlay = request.WithOverlay },
+                cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return StatusCode((int)response.StatusCode,
+                    new { message = string.IsNullOrWhiteSpace(body) ? "Inventory vision sidecar failed." : body });
+            }
+
+            using var document = JsonDocument.Parse(body);
+            return Ok(document.RootElement.Clone());
+        }
+        catch (HttpRequestException exception)
+        {
+            return StatusCode(503, new { message = $"Inventory vision sidecar unavailable: {exception.Message}" });
+        }
+        catch (TaskCanceledException)
+        {
+            return StatusCode(504, new { message = "Inventory vision inspection timed out." });
+        }
+    }
+
     public sealed record InventoryReportReviewRequest(string? Note);
+
+    public sealed record InventoryInspectFrameRequest(
+        [property: JsonPropertyName("image_base64")] string ImageBase64,
+        [property: JsonPropertyName("with_overlay")] bool WithOverlay = false);
 }
