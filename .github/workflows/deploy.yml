@@ -102,6 +102,10 @@ jobs:
             fi
           done
           if [ "$missing" -ne 0 ]; then exit 1; fi
+          if [ "$VM_USER" != "root" ]; then
+            echo 'VM_USER must be set to root for the configured VM.' >&2
+            exit 1
+          fi
           if ! [[ "$VM_PORT" =~ ^[0-9]+$ ]] || (( VM_PORT < 1 || VM_PORT > 65535 )); then
             echo 'VM_PORT must be a TCP port between 1 and 65535.' >&2
             exit 1
