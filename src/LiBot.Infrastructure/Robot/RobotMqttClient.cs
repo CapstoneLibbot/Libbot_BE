@@ -158,12 +158,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         }
     }
 
-    private async Task HandleMessageAsync(MqttApplicationMessageReceivedEventArgs args)
+    private Task HandleMessageAsync(MqttApplicationMessageReceivedEventArgs args)
     {
         var topicParts = args.ApplicationMessage.Topic.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (topicParts.Length != 5 || topicParts[0] != "libot" || topicParts[1] != "v1") return;
+        if (topicParts.Length != 5 || topicParts[0] != "libot" || topicParts[1] != "v1") return Task.CompletedTask;
         var runtimeId = topicParts[2].ToLowerInvariant();
-        if (runtimeId is not ("real" or "sim")) return;
+        if (runtimeId is not ("real" or "sim")) return Task.CompletedTask;
 
         var channel = topicParts[3] + "/" + topicParts[4];
         if (channel == "robot/camera")
@@ -175,7 +175,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                 System.Buffers.BuffersExtensions.CopyTo(payloadSequence, buffer);
                 _cameraStream.PublishFrame(runtimeId, buffer);
             }
-            return;
+            return Task.CompletedTask;
         }
 
         try
@@ -192,7 +192,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                 && !string.Equals(messageRuntime.GetString(), runtimeId, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning("Rejected MQTT message with mismatched runtime id on {Topic}.", args.ApplicationMessage.Topic);
-                return;
+                return Task.CompletedTask;
             }
 
             switch (topicParts[3] + "/" + topicParts[4])
@@ -201,17 +201,25 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                     CompleteCommand(root);
                     break;
                 case "robot/telemetry":
-                    await UpdateTelemetryAsync(runtimeId, payload);
+                {
+                    var clonedPayload = CloneElement(payload);
+                    RunDetached(args.ApplicationMessage.Topic, () => UpdateTelemetryAsync(runtimeId, clonedPayload));
                     break;
+                }
                 case "robot/map":
-                    await UpdateMapAsync(runtimeId, payload);
+                {
+                    var clonedPayload = CloneElement(payload);
+                    RunDetached(args.ApplicationMessage.Topic, () => UpdateMapAsync(runtimeId, clonedPayload));
                     break;
+                }
                 case "robot/rpc-request":
-                    await DispatchRpcAsync(runtimeId, root, operation, payload);
-                    break;
                 case "robot/event":
-                    await DispatchRpcAsync(runtimeId, root, operation, payload);
+                {
+                    var clonedRoot = root.Clone();
+                    var clonedPayload = CloneElement(payload);
+                    RunDetached(args.ApplicationMessage.Topic, () => DispatchRpcAsync(runtimeId, clonedRoot, operation, clonedPayload));
                     break;
+                }
                 case "robot/status":
                     var statusText = payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("status", out var ps)
                         ? ps.GetString()
@@ -226,6 +234,25 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         {
             _logger.LogWarning(exception, "Could not process MQTT message on {Topic}.", args.ApplicationMessage.Topic);
         }
+        return Task.CompletedTask;
+    }
+
+    private static JsonElement CloneElement(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Undefined ? default : element.Clone();
+
+    private void RunDetached(string topic, Func<Task> work)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await work();
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Could not process MQTT message on {Topic}.", topic);
+            }
+        });
     }
 
     private void CompleteCommand(JsonElement root)
