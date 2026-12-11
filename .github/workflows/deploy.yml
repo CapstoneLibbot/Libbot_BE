@@ -80,6 +80,11 @@ jobs:
       packages: read
     env:
       IMAGE_TAG: ${{ github.sha }}
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_PORT: ${{ secrets.VM_PORT || '24700' }}
+      EXPECTED_VM_SSH_FINGERPRINT: SHA256:X5pgzc/7z2vD/LDxNw2pklkDEcDlxHymzsg2Lcbj5Fw
+      EXPECTED_VM_HOST_FINGERPRINT: SHA256:jhm8snH5huFs1qsowsp5FJtapB/iWCUkMIKT7Gw63PE
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -88,53 +93,93 @@ jobs:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
-          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
-          GHCR_TOKEN: ${{ github.token }}
         run: |
           missing=0
-          for name in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS GHCR_TOKEN; do
+          for name in VM_HOST VM_USER VM_SSH_KEY; do
             if [ -z "${!name}" ]; then
               echo "Missing required GitHub secret: $name" >&2
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then exit 1; fi
-      - name: Configure verified SSH access
+          if ! [[ "$VM_PORT" =~ ^[0-9]+$ ]] || (( VM_PORT < 1 || VM_PORT > 65535 )); then
+            echo 'VM_PORT must be a TCP port between 1 and 65535.' >&2
+            exit 1
+          fi
+      - name: Configure and verify SSH key
         env:
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
-          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
         run: |
-          install -m 700 -d "$HOME/.ssh"
-          printf '%s\n' "$VM_SSH_KEY" > "$HOME/.ssh/vm_deploy"
-          chmod 600 "$HOME/.ssh/vm_deploy"
-          printf '%s\n' "$VM_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+          set -Eeuo pipefail
+          umask 077
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/libbot-ssh.XXXXXX")"
+          key_file="$ssh_dir/vm_deploy"
+          known_hosts_file="$ssh_dir/known_hosts"
+          printf '%s\n' "$VM_SSH_KEY" | tr -d '\r' > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keyscan -T 10 -p "$VM_PORT" -t ecdsa "$VM_HOST" > "$known_hosts_file" 2>/dev/null
+          chmod 600 "$known_hosts_file"
+
+          host_fingerprint="$(ssh-keygen -lf "$known_hosts_file" | awk 'NR == 1 {print $2}')"
+          if [ "$host_fingerprint" != "$EXPECTED_VM_HOST_FINGERPRINT" ]; then
+            echo 'VM SSH host key fingerprint mismatch.' >&2
+            exit 1
+          fi
+          echo "Verified VM SSH host key fingerprint: $host_fingerprint"
+
+          if ! grep -q '^-----BEGIN .*PRIVATE KEY-----$' "$key_file"; then
+            echo 'VM_SSH_KEY does not contain a supported private key.' >&2
+            exit 1
+          fi
+          derived_public_key="$(ssh-keygen -y -P '' -f "$key_file")"
+          derived_fingerprint="$(printf '%s\n' "$derived_public_key" | ssh-keygen -lf - | awk '{print $2}')"
+          echo "Derived VM SSH public key fingerprint: $derived_fingerprint"
+          if [ "$derived_fingerprint" != "$EXPECTED_VM_SSH_FINGERPRINT" ]; then
+            echo "VM_SSH_KEY fingerprint mismatch. Expected $EXPECTED_VM_SSH_FINGERPRINT." >&2
+            exit 1
+          fi
+
+          {
+            echo "VM_SSH_KEY_FILE=$key_file"
+            echo "VM_KNOWN_HOSTS_FILE=$known_hosts_file"
+          } >> "$GITHUB_ENV"
+      - name: Verify VM SSH authentication
+        run: |
+          set -Eeuo pipefail
+          ssh -i "$VM_SSH_KEY_FILE" -p "$VM_PORT" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$VM_KNOWN_HOSTS_FILE" \
+            "$VM_USER@$VM_HOST" true
+          echo "SSH authentication succeeded for $VM_USER@$VM_HOST:$VM_PORT"
       - name: Install VM deployment script
-        env:
-          VM_HOST: ${{ secrets.VM_HOST }}
-          VM_USER: ${{ secrets.VM_USER }}
-          VM_PORT: ${{ secrets.VM_PORT || secrets.VM_SSH_PORT }}
         run: |
-          port="${VM_PORT:-24700}"
-          ssh -i "$HOME/.ssh/vm_deploy" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VM_USER@$VM_HOST" "sudo install -d -o '$VM_USER' -g '$VM_USER' /var/www/libbot-api"
-          scp -i "$HOME/.ssh/vm_deploy" -P "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            scripts/deploy-vm.sh "$VM_USER@$VM_HOST:/var/www/libbot-api/deploy-vm.sh"
-          ssh -i "$HOME/.ssh/vm_deploy" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VM_USER@$VM_HOST" 'chmod 750 /var/www/libbot-api/deploy-vm.sh'
+          set -Eeuo pipefail
+          ssh_options=(-i "$VM_SSH_KEY_FILE" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$VM_KNOWN_HOSTS_FILE")
+          ssh_target="$VM_USER@$VM_HOST"
+          ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "install -d -m 750 /var/www/libbot-api"
+          scp "${ssh_options[@]}" -P "$VM_PORT" scripts/deploy-vm.sh "$ssh_target:/var/www/libbot-api/deploy-vm.sh"
+          ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" 'chmod 750 /var/www/libbot-api/deploy-vm.sh'
       - name: Deploy exact image built by this run
         env:
-          VM_HOST: ${{ secrets.VM_HOST }}
-          VM_USER: ${{ secrets.VM_USER }}
-          VM_PORT: ${{ secrets.VM_PORT || secrets.VM_SSH_PORT }}
           GHCR_TOKEN: ${{ github.token }}
-          GHCR_USERNAME: ${{ github.actor }}
         run: |
-          port="${VM_PORT:-24700}"
-          printf '%s\n' "$GHCR_TOKEN" | ssh -i "$HOME/.ssh/vm_deploy" -p "$port" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" \
-            "IMAGE_TAG='${IMAGE_TAG}' GHCR_USERNAME='${GHCR_USERNAME:-capstonelibbot}' /var/www/libbot-api/deploy-vm.sh"
+          set -Eeuo pipefail
+          ssh_options=(-i "$VM_SSH_KEY_FILE" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$VM_KNOWN_HOSTS_FILE")
+          ssh_target="$VM_USER@$VM_HOST"
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" \
+            "IMAGE_TAG='${IMAGE_TAG}' GHCR_USERNAME='${GITHUB_ACTOR:-capstonelibbot}' /var/www/libbot-api/deploy-vm.sh"
+      - name: Verify deployed container image
+        run: |
+          set -Eeuo pipefail
+          ssh_options=(-i "$VM_SSH_KEY_FILE" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$VM_KNOWN_HOSTS_FILE")
+          ssh_target="$VM_USER@$VM_HOST"
+          actual_image="$(ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "docker inspect --format='{{.Config.Image}}' libbot-api")"
+          container_running="$(ssh "${ssh_options[@]}" -p "$VM_PORT" "$ssh_target" "docker inspect --format='{{.State.Running}}' libbot-api")"
+          expected_image="ghcr.io/capstonelibbot/libbot-api:${IMAGE_TAG}"
+          if [[ "$container_running" != "true" || "$actual_image" != "$expected_image" ]]; then
+            echo "VM API container is not running the image built by this workflow." >&2
+            exit 1
+          fi
+          echo "Verified running VM image: $actual_image"
       - name: Verify public API health
-        env:
-          VM_HOST: ${{ secrets.VM_HOST }}
         run: curl --fail --show-error --retry 12 --retry-delay 5 "http://$VM_HOST:5205/api/health"
