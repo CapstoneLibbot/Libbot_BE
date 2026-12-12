@@ -27,8 +27,6 @@ public sealed class LowBatteryChargingCoordinator(
     IConfiguration configuration,
     ILogger<LowBatteryChargingCoordinator> logger) : BackgroundService, IRobotTelemetryUpdatedHandler
 {
-    private const double LowBatteryThreshold = 50;
-    private const double RearmBatteryThreshold = 60;
     private static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AlertRepeatInterval = TimeSpan.FromMinutes(1);
     private readonly ConcurrentDictionary<string, RuntimeEpisode> _episodes = new(StringComparer.OrdinalIgnoreCase);
@@ -88,14 +86,47 @@ public sealed class LowBatteryChargingCoordinator(
                 && latestBattery is >= 0 and <= 100)
                 battery = latestBattery;
 
-            if (battery >= RearmBatteryThreshold)
+            var activeMapText = runtime?.Telemetry?.ActiveMapId;
+            if (!Guid.TryParse(activeMapText, out var mapId))
+            {
+                await NotifyBlockedAsync(episode, battery, "Robot telemetry does not identify its active map.", cancellationToken);
+                return;
+            }
+
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<LiBotDbContext>();
+            var workflows = scope.ServiceProvider.GetRequiredService<IWorkflowManagementService>();
+            var jobData = scope.ServiceProvider.GetRequiredService<IJobDataRepository>();
+            var robotId = await jobData.GetRobotIdByMapAsync(mapId, cancellationToken);
+            if (robotId is null)
+            {
+                await NotifyBlockedAsync(episode, battery,
+                    "No database robot is assigned to the active map, so the automatic charging job cannot be recorded.",
+                    cancellationToken);
+                return;
+            }
+
+            var batteryThreshold = await db.BatteryRobotConfigs.AsNoTracking()
+                .Where(item => item.RobotId == robotId.Value && item.IsActive)
+                .OrderByDescending(item => item.Id)
+                .Select(item => (double?)item.BatteryThreshold)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (batteryThreshold is null)
+            {
+                // A disabled or missing configuration must not leave a prior low-battery episode armed.
+                episode.Triggered = false;
+                episode.NextAttemptAt = DateTimeOffset.MinValue;
+                episode.LastAlertReason = null;
+                return;
+            }
+            if (battery > batteryThreshold.Value)
             {
                 episode.Triggered = false;
                 episode.NextAttemptAt = DateTimeOffset.MinValue;
                 episode.LastAlertReason = null;
                 return;
             }
-            if (battery > LowBatteryThreshold || episode.Triggered)
+            if (episode.Triggered)
                 return;
 
             var now = DateTimeOffset.UtcNow;
@@ -109,18 +140,6 @@ public sealed class LowBatteryChargingCoordinator(
                 return;
             }
 
-            var activeMapText = runtime?.Telemetry?.ActiveMapId;
-            if (!Guid.TryParse(activeMapText, out var mapId))
-            {
-                await NotifyBlockedAsync(episode, battery, "Robot telemetry does not identify its active map.", cancellationToken);
-                return;
-            }
-
-            await using var scope = scopeFactory.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<LiBotDbContext>();
-            var workflows = scope.ServiceProvider.GetRequiredService<IWorkflowManagementService>();
-            var jobData = scope.ServiceProvider.GetRequiredService<IJobDataRepository>();
-
             var chargingWorkflowId = await db.Workflows.AsNoTracking()
                 .Where(item => item.Code == LiBot.Domain.Workflow.SystemWorkflowCodes.RobotReturnAndCharging && item.Status == WorkflowStatus.Active)
                 .Select(item => (Guid?)item.Id)
@@ -129,7 +148,8 @@ public sealed class LowBatteryChargingCoordinator(
             if (chargingWorkflowId is Guid existingWorkflowId)
             {
                 var activeJob = await db.Jobs.AsNoTracking()
-                    .Where(item => item.WorkflowId == existingWorkflowId && (item.Status == "Pending" || item.Status == "Running"))
+                    .Where(item => item.RobotId == robotId.Value && item.WorkflowId == existingWorkflowId
+                        && (item.Status == "Pending" || item.Status == "Running"))
                     .OrderByDescending(item => item.CreatedAtUtc)
                     .Select(item => new { item.Id, item.Status })
                     .FirstOrDefaultAsync(cancellationToken);
@@ -265,13 +285,7 @@ public sealed class LowBatteryChargingCoordinator(
                 return;
             }
             battery = runtime!.Telemetry!.Battery!.Value;
-            if (battery >= RearmBatteryThreshold)
-            {
-                episode.Triggered = false;
-                episode.NextAttemptAt = DateTimeOffset.MinValue;
-                return;
-            }
-            if (battery > LowBatteryThreshold)
+            if (battery > batteryThreshold.Value)
                 return;
 
             var documentService = scope.ServiceProvider.GetRequiredService<IWorkflowDocumentService>();
@@ -287,21 +301,12 @@ public sealed class LowBatteryChargingCoordinator(
                 return;
             }
 
-            var robotId = await jobData.GetRobotIdByMapAsync(mapId, cancellationToken);
-            if (robotId is null)
-            {
-                await NotifyBlockedAsync(episode, battery,
-                    "No database robot is assigned to the active map, so the automatic charging job cannot be recorded.",
-                    cancellationToken);
-                return;
-            }
-
             var job = new Job(
                 "Automatic return to charger",
-                $"Battery reached {battery:0.##}%; return to CHARGER endpoint '{charger.Name}'.",
+                $"Tự động quay về điểm sạc '{charger.Name}' lúc {GetVietnamNow():dd/MM/yyyy HH:mm:ss} (giờ Việt Nam); pin hiện tại {battery:0.##}% (ngưỡng {batteryThreshold.Value:0.##}%).",
                 robotId.Value,
                 workflow.Id,
-                priority: 4);
+                priority: (int)JobPriority.High);
 
             var initialContext = new Dictionary<string, object?>
             {
@@ -324,12 +329,15 @@ public sealed class LowBatteryChargingCoordinator(
 
             var jobTask = await jobData.GetTaskAsync(job.Id, tracking: true, cancellationToken)
                 ?? throw new InvalidOperationException("The automatic charging task was not persisted.");
+            // Keep the persistent state identical to POST /api/jobs/{id}/start.
+            job.Start();
+            jobTask.Start();
             jobTask.MarkDispatched();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
                 execution_mode = "real",
-                status = "QUEUED",
+                status = "ACCEPTED",
                 currentStep = (string?)null,
                 currentStepType = (string?)null,
                 expectedEventType = (string?)null,
@@ -343,7 +351,7 @@ public sealed class LowBatteryChargingCoordinator(
             {
                 using var response = await robotCommands.SendAsync("real", new
                 {
-                    command = "start_auto_charge",
+                    command = "start_workflow",
                     job_id = job.Id.ToString(),
                     backend_base_url = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty,
                     steps = storedDocument.Steps
@@ -476,6 +484,20 @@ public sealed class LowBatteryChargingCoordinator(
         && message.ValueKind == JsonValueKind.String
             ? message.GetString()
             : null;
+
+    private static DateTimeOffset GetVietnamNow()
+    {
+        var timeZoneId = OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh";
+        try
+        {
+            return TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,
+                TimeZoneInfo.FindSystemTimeZoneById(timeZoneId));
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(7));
+        }
+    }
 
     private sealed class RuntimeEpisode
     {
