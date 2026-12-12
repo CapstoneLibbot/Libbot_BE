@@ -1,10 +1,12 @@
+using System.Text.Json.Serialization;
+
 namespace LiBot.Application.Models;
 
 public sealed record PatrolCompletedNotification(
     Guid JobId,
     Guid ReportId,
     string ReportType,
-    string RuntimeId,
+    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     int ObservationCount,
     int FallenBookCount,
     int UnknownObstacleCount,

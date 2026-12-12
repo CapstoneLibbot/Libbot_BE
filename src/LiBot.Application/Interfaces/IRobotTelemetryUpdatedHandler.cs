@@ -4,5 +4,5 @@ namespace LiBot.Application.Interfaces;
 
 public interface IRobotTelemetryUpdatedHandler
 {
-    Task OnTelemetryUpdatedAsync(string runtimeId, RobotTelemetryRequest telemetry);
+    Task OnTelemetryUpdatedAsync(string execution_mode, RobotTelemetryRequest telemetry);
 }

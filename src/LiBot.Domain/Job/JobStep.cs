@@ -4,20 +4,27 @@ namespace LiBot.Domain.Job;
 
 public class JobStep : Entity
 {
-    public Guid JobTaskId { get; private set; }
-    public Guid TaskStepId { get; private set; }
+    public Guid JobId { get; private set; }
+    public Guid WorkflowStepId { get; private set; }
     public int Sequence { get; private set; }
     public string StepType { get; private set; }
     public string Status { get; private set; }
     public string Configuration { get; private set; }
 
-    public JobStep(Guid jobTaskId, Guid taskStepId, int sequence, string stepType, string configuration,
+    private JobStep()
+    {
+        StepType = string.Empty;
+        Status = string.Empty;
+        Configuration = string.Empty;
+    }
+
+    public JobStep(Guid jobId, Guid workflowStepId, int sequence, string stepType, string configuration,
         string status = "Pending")
     {
-        if (jobTaskId == Guid.Empty)
-            throw new ArgumentException("Job task id is required.", nameof(jobTaskId));
-        if (taskStepId == Guid.Empty)
-            throw new ArgumentException("Task step id is required.", nameof(taskStepId));
+        if (jobId == Guid.Empty)
+            throw new ArgumentException("Job id is required.", nameof(jobId));
+        if (workflowStepId == Guid.Empty)
+            throw new ArgumentException("Workflow step id is required.", nameof(workflowStepId));
         if (sequence < 0)
             throw new ArgumentOutOfRangeException(nameof(sequence));
         if (string.IsNullOrWhiteSpace(stepType))
@@ -27,8 +34,8 @@ public class JobStep : Entity
         if (string.IsNullOrWhiteSpace(configuration))
             throw new ArgumentException("Job step configuration is required.", nameof(configuration));
 
-        JobTaskId = jobTaskId;
-        TaskStepId = taskStepId;
+        JobId = jobId;
+        WorkflowStepId = workflowStepId;
         Sequence = sequence;
         StepType = stepType.Trim();
         Status = status.Trim();

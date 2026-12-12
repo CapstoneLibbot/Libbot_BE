@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using LiBot.Application.Models;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
@@ -192,35 +193,35 @@ public sealed class WorkflowDataController(
         if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code))
             return BadRequest(new { message = "jobId and qrCode are required." });
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
-        var runtimeId = task?.RuntimeId ?? request.RuntimeId;
-        if (task is null && !IsActiveSimulation(request.JobId, runtimeId))
+        var execution_mode = task?.ExecutionMode ?? request.ExecutionMode;
+        if (task is null && !IsActiveSimulation(request.JobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(runtimeId, request.RuntimeId))
+        if (task is not null && !MatchesRuntime(execution_mode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-            && !IsActiveSimulation(request.JobId, runtimeId))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && !IsActiveSimulation(request.JobId, execution_mode))
             return Conflict(new { message = "No active in-memory simulation exists for this job." });
 
         var barcode = request.Code!.Trim();
-        if (runtimeId == "real" && string.IsNullOrWhiteSpace(request.ShelfCode))
+        if (execution_mode == "real" && string.IsNullOrWhiteSpace(request.ShelfCode))
             return BadRequest(new { message = "shelfCode is required for a physical inventory scan." });
         if (request.LevelNumber is not null and not (1 or 2))
             return BadRequest(new { message = "levelNumber must be 1 or 2." });
-        var shelfLevelId = runtimeId == "sim" ? null : await dataService.ResolveShelfLevelAsync(request.ShelfCode, request.LevelNumber, cancellationToken);
-        if (runtimeId == "real" && shelfLevelId is null)
+        var shelfLevelId = execution_mode == "sim" ? null : await dataService.ResolveShelfLevelAsync(request.ShelfCode, request.LevelNumber, cancellationToken);
+        if (execution_mode == "real" && shelfLevelId is null)
             return BadRequest(new { message = $"No active shelf level was found for shelf '{request.ShelfCode}'." });
-        var item = runtimeId == "sim" ? null : await dataService.GetInventoryBookAsync(barcode, cancellationToken);
+        var item = execution_mode == "sim" ? null : await dataService.GetInventoryBookAsync(barcode, cancellationToken);
         string? fixtureShelf = null;
-        var fixtureKnown = runtimeId == "sim" && SimulationBarcodes.TryGetValue(barcode, out fixtureShelf);
-        var known = runtimeId == "sim" ? fixtureKnown : item is not null;
+        var fixtureKnown = execution_mode == "sim" && SimulationBarcodes.TryGetValue(barcode, out fixtureShelf);
+        var known = execution_mode == "sim" ? fixtureKnown : item is not null;
         var expectedShelfLevelId = item?.ExpectedShelfLevelId;
-        var expectedShelfCode = runtimeId == "sim" ? (fixtureKnown ? fixtureShelf : null) : null;
-        var misplaced = runtimeId == "sim"
+        var expectedShelfCode = execution_mode == "sim" ? (fixtureKnown ? fixtureShelf : null) : null;
+        var misplaced = execution_mode == "sim"
             ? fixtureKnown && !string.Equals(fixtureShelf, request.ShelfCode, StringComparison.OrdinalIgnoreCase)
             : known && shelfLevelId is Guid scannedShelf && expectedShelfLevelId is Guid expected && scannedShelf != expected;
         if (expectedShelfLevelId is not null) expectedShelfCode = item?.ExpectedShelfCode;
 
-        if (runtimeId == "real" && item is not null)
+        if (execution_mode == "real" && item is not null)
         {
             await dataService.RecordInventoryAsync(barcode, shelfLevelId, cancellationToken);
         }
@@ -235,10 +236,10 @@ public sealed class WorkflowDataController(
             known,
             misplaced,
             expectedShelfCode,
-            runtimeId,
+            execution_mode = execution_mode,
             scannedAt = DateTime.UtcNow
         };
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
         {
             SimulationWorkflowDataStore.AddInventoryScan(request.JobId, scan);
             return Ok(scan);
@@ -251,17 +252,17 @@ public sealed class WorkflowDataController(
     [HttpGet("inventory/scans/{jobId:guid}")]
     public async Task<IActionResult> GetInventoryScans(
         Guid jobId,
-        [FromQuery] string? runtimeId,
+        [FromQuery(Name = "execution_mode")] string? execution_mode,
         CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(jobId, cancellationToken);
-        runtimeId = task?.RuntimeId ?? (string.IsNullOrWhiteSpace(runtimeId) ? "sim" : runtimeId.Trim());
-        if (task is null && !IsActiveSimulation(jobId, runtimeId))
+        execution_mode = task?.ExecutionMode ?? (string.IsNullOrWhiteSpace(execution_mode) ? "sim" : execution_mode.Trim());
+        if (task is null && !IsActiveSimulation(jobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(task.RuntimeId, runtimeId))
+        if (task is not null && !MatchesRuntime(task.ExecutionMode, execution_mode))
             return Conflict(new { message = "Runtime does not match the job." });
 
-        var isSimulation = string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase);
+        var isSimulation = string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase);
         var scanData = isSimulation
             ? SimulationWorkflowDataStore.GetInventoryScans(jobId)
                 .Select(scan => scan.GetRawText())
@@ -346,7 +347,7 @@ public sealed class WorkflowDataController(
                         known,
                         misplaced,
                         expectedShelfCode = (string?)null,
-                        runtimeId,
+                        execution_mode = execution_mode,
                         scannedAt,
                         status
                     }));
@@ -384,22 +385,22 @@ public sealed class WorkflowDataController(
     public async Task<IActionResult> AddInventoryIssue(InventoryIssueRequest request, CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.Barcode)
-            || string.IsNullOrWhiteSpace(request.RuntimeId) || request.ScannedAt == default)
-            return BadRequest(new { message = "jobId, runtimeId, barcode and scannedAt are required." });
+            || string.IsNullOrWhiteSpace(request.ExecutionMode) || request.ScannedAt == default)
+            return BadRequest(new { message = "jobId, execution_mode, barcode and scannedAt are required." });
         if (!string.Equals(request.IssueType?.Trim(), "MISPLACED", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { message = "Only issueType MISPLACED is supported." });
 
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
-        var runtimeId = task?.RuntimeId ?? request.RuntimeId;
-        if (task is null && !IsActiveSimulation(request.JobId, runtimeId))
+        var execution_mode = task?.ExecutionMode ?? request.ExecutionMode;
+        if (task is null && !IsActiveSimulation(request.JobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(runtimeId, request.RuntimeId))
+        if (task is not null && !MatchesRuntime(execution_mode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-            && !IsActiveSimulation(request.JobId, runtimeId))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && !IsActiveSimulation(request.JobId, execution_mode))
             return Conflict(new { message = "No active in-memory simulation exists for this job." });
 
-        var scanEvents = string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
+        var scanEvents = string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
             ? SimulationWorkflowDataStore.GetInventoryScans(request.JobId).Select(scan => scan.GetRawText()).ToArray()
             : await dataService.GetJobEventDataAsync(request.JobId, "INVENTORY_SCAN", cancellationToken);
         JsonElement matchingScan = default;
@@ -428,7 +429,7 @@ public sealed class WorkflowDataController(
             || misplaced.ValueKind != JsonValueKind.True)
             return Conflict(new { message = "The referenced inventory scan is not marked as misplaced." });
 
-        var existingIssues = string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
+        var existingIssues = string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
             ? SimulationWorkflowDataStore.GetInventoryIssues(request.JobId).Select(issue => issue.GetRawText()).ToArray()
             : await dataService.GetJobEventDataAsync(request.JobId, "INVENTORY_ISSUE", cancellationToken);
         foreach (var issueData in existingIssues)
@@ -456,14 +457,14 @@ public sealed class WorkflowDataController(
             issueId = Guid.NewGuid(),
             issueType = "MISPLACED",
             jobId = request.JobId,
-            runtimeId,
+            execution_mode = execution_mode,
             barcode = request.Barcode.Trim(),
             actualShelfCode = matchingScan.TryGetProperty("shelfCode", out var shelfCode) ? shelfCode.GetString() : null,
             expectedShelfCode = matchingScan.TryGetProperty("expectedShelfCode", out var expectedShelfCode) ? expectedShelfCode.GetString() : null,
             scannedAt = request.ScannedAt.ToUniversalTime(),
             createdAtUtc = DateTime.UtcNow
         };
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
             SimulationWorkflowDataStore.AddInventoryIssue(request.JobId, issueRecord);
         else
             await dataService.AppendJobStepDataAsync(request.JobId, "INVENTORY_ISSUE", JsonSerializer.Serialize(issueRecord), cancellationToken);
@@ -477,16 +478,16 @@ public sealed class WorkflowDataController(
     public async Task<IActionResult> FinalizeInventory(InventoryFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
-        var runtimeId = task?.RuntimeId ?? request.RuntimeId;
-        if (task is null && !IsActiveSimulation(request.JobId, runtimeId))
+        var execution_mode = task?.ExecutionMode ?? request.ExecutionMode;
+        if (task is null && !IsActiveSimulation(request.JobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(runtimeId, request.RuntimeId))
+        if (task is not null && !MatchesRuntime(execution_mode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-            && !IsActiveSimulation(request.JobId, runtimeId))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && !IsActiveSimulation(request.JobId, execution_mode))
             return Conflict(new { message = "No active in-memory simulation exists for this job." });
 
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
         {
             var scans = SimulationWorkflowDataStore.GetInventoryScans(request.JobId);
             var barcodes = scans
@@ -499,7 +500,7 @@ public sealed class WorkflowDataController(
             {
                 reportId = Guid.NewGuid(),
                 reportType = $"SIMULATION_{simulationReportType}",
-                runtimeId,
+                execution_mode = execution_mode,
                 totalBooksScanned = barcodes.Count,
                 totalMisplaced = simulationMisplacedCount,
                 totalMissing = 0
@@ -524,7 +525,7 @@ public sealed class WorkflowDataController(
         }
 
         var missingCount = 0;
-        if (runtimeId == "real" && scannedShelfLevels.Count > 0)
+        if (execution_mode == "real" && scannedShelfLevels.Count > 0)
         {
             var shelfLevelIds = scannedShelfLevels.ToArray();
             var barcodeArray = scannedBarcodes.ToArray();
@@ -535,7 +536,7 @@ public sealed class WorkflowDataController(
         var storedReportType = reportType;
         var eventData = JsonSerializer.Serialize(new
         {
-            runtimeId,
+            execution_mode = execution_mode,
             totalBooksScanned = scannedBarcodes.Count,
             totalMisplaced = misplacedCount,
             totalMissing = missingCount
@@ -543,7 +544,7 @@ public sealed class WorkflowDataController(
         var reportId = await dataService.SaveInventoryReportAsync(request.JobId,
             request.ScopeType ?? "SHELF", scannedBarcodes.Count, Math.Max(0, scannedBarcodes.Count - misplacedCount),
             misplacedCount, missingCount, eventData, cancellationToken);
-        return Ok(new { reportId, reportType = storedReportType, runtimeId,
+        return Ok(new { reportId, reportType = storedReportType, execution_mode = execution_mode,
             totalBooksScanned = scannedBarcodes.Count, totalMisplaced = misplacedCount, totalMissing = missingCount });
     }
 
@@ -556,15 +557,14 @@ public sealed class WorkflowDataController(
     {
         var status = request.Status?.Trim().ToUpperInvariant();
         if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId)
             || string.IsNullOrWhiteSpace(request.ShelfCode)
-            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(request.ExecutionMode, "real", StringComparison.OrdinalIgnoreCase)
             || status is not ("COMPLETED" or "PARTIAL" or "UNAVAILABLE"))
             return BadRequest(new { message = "Invalid inventory visual-check status." });
 
         var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
         if (job is null) return NotFound(new { message = "Job task not found." });
-        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+        if (!MatchesRuntime(job.ExecutionMode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
         if (await inventoryRepository.GetShelfScopeAsync(request.ShelfId, cancellationToken) is null)
             return NotFound(new { message = "Inventory shelf was not found or is inactive." });
@@ -580,10 +580,8 @@ public sealed class WorkflowDataController(
                     using var document = JsonDocument.Parse(item!);
                     var root = document.RootElement;
                     if (root.ValueKind != JsonValueKind.Object
-                        || !TryGetProperty(root, "execution_id", out var execution)
                         || !TryGetProperty(root, "shelf_id", out var shelf)
                         || !TryGetProperty(root, "status", out var storedStatus)
-                        || !string.Equals(execution.GetString(), request.ExecutionId, StringComparison.Ordinal)
                         || !Guid.TryParse(shelf.GetString(), out var shelfId) || shelfId != request.ShelfId)
                         continue;
                     if (string.Equals(storedStatus.GetString(), status, StringComparison.OrdinalIgnoreCase))
@@ -594,7 +592,7 @@ public sealed class WorkflowDataController(
 
             var data = JsonSerializer.Serialize(new
             {
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 shelf_id = request.ShelfId,
                 shelf_code = request.ShelfCode.Trim(),
                 status,
@@ -615,8 +613,8 @@ public sealed class WorkflowDataController(
         CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || request.ShelfId == Guid.Empty || request.ObservationId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.ShelfCode)
-            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(request.ShelfCode)
+            || !string.Equals(request.ExecutionMode, "real", StringComparison.OrdinalIgnoreCase)
             || !double.IsFinite(request.Confidence) || request.Confidence < 0 || request.Confidence > 1
             || !double.IsFinite(request.TiltDegrees) || request.TiltDegrees < 15 || request.TiltDegrees > 90
             || request.ObservedAtUtc == default
@@ -633,7 +631,7 @@ public sealed class WorkflowDataController(
 
         var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
         if (job is null) return NotFound(new { message = "Job task not found." });
-        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+        if (!MatchesRuntime(job.ExecutionMode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
         if (await inventoryRepository.GetShelfScopeAsync(request.ShelfId, cancellationToken) is null)
             return NotFound(new { message = "Inventory shelf was not found or is inactive." });
@@ -673,7 +671,7 @@ public sealed class WorkflowDataController(
             var data = JsonSerializer.Serialize(new
             {
                 observation_id = request.ObservationId,
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 shelf_id = request.ShelfId,
                 shelf_code = request.ShelfCode.Trim(),
                 category = "LEANING_BOOK_PRESENT",
@@ -733,14 +731,13 @@ public sealed class WorkflowDataController(
         if (!patrolEvidenceStorage.IsConfigured)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Patrol image storage is not configured." });
         if (request.JobId == Guid.Empty || request.EvidenceId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId)
-            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(request.ExecutionMode, "real", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(request.ContentType, "image/jpeg", StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { message = "Invalid patrol image upload request." });
 
         var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
         if (job is null) return NotFound(new { message = "Job task not found." });
-        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+        if (!MatchesRuntime(job.ExecutionMode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
 
         var lifetimeMinutes = Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15);
@@ -773,15 +770,15 @@ public sealed class WorkflowDataController(
             ? category is null ? null : PatrolObservationMessage(category)
             : request.Message.Trim();
         if (request.JobId == Guid.Empty || evidenceId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || evidenceType is null
-            || !string.Equals(request.RuntimeId, "real", StringComparison.OrdinalIgnoreCase)
+            || evidenceType is null
+            || !string.Equals(request.ExecutionMode, "real", StringComparison.OrdinalIgnoreCase)
             || request.ObservedAtUtc == default
             || (evidenceType == "OBSERVATION" && (string.IsNullOrWhiteSpace(category) || string.IsNullOrWhiteSpace(request.PathId)))
             || (request.ImageBase64?.Length ?? 0) > 8_500_000)
             return BadRequest(new { message = "Invalid patrol evidence." });
         var job = await dataService.GetJobAsync(request.JobId, cancellationToken);
         if (job is null) return NotFound(new { message = "Job task not found." });
-        if (!MatchesRuntime(job.RuntimeId, request.RuntimeId))
+        if (!MatchesRuntime(job.ExecutionMode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
 
         await PatrolEvidenceLock.WaitAsync(cancellationToken);
@@ -850,7 +847,7 @@ public sealed class WorkflowDataController(
             var data = JsonSerializer.Serialize(new
             {
                 evidence_id = evidenceId,
-                execution_id = request.ExecutionId,
+                job_id = request.JobId,
                 path_id = request.PathId,
                 category,
                 object_label = request.ObjectLabel,
@@ -869,9 +866,9 @@ public sealed class WorkflowDataController(
 
             if (request.NotifyLibrarian && category is not null)
                 await patrolNotifications.PublishPatrolObservationAsync(new PatrolObservationNotification(
-                    request.JobId, evidenceId, request.RuntimeId, category,
+                    request.JobId, evidenceId, request.ExecutionMode, category,
                     severity!, message!,
-                    request.ExecutionId, request.PathId, request.EndpointId, request.EndpointName,
+                    request.PathId, request.EndpointId, request.EndpointName,
                     observedAt.UtcDateTime), cancellationToken);
 
             return Ok(new
@@ -917,7 +914,7 @@ public sealed class WorkflowDataController(
     public IActionResult RecordSimulationPatrolCapture(PatrolSimulationCaptureRequest request)
     {
         if (request.JobId == Guid.Empty || request.EvidenceId == Guid.Empty || request.EndpointId == Guid.Empty
-            || string.IsNullOrWhiteSpace(request.ExecutionId) || string.IsNullOrWhiteSpace(request.PathId)
+            || string.IsNullOrWhiteSpace(request.PathId)
             || !IsActiveSimulation(request.JobId, "sim"))
             return BadRequest(new { message = "Invalid simulation patrol capture." });
         SimulationWorkflowDataStore.AddPatrolObservation(request.JobId, new
@@ -927,7 +924,7 @@ public sealed class WorkflowDataController(
             endpoint_id = request.EndpointId,
             endpoint_name = request.EndpointName,
             path_id = request.PathId,
-            execution_id = request.ExecutionId,
+            job_id = request.JobId,
             capture_status = "SIMULATED",
             observed_at = DateTime.UtcNow
         });
@@ -939,25 +936,25 @@ public sealed class WorkflowDataController(
     public async Task<IActionResult> RecordPatrolObservation(PatrolObservationRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
-        var runtimeId = task?.RuntimeId ?? request.RuntimeId;
-        if (task is null && !IsActiveSimulation(request.JobId, runtimeId))
+        var execution_mode = task?.ExecutionMode ?? request.ExecutionMode;
+        if (task is null && !IsActiveSimulation(request.JobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(runtimeId, request.RuntimeId))
+        if (task is not null && !MatchesRuntime(execution_mode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-            && !IsActiveSimulation(request.JobId, runtimeId))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && !IsActiveSimulation(request.JobId, execution_mode))
             return Conflict(new { message = "No active in-memory simulation exists for this job." });
         if (request.Observation.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
             return BadRequest(new { message = "observation is required." });
         var category = ReadObservationCategory(request.Observation);
-        var data = JsonSerializer.Serialize(new { category, observation = request.Observation, runtimeId, observedAt = DateTime.UtcNow });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+        var data = JsonSerializer.Serialize(new { category, observation = request.Observation, execution_mode, observedAt = DateTime.UtcNow });
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
         {
             SimulationWorkflowDataStore.AddPatrolCategory(request.JobId, category);
-            return Ok(new { category, runtimeId });
+            return Ok(new { category, execution_mode });
         }
         await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_OBSERVATION", data, cancellationToken);
-        return Ok(new { category, runtimeId });
+        return Ok(new { category, execution_mode });
     }
 
     /// <summary>Tổng hợp quan sát và lưu/trả báo cáo tuần tra.</summary>
@@ -966,20 +963,20 @@ public sealed class WorkflowDataController(
     public async Task<IActionResult> FinalizePatrol(PatrolFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
-        var runtimeId = task?.RuntimeId ?? request.RuntimeId;
-        if (task is null && !IsActiveSimulation(request.JobId, runtimeId))
+        var execution_mode = task?.ExecutionMode ?? request.ExecutionMode;
+        if (task is null && !IsActiveSimulation(request.JobId, execution_mode))
             return NotFound(new { message = "Job task not found." });
-        if (task is not null && !MatchesRuntime(runtimeId, request.RuntimeId))
+        if (task is not null && !MatchesRuntime(execution_mode, request.ExecutionMode))
             return Conflict(new { message = "Runtime does not match the job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-            && !IsActiveSimulation(request.JobId, runtimeId))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+            && !IsActiveSimulation(request.JobId, execution_mode))
             return Conflict(new { message = "No active in-memory simulation exists for this job." });
-        if (string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
         {
             var simulationReportId = Guid.NewGuid();
             var simulationReport = new { reportId = simulationReportId, status = "COMPLETED", images = Array.Empty<object>() };
             await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
-                request.JobId, simulationReportId, "SIMULATION_PATROL", runtimeId,
+                request.JobId, simulationReportId, "SIMULATION_PATROL", execution_mode,
                 0, 0, 0, 0,
                 DateTime.UtcNow), cancellationToken);
             return Ok(simulationReport);
@@ -997,7 +994,7 @@ public sealed class WorkflowDataController(
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, new PatrolReportWriteData(
             "COMPLETED", reportData), cancellationToken);
         await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
-            request.JobId, reportId, "PATROL", runtimeId, images.Length, 0, 0, 0,
+            request.JobId, reportId, "PATROL", execution_mode, images.Length, 0, 0, 0,
             completedAt), cancellationToken);
         return Ok(new { reportId, status = "COMPLETED", images });
     }
@@ -1105,9 +1102,9 @@ public sealed class WorkflowDataController(
         _ => "Robot phát hiện bất thường trong lượt tuần tra."
     };
 
-    private static bool IsActiveSimulation(Guid jobId, string runtimeId) =>
-        string.Equals(runtimeId, "sim", StringComparison.OrdinalIgnoreCase)
-        && SimulationExecutionStore.TryGetExecution(jobId, out _, out var assignedRuntime)
+    private static bool IsActiveSimulation(Guid jobId, string execution_mode) =>
+        string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
+        && SimulationExecutionStore.TryGetRuntime(jobId, out var assignedRuntime)
         && string.Equals(assignedRuntime, "sim", StringComparison.OrdinalIgnoreCase);
 
     private static string ReadObservationCategory(JsonElement observation)
@@ -1132,8 +1129,8 @@ public sealed class WorkflowDataController(
 public sealed class PatrolEvidenceUploadUrlRequest
 {
     public Guid JobId { get; init; }
-    public string RuntimeId { get; init; } = string.Empty;
-    public string ExecutionId { get; init; } = string.Empty;
+    [JsonPropertyName("execution_mode")]
+    public string ExecutionMode { get; init; } = string.Empty;
     public Guid EvidenceId { get; init; }
     public string ContentType { get; init; } = "image/jpeg";
     public DateTimeOffset? ObservedAtUtc { get; init; }
@@ -1142,8 +1139,8 @@ public sealed class PatrolEvidenceUploadUrlRequest
 public sealed class PatrolEvidenceRequest
 {
     public Guid JobId { get; init; }
-    public string RuntimeId { get; init; } = string.Empty;
-    public string ExecutionId { get; init; } = string.Empty;
+    [JsonPropertyName("execution_mode")]
+    public string ExecutionMode { get; init; } = string.Empty;
     public string? PathId { get; init; }
     public Guid EvidenceId { get; init; }
     public Guid ObservationId { get; init; }
@@ -1168,16 +1165,15 @@ public sealed class PatrolEvidenceRequest
 public sealed class PatrolSimulationCaptureRequest
 {
     public Guid JobId { get; init; }
-    public string ExecutionId { get; init; } = string.Empty;
     public string PathId { get; init; } = string.Empty;
     public Guid EvidenceId { get; init; }
     public Guid EndpointId { get; init; }
     public string? EndpointName { get; init; }
 }
 
-public sealed record InventoryVisualCheckRequest(Guid JobId, string RuntimeId, string ExecutionId,
+public sealed record InventoryVisualCheckRequest(Guid JobId, [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     Guid ShelfId, string ShelfCode, string Status, string? Message);
 
-public sealed record InventoryEvidenceRequest(Guid JobId, string RuntimeId, string ExecutionId,
+public sealed record InventoryEvidenceRequest(Guid JobId, [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     Guid ShelfId, string ShelfCode, Guid ObservationId, double Confidence, double TiltDegrees,
     DateTimeOffset ObservedAtUtc, string ImageBase64);

@@ -12,30 +12,27 @@ namespace LiBot.Tests.ZonePolicy;
 public sealed class InventoryDispatchWorkflowTests
 {
     [Fact]
-    public void NewInventoryTemplateMovesThenScansInBursts()
+    public void NewInventoryTemplateUsesLocalSelectionAndEmptyScanParameters()
     {
+        var selector = InventoryTemplate().Steps.Single(step => step.Name == "ADVANCE_INVENTORY_SHELF");
+        Assert.Equal("selected_shelf", selector.Configuration.GetProperty("output_mapping").GetProperty("data.selected_shelf").GetString());
         var move = InventoryTemplate().Steps.Single(step => step.Name == "MOVE_TO_INVENTORY_SHELF");
-        Assert.False(move.Configuration.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
-        var next = move.Configuration.GetProperty("transitions").GetProperty("on_success").GetString();
-        var scan = InventoryTemplate().Steps.Single(step => step.Configuration.GetProperty("id").GetString() == next);
-        Assert.Equal("SCAN", scan.Type);
-        var parameters = scan.Configuration.GetProperty("params");
-        Assert.Equal("SWEEP_AND_SCAN_SHELF", parameters.GetProperty("operation").GetString());
-        Assert.False(parameters.GetProperty("continuous").GetBoolean());
-        Assert.Equal(3, parameters.GetProperty("burst_frames").GetInt32());
+        Assert.Equal("${selected_shelf.start_endpoint}", move.Configuration.GetProperty("params").GetProperty("target").GetString());
+        var scan = InventoryTemplate().Steps.Single(step => step.Type == "SCAN");
+        Assert.Empty(scan.Configuration.GetProperty("params").EnumerateObject());
     }
 
     [Fact]
-    public async Task DispatchPreservesShelfTargetAndExplicitScanTransition()
+    public async Task SavedInventoryWorkflowEnablesScanInDispatchedDocumentWithoutUpdatingSource()
     {
         var source = CreateSource("BOOKSHELF_INVENTORY", null);
         var service = new WorkflowDocumentService(new Repository(source));
         var document = await service.BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
         var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
         Assert.False(move.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
-        Assert.Equal("${current_shelf.endpoint}", move.GetProperty("params").GetProperty("target").GetString());
-        Assert.Equal("I50", move.GetProperty("transitions").GetProperty("on_success").GetString());
-        var savedMove = source.Steps.Single(step => step.Configuration.Contains("MOVE_TO_INVENTORY_SHELF"));
+        Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
+        Assert.Equal("4", move.GetProperty("transitions").GetProperty("on_success").GetString());
+        var savedMove = source.Steps.Single(step => step.StepType == "MOVE");
         Assert.DoesNotContain("_inventory_shelf_scan", savedMove.Configuration);
     }
 
@@ -56,17 +53,16 @@ public sealed class InventoryDispatchWorkflowTests
     }
 
     [Fact]
-    public async Task DispatchPreservesScanOperationWhenTaskIsRenamed()
+    public async Task InventoryFlagDoesNotDependOnScanStepName()
     {
         var source = CreateSource("BOOKSHELF_INVENTORY", null);
-        var scan = source.Tasks.Single(task => task.Name == "SWEEP_AND_SCAN_SHELF");
+        var scanStep = source.Steps.Single(step => step.StepType == "SCAN");
+        var scan = source.Tasks.Single(task => task.Id == scanStep.Id);
         scan.Update(scan.SequenceNumber, "OTHER_SCAN", scan.Description);
         var document = await new WorkflowDocumentService(new Repository(source))
             .BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
-        var renamedTask = document!.Tasks.Single(task => task.Name == "OTHER_SCAN");
-        var step = Assert.Single(renamedTask.Steps);
-        Assert.Equal("SCAN", step.Type);
-        Assert.Equal("SWEEP_AND_SCAN_SHELF", step.Configuration.GetProperty("params").GetProperty("operation").GetString());
+        var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
+        Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
     }
 
     private static WorkflowTemplateResponse InventoryTemplate() =>
@@ -75,10 +71,9 @@ public sealed class InventoryDispatchWorkflowTests
     private static WorkflowDocumentSource CreateSource(string type, bool? scanEnabled)
     {
         var workflow = new WorkflowDefinition("Inventory", null);
-        workflow.SetType(type == "BOOKSHELF_INVENTORY" ? "SYSTEM" : type);
-        if (type == "BOOKSHELF_INVENTORY") workflow.SetCode(type);
+        workflow.SetType(type);
         var tasks = new List<WorkflowTask>();
-        var steps = new List<TaskStep>();
+        var steps = new List<WorkflowStep>();
         foreach (var template in InventoryTemplate().Steps)
         {
             var task = new WorkflowTask(workflow.Id, template.Sequence, template.Name);
@@ -89,8 +84,9 @@ public sealed class InventoryDispatchWorkflowTests
                 if (scanEnabled is null) parameters.Remove("_inventory_shelf_scan");
                 else parameters["_inventory_shelf_scan"] = scanEnabled.Value;
             }
-            tasks.Add(task);
-            steps.Add(new TaskStep(task.Id, template.Type, config.ToJsonString()));
+            var step = new WorkflowStep(workflow.Id, template.Name, template.Type, config.ToJsonString(), template.Sequence);
+            steps.Add(step);
+            tasks.Add(WorkflowTask.FromStep(step));
         }
         return new WorkflowDocumentSource(workflow, tasks, steps);
     }

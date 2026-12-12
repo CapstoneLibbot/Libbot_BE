@@ -68,9 +68,9 @@ public sealed class LiBotVoiceTools(
         {
             using var timeout = new CancellationTokenSource(ToolTimeout);
             Guid? activeMapId = null;
-            var configuredRuntimeId = options?.Value?.GuidanceRuntimeId?.Trim();
-            var targetRuntimeId = string.IsNullOrWhiteSpace(configuredRuntimeId) ? "real" : configuredRuntimeId;
-            if (Guid.TryParse(runtimes?.Get(targetRuntimeId)?.Telemetry?.ActiveMapId, out var parsedMapId))
+            var configuredExecutionMode = options?.Value?.GuidanceRuntimeId?.Trim();
+            var targetExecutionMode = string.IsNullOrWhiteSpace(configuredExecutionMode) ? "real" : configuredExecutionMode;
+            if (Guid.TryParse(runtimes?.Get(targetExecutionMode)?.Telemetry?.ActiveMapId, out var parsedMapId))
             {
                 activeMapId = parsedMapId;
             }
@@ -94,7 +94,7 @@ public sealed class LiBotVoiceTools(
         [Description("ID của đầu sách mà người dùng đã chọn từ search_books.")] Guid bookId,
         [Description("Câu tìm kiếm ban đầu, chỉ dùng để ghi nhận job.")] string? query = null)
     {
-        if (!TryGetGuidanceConfiguration(out var robotId, out var runtimeId))
+        if (!TryGetGuidanceConfiguration(out var robotId, out var execution_mode))
             return VoiceBookGuidanceResult.Unavailable();
 
         try
@@ -113,9 +113,9 @@ public sealed class LiBotVoiceTools(
                 .ToList();
             if (availableCopies.Count == 0) return VoiceBookGuidanceResult.NotAvailable();
 
-            if (runtimes.ValidateVoiceGuidanceStart(runtimeId) is not null)
+            if (runtimes.ValidateVoiceGuidanceStart(execution_mode) is not null)
                 return VoiceBookGuidanceResult.Unavailable();
-            var runtime = runtimes.Get(runtimeId);
+            var runtime = runtimes.Get(execution_mode);
             if (runtime is null || !Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
                 return VoiceBookGuidanceResult.Unavailable();
 
@@ -131,14 +131,14 @@ public sealed class LiBotVoiceTools(
                 string.IsNullOrWhiteSpace(query) ? book.Title : query.Trim(),
                 robotId,
                 BackendBaseUrl: backendBaseUrl,
-                RuntimeId: runtimeId,
+                ExecutionMode: execution_mode,
                 BookId: book.BookId,
                 BookItemId: selectedCopy.Id,
                 EndpointId: endpointId), backendBaseUrl, timeout.Token);
 
             return result.IsAccepted
-                ? VoiceBookGuidanceResult.Started(book.Title, result.JobId, runtimeId, endpointId)
-                : VoiceBookGuidanceResult.Failed(book.Title, result.JobId, runtimeId, endpointId);
+                ? VoiceBookGuidanceResult.Started(book.Title, result.JobId, execution_mode, endpointId)
+                : VoiceBookGuidanceResult.Failed(book.Title, result.JobId, execution_mode, endpointId);
         }
         catch (OperationCanceledException)
         {
@@ -160,7 +160,7 @@ public sealed class LiBotVoiceTools(
         [Description("ID Endpoint đã chọn từ search_locations.")] Guid endpointId,
         [Description("Câu tìm kiếm ban đầu, chỉ dùng để ghi nhận job.")] string? query = null)
     {
-        if (!TryGetGuidanceConfiguration(out var robotId, out var runtimeId))
+        if (!TryGetGuidanceConfiguration(out var robotId, out var execution_mode))
             return VoiceLocationGuidanceResult.Unavailable();
 
         try
@@ -172,9 +172,9 @@ public sealed class LiBotVoiceTools(
             if (location is null) return VoiceLocationGuidanceResult.NotFound();
             var endpoint = location.Location.Endpoint;
             if (!double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta)
-                || runtimes.ValidateVoiceGuidanceStart(runtimeId) is not null)
+                || runtimes.ValidateVoiceGuidanceStart(execution_mode) is not null)
                 return VoiceLocationGuidanceResult.Unavailable();
-            var runtime = runtimes.Get(runtimeId);
+            var runtime = runtimes.Get(execution_mode);
             if (runtime is null
                 || !Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId)
                 || activeMapId != location.Location.MapId)
@@ -186,11 +186,11 @@ public sealed class LiBotVoiceTools(
                 string.IsNullOrWhiteSpace(query) ? location.Name : query.Trim(),
                 robotId,
                 BackendBaseUrl: backendBaseUrl,
-                RuntimeId: runtimeId,
+                ExecutionMode: execution_mode,
                 FacilityId: endpointId), backendBaseUrl, timeout.Token);
             return result.IsAccepted
-                ? VoiceLocationGuidanceResult.Started(location.Name, result.JobId, runtimeId, endpointId)
-                : VoiceLocationGuidanceResult.Failed(location.Name, result.JobId, runtimeId, endpointId);
+                ? VoiceLocationGuidanceResult.Started(location.Name, result.JobId, execution_mode, endpointId)
+                : VoiceLocationGuidanceResult.Failed(location.Name, result.JobId, execution_mode, endpointId);
         }
         catch (OperationCanceledException)
         {
@@ -206,13 +206,13 @@ public sealed class LiBotVoiceTools(
         }
     }
 
-    private bool TryGetGuidanceConfiguration(out Guid robotId, out string runtimeId)
+    private bool TryGetGuidanceConfiguration(out Guid robotId, out string execution_mode)
     {
         robotId = Guid.Empty;
-        runtimeId = options.Value.GuidanceRuntimeId?.Trim() ?? string.Empty;
+        execution_mode = options.Value.GuidanceRuntimeId?.Trim() ?? string.Empty;
         return Guid.TryParse(options.Value.GuidanceRobotId, out robotId)
             && robotId != Guid.Empty
-            && !string.IsNullOrWhiteSpace(runtimeId);
+            && !string.IsNullOrWhiteSpace(execution_mode);
     }
 
     private static bool TryNormalizeQuery(string? query, out string normalizedQuery)
@@ -256,14 +256,13 @@ public sealed record VoiceBookGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("executionId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionId = null,
-    [property: JsonPropertyName("runtimeId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? RuntimeId = null,
+    [property: JsonPropertyName("execution_mode"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionMode = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
-    public static VoiceBookGuidanceResult Started(string title, Guid jobId, string runtimeId, Guid destinationId) =>
-        new(string.Empty, title, jobId, jobId.ToString(), runtimeId, destinationId);
-    public static VoiceBookGuidanceResult Failed(string title, Guid jobId, string runtimeId, Guid destinationId) =>
-        new("GUIDANCE_FAILED", title, jobId, jobId.ToString(), runtimeId, destinationId);
+    public static VoiceBookGuidanceResult Started(string title, Guid jobId, string execution_mode, Guid destinationId) =>
+        new(string.Empty, title, jobId, execution_mode, destinationId);
+    public static VoiceBookGuidanceResult Failed(string title, Guid jobId, string execution_mode, Guid destinationId) =>
+        new("GUIDANCE_FAILED", title, jobId, execution_mode, destinationId);
     public static VoiceBookGuidanceResult NotFound() => new("BOOK_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult NotAvailable() => new("BOOK_NOT_AVAILABLE", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
@@ -273,14 +272,13 @@ public sealed record VoiceLocationGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("executionId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionId = null,
-    [property: JsonPropertyName("runtimeId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? RuntimeId = null,
+    [property: JsonPropertyName("execution_mode"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionMode = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
-    public static VoiceLocationGuidanceResult Started(string name, Guid jobId, string runtimeId, Guid destinationId) =>
-        new(string.Empty, name, jobId, jobId.ToString(), runtimeId, destinationId);
-    public static VoiceLocationGuidanceResult Failed(string name, Guid jobId, string runtimeId, Guid destinationId) =>
-        new("GUIDANCE_FAILED", name, jobId, jobId.ToString(), runtimeId, destinationId);
+    public static VoiceLocationGuidanceResult Started(string name, Guid jobId, string execution_mode, Guid destinationId) =>
+        new(string.Empty, name, jobId, execution_mode, destinationId);
+    public static VoiceLocationGuidanceResult Failed(string name, Guid jobId, string execution_mode, Guid destinationId) =>
+        new("GUIDANCE_FAILED", name, jobId, execution_mode, destinationId);
     public static VoiceLocationGuidanceResult NotFound() => new("LOCATION_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceLocationGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
 }

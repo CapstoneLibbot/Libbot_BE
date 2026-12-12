@@ -42,7 +42,7 @@ public static class InventoryEndpointValidator
         var yawDifference = Math.Atan2(Math.Sin(start.Theta - end.Theta), Math.Cos(start.Theta - end.Theta));
         var forward = dx * Math.Cos(start.Theta) + dy * Math.Sin(start.Theta);
         if (!double.IsFinite(length) || !double.IsFinite(yawDifference) || !double.IsFinite(forward)
-            || length < 0.02 || Math.Abs(yawDifference) > 0.1 || Math.Abs(forward) > 0.05)
+            || length + 1e-9 < 0.05 || Math.Abs(yawDifference) > 0.1 || Math.Abs(forward) > 0.05)
             throw new InvalidOperationException("Shelf endpoints must be distinct, lateral and have matching orientations.");
     }
 }
@@ -66,12 +66,12 @@ public sealed record InventoryReportRecord(
     int TotalMisplaced,
     int TotalMissing,
     string Data,
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    string ReportStatus = "Process");
 
 public sealed record InventoryWorkflowActionRequest(
     Guid JobId,
-    string RuntimeId,
-    string ExecutionId,
+    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     string Action,
     System.Text.Json.JsonElement Payload,
     string IdempotencyKey);
@@ -90,7 +90,8 @@ public sealed record InventoryQrScanItem(
     [property: JsonPropertyName("qr_code")] string QrCode,
     [property: JsonPropertyName("level_number")] int LevelNumber,
     [property: JsonPropertyName("center_x")] int? CenterX = null,
-    [property: JsonPropertyName("center_y")] int? CenterY = null);
+    [property: JsonPropertyName("center_y")] int? CenterY = null,
+    [property: JsonPropertyName("is_tilted")] bool IsTilted = false);
 
 public sealed record VerifiedInventoryBookItem(
     [property: JsonPropertyName("book_item_id")] Guid? BookItemId,
@@ -109,8 +110,8 @@ public sealed record InventoryWorkflowReportResponse(
     Guid JobId,
     [property: JsonPropertyName("reportType")]
     string ReportType,
-    [property: JsonPropertyName("runtimeId")]
-    string RuntimeId,
+    [property: JsonPropertyName("execution_mode")]
+    string ExecutionMode,
     [property: JsonPropertyName("totalShelves")]
     int TotalShelves,
     [property: JsonPropertyName("totalBooksScanned")]
@@ -130,4 +131,6 @@ public sealed record InventoryWorkflowReportResponse(
     [property: JsonPropertyName("details")]
     object Details,
     [property: JsonPropertyName("createdAtUtc")]
-    DateTime CreatedAtUtc);
+    DateTime CreatedAtUtc,
+    [property: JsonPropertyName("reportStatus")]
+    string ReportStatus = "Process");

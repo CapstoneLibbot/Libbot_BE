@@ -127,7 +127,6 @@ def extract_tool_events(
             "BOOK_GUIDANCE" if tool_name == "start_book_guidance" else "LOCATION_GUIDANCE"
         )
         job_id = _safe_str(result.get("jobId"))
-        execution_id = _safe_str(result.get("executionId"))
         guidance_kind = _safe_str(result.get("guidanceKind"), default_kind)
         start_status = _safe_str(result.get("startStatus"))
         if not start_status and job_id:
@@ -137,14 +136,13 @@ def extract_tool_events(
         destination_name = _safe_str(
             result.get("destinationName") or result.get("title") or result.get("name")
         )
-        runtime_id = _safe_str(result.get("runtimeId"))
+        execution_mode = _safe_str(result.get("execution_mode"))
 
         if (
             job_id
-            and execution_id
             and destination_id
             and destination_name
-            and runtime_id
+            and execution_mode
             and guidance_kind in ("BOOK_GUIDANCE", "LOCATION_GUIDANCE")
             and start_status in ("ACCEPTED", "FAILED")
         ):
@@ -152,12 +150,11 @@ def extract_tool_events(
                 {
                     "type": "guidance_started",
                     "jobId": job_id,
-                    "executionId": execution_id,
                     "guidanceKind": guidance_kind,
                     "startStatus": start_status,
                     "destinationId": destination_id,
                     "destinationName": destination_name,
-                    "runtimeId": runtime_id,
+                    "execution_mode": execution_mode,
                 }
             )
         return events

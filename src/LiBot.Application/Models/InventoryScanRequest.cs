@@ -1,11 +1,12 @@
 
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace LiBot.Application.Models;
 
 public sealed record InventoryScanRequest(
     Guid JobId,
-    string RuntimeId,
+    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     string? Barcode = null,
     string? ShelfCode = null,
     int? LevelNumber = null,

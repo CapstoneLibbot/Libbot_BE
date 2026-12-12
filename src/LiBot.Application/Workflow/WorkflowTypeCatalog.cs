@@ -27,7 +27,6 @@ public static class WorkflowTypeCatalog
         "MOVE",
         "WAIT",
         "NOTIFY",
-        "CAPTURE_IMAGE",
         "END",
     ];
 

@@ -24,9 +24,8 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
 
     public async Task<WorkflowJobRecord?> GetJobAsync(Guid jobId, CancellationToken cancellationToken)
     {
-        var task = await db.JobTasks.AsNoTracking().Where(item => item.JobId == jobId)
-            .OrderBy(item => item.SequenceNo).FirstOrDefaultAsync(cancellationToken);
-        return task is null ? null : new WorkflowJobRecord(task.RuntimeId, task.StartedAtUtc);
+        var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
+        return job is null ? null : new WorkflowJobRecord(job.ExecutionMode, job.StartedAtUtc);
     }
 
     public async Task<PatrolMapRecord?> GetPatrolMapAsync(Guid mapId, CancellationToken cancellationToken)
@@ -104,8 +103,10 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         int totalBooksScanned, int correctlyPlaced, int misplaced, int missing, string data,
         CancellationToken cancellationToken)
     {
-        var report = new InventoryReport(jobId, scopeType, 1,
+        var job = await db.Jobs.AsNoTracking().SingleAsync(item => item.Id == jobId, cancellationToken);
+        var report = new InventoryReport(jobId, job.ScopeContext, 1,
             totalBooksScanned, correctlyPlaced, misplaced, missing, data);
+        report.UpdateJobStatus(job.Status);
         await db.InventoryReports.AddAsync(report, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await InventoryReportDetailMaterializer.EnsureAsync(db, report, cancellationToken);

@@ -4,6 +4,12 @@ namespace LiBot.Domain.Workflow;
 
 public class WorkflowTask : Entity
 {
+    public static WorkflowTask FromStep(WorkflowStep step)
+    {
+        var task = new WorkflowTask(step.WorkflowId, step.SequenceNo, step.Name, step.Description);
+        task.Id = step.Id;
+        return task;
+    }
     public Guid WorkflowId { get; private set; }
     [System.ComponentModel.DataAnnotations.Schema.Column("SequenceNo")]
     public int SequenceNumber { get; private set; }

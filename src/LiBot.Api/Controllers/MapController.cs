@@ -113,12 +113,12 @@ public class MapController(
     public async Task<IActionResult> StartNavigation(
         Guid id,
         [FromQuery] string? armLeaseId,
-        [FromQuery] string? runtimeId,
+        [FromQuery] string? execution_mode,
         CancellationToken cancellationToken)
     {
-        runtimeId = string.IsNullOrWhiteSpace(runtimeId) ? "real" : runtimeId.Trim().ToLowerInvariant();
-        if (runtimeId is not ("real" or "sim") || runtimes.Get(runtimeId) is null)
-            return BadRequest(new { message = "runtimeId must identify a configured 'real' or 'sim' runtime." });
+        execution_mode = string.IsNullOrWhiteSpace(execution_mode) ? "real" : execution_mode.Trim().ToLowerInvariant();
+        if (execution_mode is not ("real" or "sim") || runtimes.Get(execution_mode) is null)
+            return BadRequest(new { message = "execution_mode must identify a configured 'real' or 'sim' runtime." });
 
         var path = await maps.GetRobotMapPathAsync(id, cancellationToken);
         if (path is null) return NotFound();
@@ -138,13 +138,13 @@ public class MapController(
                 StringComparer.OrdinalIgnoreCase);
 
         var result = await runtimes.StartNavigationModeAsync(
-            runtimeId, id, path, activeZones, armLeaseId, cancellationToken);
+            execution_mode, id, path, activeZones, armLeaseId, cancellationToken);
         if (!result.Success)
             return Conflict(new { message = result.Error });
 
         if (!RuntimeConfirmedZonePolicies(result.Payload, expectedZoneCounts))
         {
-            await runtimes.StopNavigationModeAsync(runtimeId, cancellationToken);
+            await runtimes.StopNavigationModeAsync(execution_mode, cancellationToken);
             return Conflict(new
             {
                 message = "The robot runtime did not confirm applying every active navigation zone policy. Nav2 was stopped to avoid navigating with incomplete zone configuration.",

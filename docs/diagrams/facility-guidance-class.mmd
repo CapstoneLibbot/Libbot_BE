@@ -80,7 +80,7 @@ class IRobotTaskRepository {
 }
 
 class FacilityGuidanceRuntimeRegistry {
-  +Register(executionId, runtimeId)
+  +Register(executionId, execution_mode)
   +TryGetRuntime(executionId)
 }
 
@@ -107,7 +107,7 @@ class FacilityGuidanceEndpoint {
 class StartFacilityGuidanceRequest {
   +FacilityId: Guid
   +RobotId: Guid
-  +RuntimeId: string
+  +ExecutionMode: string
   +Query: string
 }
 
@@ -124,7 +124,7 @@ class FacilityGuidanceStartResult {
 
 class RobotWorkflowDocument {
   +WorkflowId: Guid
-  +RuntimeId: string
+  +ExecutionMode: string
   +Tasks: IReadOnlyList
 }
 
@@ -162,7 +162,7 @@ class Job {
 class JobTask {
   +JobId: Guid
   +WorkflowTaskId: Guid
-  +RuntimeId: string
+  +ExecutionMode: string
   +ExecutionId: string
 }
 

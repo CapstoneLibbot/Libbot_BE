@@ -19,7 +19,7 @@ with `mqtt/acl.conf`.
 | `libot/v1/{runtime}/backend/rpc-reply` | Backend | Result for a robot RPC or event | 1 |
 
 `{runtime}` is exactly `real` or `sim`. Envelopes include `messageId`,
-`runtimeId`, `operation`, `sentAtUtc`, and `payload`. Commands and RPCs also use
+`execution_mode`, `operation`, `sentAtUtc`, and `payload`. Commands and RPCs also use
 `correlationId` and `expiresAtUtc`; handlers reject a mismatched runtime ID.
 The backend correlates command replies. The robot caches recent command IDs,
 and the backend caches recent RPC message IDs, so duplicate QoS 1 deliveries

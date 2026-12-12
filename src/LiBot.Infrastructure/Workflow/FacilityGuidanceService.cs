@@ -4,7 +4,6 @@ using LiBot.Application.Workflow.FacilityGuidance;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow;
-using LiBot.Contracts.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 
@@ -19,8 +18,8 @@ public sealed class FacilityGuidanceService(
     IWorkflowDocumentService workflowDocuments,
     IJobDataService jobData) : IFacilityGuidanceService
 {
-    public Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
-        robotTasks.IsSimulationTaskAsync(taskId, cancellationToken);
+    public Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken) =>
+        robotTasks.IsSimulationTaskAsync(jobId, cancellationToken);
 
     public async Task<FacilitySearchResponse> SearchAsync(
         string? query,
@@ -47,8 +46,8 @@ public sealed class FacilityGuidanceService(
         CancellationToken cancellationToken)
         => facilities.SaveFeedbackAsync(request, cancellationToken);
 
-    public Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? taskId, CancellationToken cancellationToken) =>
-        facilities.GetFeedbackAsync(taskId, cancellationToken);
+    public Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken) =>
+        facilities.GetFeedbackAsync(jobId, cancellationToken);
 
     public Task<FacilityFeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken) =>
         facilities.GetFeedbackByIdAsync(feedbackId, cancellationToken);
@@ -121,47 +120,33 @@ public sealed class FacilityGuidanceService(
         var job = new Job("Search & Guide to Facility", $"Reader facility search: {(string.IsNullOrEmpty(queryText) ? "Facility Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var runtimeId = string.IsNullOrWhiteSpace(request.RuntimeId)
+        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
             ? "real"
-            : request.RuntimeId.Trim().ToLowerInvariant();
+            : request.ExecutionMode.Trim().ToLowerInvariant();
         RobotWorkflowDocument workflowDocument;
         try
         {
-            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, runtimeId, cancellationToken)
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
                 ?? throw new FacilityGuidanceWorkflowConfigurationException("The active facility guidance workflow was not found.");
         }
         catch (InvalidWorkflowDefinitionException exception)
         {
             throw new FacilityGuidanceWorkflowConfigurationException(exception.Message, exception);
         }
-        if (request.FacilityId.HasValue)
-        {
-            var facility = await facilities.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
-            if (facility?.Location.Endpoint is { } endpoint
-                && double.IsFinite(endpoint.X) && double.IsFinite(endpoint.Y) && double.IsFinite(endpoint.Theta))
-            {
-                workflowDocument = GuidanceWorkflowDocumentHelper.PrepareDocument(
-                    workflowDocument,
-                    endpoint.X,
-                    endpoint.Y,
-                    endpoint.Theta,
-                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["facility_name"] = facility.Name,
-                        ["facility_detail.name"] = facility.Name,
-                        ["endpoint_name"] = endpoint.Name
-                    });
-            }
-        }
+        var facility = request.FacilityId.HasValue
+            ? await facilities.GetFacilityAsync(request.FacilityId.Value, cancellationToken) : null;
+        if (facility?.Location.Endpoint is not { } endpoint
+            || !double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
+            throw new FacilityGuidanceWorkflowConfigurationException("The selected facility has no valid navigation endpoint.");
+        workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, endpoint.X, endpoint.Y, endpoint.Theta);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
-            loadedWorkflow.PrimaryTaskName, runtimeId);
+            loadedWorkflow.PrimaryTaskName, execution_mode);
         jobTask.Start();
-        jobTask.SetExecutionId(job.Id.ToString());
+        jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
             jobId = job.Id,
-            executionId = job.Id,
-            runtimeId,
+            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
@@ -169,8 +154,7 @@ public sealed class FacilityGuidanceService(
         {
             ["query"] = queryText,
             ["facility_id"] = request.FacilityId?.ToString(),
-            ["runtime_id"] = runtimeId,
-            ["task_id"] = job.Id.ToString(),
+            ["execution_mode"] = execution_mode,
             ["backend_base_url"] = backendBaseUrl,
             ["workflow_type"] = FacilityGuidanceWorkflow.Code
         };
@@ -179,16 +163,11 @@ public sealed class FacilityGuidanceService(
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new FacilityGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var workflowRequest = new LiBotStartWorkflowRequest(
-            "start_workflow",
-            job.Id.ToString(),
-            job.Id.ToString(),
-            contextValues,
-            persistedWorkflow.Steps.Select(ToStepDictionary).ToArray());
+        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), backendBaseUrl, persistedWorkflow.Steps);
 
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -197,8 +176,7 @@ public sealed class FacilityGuidanceService(
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
                     jobId = job.Id,
-                    executionId = job.Id,
-                    runtimeId,
+                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -207,7 +185,7 @@ public sealed class FacilityGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(job.Id.ToString(), runtimeId);
+                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
             }
 
             return new FacilityGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
@@ -218,8 +196,7 @@ public sealed class FacilityGuidanceService(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                executionId = job.Id,
-                runtimeId,
+                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
@@ -235,17 +212,17 @@ public sealed class FacilityGuidanceService(
     {
         try
         {
-            var executionId = request.ExecutionId?.Trim();
-            if (string.IsNullOrWhiteSpace(executionId)
-                || !runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
+            var jobId = request.JobId?.Trim();
+            if (string.IsNullOrWhiteSpace(jobId)
+                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
             {
-                throw new FacilityGuidanceExecutionNotFoundException(executionId ?? string.Empty);
+                throw new FacilityGuidanceExecutionNotFoundException(jobId ?? string.Empty);
             }
 
-            using var response = await robotCommands.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(execution_mode, new
             {
                 command = "submit_event",
-                execution_id = executionId,
+                job_id = jobId,
                 event_type = request.EventType.Trim().ToUpperInvariant(),
                 data = request.Data
             }, cancellationToken);
@@ -258,17 +235,17 @@ public sealed class FacilityGuidanceService(
     }
 
     public async Task<JsonElement> GetExecutionAsync(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            if (!runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
-                throw new FacilityGuidanceExecutionNotFoundException(executionId);
+            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
+                throw new FacilityGuidanceExecutionNotFoundException(jobId);
 
             using var response = await robotCommands.SendAsync(
-                runtimeId,
-                new { command = "get_execution", execution_id = executionId },
+                execution_mode,
+                new { command = "get_execution", job_id = jobId },
                 cancellationToken);
             return response.RootElement.Clone();
         }
@@ -279,11 +256,11 @@ public sealed class FacilityGuidanceService(
     }
 
     public async Task<bool> CompleteTaskAsync(
-        Guid taskId,
+        Guid jobId,
         CompleteFacilityGuidanceRequest request,
         CancellationToken cancellationToken)
     {
-        var job = await workflowRepository.GetJobAsync(taskId, cancellationToken);
+        var job = await workflowRepository.GetJobAsync(jobId, cancellationToken);
         if (job is null) return false;
         if (job.StatusCode is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled) return true;
 
@@ -347,7 +324,4 @@ public sealed class FacilityGuidanceService(
         return definition;
     }
 
-    private static IReadOnlyDictionary<string, object?> ToStepDictionary(JsonElement step) =>
-        step.EnumerateObject().ToDictionary(property => property.Name,
-            property => (object?)property.Value.Clone(), StringComparer.OrdinalIgnoreCase);
 }

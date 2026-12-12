@@ -33,15 +33,14 @@ internal static class SimulationExecutionStore
         return false;
     }
 
-    public static bool TryStart(Guid jobId, string executionId, string runtimeId, object state,
+    public static bool TryStart(Guid jobId, string execution_mode, object state,
         bool persistJobStatus = false)
     {
         var entry = Entries.GetOrAdd(jobId, _ => new Entry());
         lock (entry.Sync)
         {
             if (IsActive(entry.Status)) return false;
-            entry.ExecutionId = executionId;
-            entry.RuntimeId = runtimeId;
+            entry.ExecutionMode = execution_mode;
             entry.Status = "ACCEPTED";
             entry.CurrentState = Serialize(state);
             entry.PersistJobStatus = persistJobStatus;
@@ -62,8 +61,7 @@ internal static class SimulationExecutionStore
         lock (entry.Sync)
         {
             snapshot = new Snapshot(
-                entry.ExecutionId,
-                entry.RuntimeId,
+                entry.ExecutionMode,
                 Parse(entry.CurrentState),
                 entry.Events.Select(Parse).ToArray(),
                 entry.Status,
@@ -72,15 +70,17 @@ internal static class SimulationExecutionStore
         }
     }
 
-    public static bool TryUpdate(Guid jobId, string? executionId, object state, bool recordEvent = false)
+    public static bool TryUpdate(Guid jobId, object state, bool recordEvent = false)
     {
         if (!Entries.TryGetValue(jobId, out var entry)) return false;
         lock (entry.Sync)
         {
-            if (!MatchesExecution(entry, executionId) || IsTerminal(entry.Status)) return false;
+            if (IsTerminal(entry.Status)) return false;
             var json = Serialize(state);
             var status = ReadStatus(json);
             if (string.IsNullOrWhiteSpace(status)) return false;
+            if (entry.Status == "REPORT_PENDING" && status is not ("REPORT_PENDING" or "SUCCEEDED" or "COMPLETED" or "FAILED" or "CANCELLED"))
+                return false;
             entry.Status = status;
             entry.CurrentState = json;
             if (recordEvent) entry.Events.Add(json);
@@ -88,30 +88,26 @@ internal static class SimulationExecutionStore
         }
     }
 
-    public static bool TryGetExecution(Guid jobId, out string executionId, out string runtimeId)
+    public static bool TryGetRuntime(Guid jobId, out string execution_mode)
     {
         if (Entries.TryGetValue(jobId, out var entry))
         {
             lock (entry.Sync)
             {
-                executionId = entry.ExecutionId;
-                runtimeId = entry.RuntimeId;
-                return !string.IsNullOrWhiteSpace(executionId);
+                execution_mode = entry.ExecutionMode;
+                return entry.Status != "QUEUED";
             }
         }
 
-        executionId = string.Empty;
-        runtimeId = string.Empty;
+        execution_mode = string.Empty;
         return false;
     }
 
-    private static bool MatchesExecution(Entry entry, string? executionId) =>
-        string.IsNullOrWhiteSpace(executionId)
-            ? !string.IsNullOrWhiteSpace(entry.ExecutionId)
-            : string.Equals(entry.ExecutionId, executionId, StringComparison.Ordinal);
+    public static IReadOnlyList<Guid> PendingInventoryReports() => Entries.Keys.Where(id =>
+        TryGet(id, out var snapshot) && snapshot.Status == "REPORT_PENDING").ToArray();
 
     private static bool IsActive(string? status) =>
-        status is "ACCEPTED" or "RUNNING" or "WAITING" or "STEP_COMPLETED" or "STEP_FAILED";
+        status is "ACCEPTED" or "RUNNING" or "WAITING" or "STEP_COMPLETED" or "STEP_FAILED" or "CANCEL_REQUESTED" or "REPORT_PENDING";
 
     private static bool IsTerminal(string? status) =>
         status is "SUCCEEDED" or "COMPLETED" or "FAILED" or "CANCELLED";
@@ -135,8 +131,7 @@ internal static class SimulationExecutionStore
     private sealed class Entry
     {
         public object Sync { get; } = new();
-        public string ExecutionId { get; set; } = string.Empty;
-        public string RuntimeId { get; set; } = "sim";
+        public string ExecutionMode { get; set; } = "sim";
         public string Status { get; set; } = "QUEUED";
         public string CurrentState { get; set; } = "{}";
         public string? InitialContext { get; set; }
@@ -145,8 +140,7 @@ internal static class SimulationExecutionStore
     }
 
     internal sealed record Snapshot(
-        string ExecutionId,
-        string RuntimeId,
+        string ExecutionMode,
         JsonElement CurrentState,
         IReadOnlyList<JsonElement> Events,
         string Status,

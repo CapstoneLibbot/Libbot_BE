@@ -45,17 +45,20 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             {
                 if (parameters.ValueKind != JsonValueKind.Object)
                     return $"Step '{ids[index]}' params must be a JSON object.";
-                if (!objectConfiguration.TryGetProperty("id", out var envelopeId)
-                    || envelopeId.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(envelopeId.GetString()))
-                    return $"Step '{ids[index]}' envelope id is required.";
+                var hasId = objectConfiguration.TryGetProperty("id", out var envelopeId)
+                    && envelopeId.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(envelopeId.GetString());
+                var hasSequence = TryReadStepReference(objectConfiguration, "sequence", out _);
+                if (!hasId && !hasSequence)
+                    return $"Step '{ids[index]}' envelope id or sequence is required.";
                 if (!objectConfiguration.TryGetProperty("type", out var envelopeType)
                     || envelopeType.ValueKind != JsonValueKind.String
                     || !string.Equals(envelopeType.GetString(), step.Type, StringComparison.OrdinalIgnoreCase))
                     return $"Step '{ids[index]}' envelope type must match the configured step type.";
-                if (!objectConfiguration.TryGetProperty("name", out var envelopeName)
-                    || envelopeName.ValueKind != JsonValueKind.String
-                    || string.IsNullOrWhiteSpace(envelopeName.GetString()))
+                if (hasId && !hasSequence
+                    && (!objectConfiguration.TryGetProperty("name", out var envelopeName)
+                        || envelopeName.ValueKind != JsonValueKind.String
+                        || string.IsNullOrWhiteSpace(envelopeName.GetString())))
                     return $"Step '{ids[index]}' envelope name is required.";
                 if (!objectConfiguration.TryGetProperty("output_mapping", out var outputMapping)
                     || outputMapping.ValueKind != JsonValueKind.Object)
@@ -116,7 +119,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                     "RECORD_PATROL_OBSERVATION", "GENERATE_PATROL_REPORT", "FINALIZE_PATROL", "IDENTITY",
                     "RESOLVE_INVENTORY_SCOPE", "ADVANCE_INVENTORY_SCOPE", "VERIFY_BOOK",
                     "UPDATE_BOOK_ITEM_INVENTORY_STATUS", "GENERATE_REPORT",
-                    "PATROL_SCOPE", "BUILD_PATROL_COVERAGE_PLAN", "CAPTURE_PATROL_ENDPOINT",
+                    "ADVANCE_PATROL_ENDPOINT", "PATROL_SCOPE", "BUILD_PATROL_COVERAGE_PLAN", "CAPTURE_PATROL_ENDPOINT",
                     "CLASSIFY_PATROL_OBSERVATIONS", "UPDATE_PATH_COVERAGE"
                 };
                 if (string.IsNullOrWhiteSpace(action) || !supportedActions.Contains(action))
@@ -256,11 +259,12 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                     return $"Custom WAIT step '{step.Name}' only supports wait_for 'DURATION'.";
                 }
 
-                var hasSeconds = stepConfig.TryGetProperty("seconds", out var secEl) ||
+                var hasSeconds = stepConfig.TryGetProperty("time", out var secEl) ||
+                                 stepConfig.TryGetProperty("seconds", out secEl) ||
                                  stepConfig.TryGetProperty("duration_sec", out secEl);
                 if (!hasSeconds || !IsFiniteNumber(secEl) || secEl.GetDouble() <= 0)
                 {
-                    return $"Custom WAIT step '{step.Name}' requires a positive number of seconds.";
+                    return $"Custom WAIT step '{step.Name}' requires a positive time value.";
                 }
                 break;
             }
@@ -317,7 +321,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
     public async Task<RobotWorkflowDocument?> BuildRobotDocumentAsync(
         Guid workflowId,
-        string runtimeId,
+        string execution_mode,
         CancellationToken cancellationToken)
     {
         var source = await repository.GetDocumentSourceAsync(workflowId, cancellationToken);
@@ -325,7 +329,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
         var workflow = source.Workflow;
         var tasks = source.Tasks;
         var taskSteps = source.Steps;
-        var stepsByTask = taskSteps.GroupBy(item => item.WorkflowTaskId)
+        var stepsByTask = taskSteps.GroupBy(item => item.Id)
             .ToDictionary(group => group.Key, group => group.ToList());
 
         var exportedTasks = new List<RobotWorkflowTaskDocument>(tasks.Count);
@@ -423,8 +427,10 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                     taskStep.StepType,
                     stepName,
                     stepConfig,
-                    stepId,
-                    taskStep.Description));
+                    taskStep.Description)
+                {
+                    Id = stepId
+                });
             }
             exportedTasks.Add(new RobotWorkflowTaskDocument(
                 task.Id,
@@ -442,7 +448,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             workflow.Id,
             workflow.Name,
             workflow.Code ?? workflow.Type,
-            runtimeId.ToLowerInvariant(),
+            execution_mode.ToLowerInvariant(),
             exportedTasks);
     }
 
@@ -464,11 +470,15 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
     private static string GetStepId(JsonElement? configuration, string? name, int index)
     {
-        if (configuration is { ValueKind: JsonValueKind.Object } config
-            && config.TryGetProperty("id", out var configuredId)
-            && configuredId.ValueKind == JsonValueKind.String
-            && !string.IsNullOrWhiteSpace(configuredId.GetString()))
-            return configuredId.GetString()!;
+        if (configuration is { ValueKind: JsonValueKind.Object } config)
+        {
+            if (config.TryGetProperty("id", out var configuredId)
+                && configuredId.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(configuredId.GetString()))
+                return configuredId.GetString()!;
+            if (TryReadStepReference(config, "sequence", out var configuredSequence))
+                return configuredSequence;
+        }
         return string.IsNullOrWhiteSpace(name) ? $"step-{index + 1}" : name;
     }
 
@@ -485,12 +495,14 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                 && property.Value.ValueKind == JsonValueKind.Object)
             {
                 foreach (var transition in property.Value.EnumerateObject())
-                    if (transitionProperties.Contains(transition.Name) && transition.Value.ValueKind == JsonValueKind.String)
-                        yield return transition.Value.GetString()!;
+                    if (transitionProperties.Contains(transition.Name)
+                        && TryReadStepReference(transition.Value, out var target))
+                        yield return target;
             }
-            else if (transitionProperties.Contains(property.Name) && property.Value.ValueKind == JsonValueKind.String)
+            else if (transitionProperties.Contains(property.Name)
+                     && TryReadStepReference(property.Value, out var target))
             {
-                yield return property.Value.GetString()!;
+                yield return target;
             }
         }
     }
@@ -514,10 +526,9 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                         return $"Step '{stepId}' has unsupported transition '{transition.Name}'.";
                     if (transition.Name != transition.Name.ToLowerInvariant())
                         return $"Step '{stepId}' transition names must use lowercase snake_case.";
-                    if (transition.Value.ValueKind != JsonValueKind.String)
-                        return $"Step '{stepId}' transition '{transition.Name}' must name a step id.";
-                    var target = transition.Value.GetString()!;
-                    if (!ids.Contains(target, StringComparer.Ordinal))
+                    if (!TryReadStepReference(transition.Value, out var target))
+                        return $"Step '{stepId}' transition '{transition.Name}' must be a step id or sequence number.";
+                    if (!ids.Contains(target, StringComparer.Ordinal) && !IsWorkflowCompletion(target, ids))
                         return $"Step '{stepId}' has a transition to unknown step '{target}'.";
                 }
             }
@@ -525,10 +536,9 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             {
                 if (property.Name != property.Name.ToLowerInvariant())
                     return $"Step '{stepId}' transition names must use lowercase snake_case.";
-                if (property.Value.ValueKind != JsonValueKind.String)
-                    return $"Step '{stepId}' transition '{property.Name}' must name a step id.";
-                var target = property.Value.GetString()!;
-                if (!ids.Contains(target, StringComparer.Ordinal))
+                if (!TryReadStepReference(property.Value, out var target))
+                    return $"Step '{stepId}' transition '{property.Name}' must be a step id or sequence number.";
+                if (!ids.Contains(target, StringComparer.Ordinal) && !IsWorkflowCompletion(target, ids))
                     return $"Step '{stepId}' has a transition to unknown step '{target}'.";
             }
             else if (property.Name.StartsWith("on_", StringComparison.OrdinalIgnoreCase))
@@ -541,6 +551,37 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
     private static bool IsFiniteNumber(JsonElement value) =>
         value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number);
+
+    private static bool TryReadStepReference(JsonElement element, out string reference)
+    {
+        if (element.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(element.GetString()))
+        {
+            reference = element.GetString()!;
+            return true;
+        }
+
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var sequence) && sequence > 0)
+        {
+            reference = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        reference = string.Empty;
+        return false;
+    }
+
+    private static bool TryReadStepReference(JsonElement configuration, string propertyName, out string reference)
+    {
+        reference = string.Empty;
+        return configuration.TryGetProperty(propertyName, out var value) && TryReadStepReference(value, out reference);
+    }
+
+    private static bool IsWorkflowCompletion(string target, IReadOnlyList<string> ids) =>
+        int.TryParse(target, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var targetSequence)
+        && ids.All(id => int.TryParse(id, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out _))
+        && targetSequence == ids.Max(id => int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)) + 1;
 
     private static Guid? ReadGuid(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

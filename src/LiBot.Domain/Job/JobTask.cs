@@ -11,8 +11,8 @@ public class JobTask : Entity
     public string Name { get; private set; }
     public string Status { get; private set; }
     public string? Description { get; private set; }
-    public string RuntimeId { get; private set; } = "real";
-    public string? ExecutionId { get; private set; }
+    public string ExecutionMode { get; private set; } = "real";
+    public bool IsDispatched { get; private set; }
     public string? ExecutionState { get; private set; }
     public string? InitialContext { get; private set; }
     public DateTime? StartedAtUtc { get; private set; }
@@ -24,7 +24,7 @@ public class JobTask : Entity
         Status = "Pending";
     }
 
-    public JobTask(Guid jobId, Guid workflowTaskId, int sequenceNo, string name, string runtimeId = "real", string status = "Pending")
+    public JobTask(Guid jobId, Guid workflowTaskId, int sequenceNo, string name, string execution_mode = "real", string status = "Pending")
     {
         if (jobId == Guid.Empty)
             throw new ArgumentException("Job id is required.", nameof(jobId));
@@ -37,25 +37,21 @@ public class JobTask : Entity
         if (string.IsNullOrWhiteSpace(status))
             throw new ArgumentException("Job task status is required.", nameof(status));
         JobId = jobId;
+        Id = jobId;
         WorkflowTaskId = workflowTaskId;
         SequenceNo = sequenceNo;
         Name = name.Trim();
         Status = status.Trim();
-        RuntimeId = string.IsNullOrWhiteSpace(runtimeId) ? "real" : runtimeId.Trim().ToLowerInvariant();
+        ExecutionMode = string.IsNullOrWhiteSpace(execution_mode) ? "real" : execution_mode.Trim().ToLowerInvariant();
     }
 
-    public void SetExecutionId(string executionId)
-    {
-        if (string.IsNullOrWhiteSpace(executionId))
-            throw new ArgumentException("Execution id is required.", nameof(executionId));
-        ExecutionId = executionId.Trim();
-    }
+    public void MarkDispatched() => IsDispatched = true;
 
     public void SetInitialContext(string? initialContext) => InitialContext = initialContext;
 
     public void PrepareForRetry()
     {
-        ExecutionId = null;
+        IsDispatched = false;
         ExecutionState = null;
         StartedAtUtc = null;
         CompletedAtUtc = null;

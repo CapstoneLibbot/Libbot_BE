@@ -74,6 +74,49 @@ INSERT dbo.JOB_EVENT VALUES (NEWID(), '00000000-0000-0000-0000-000000000001', '2
         }
     }
 
+    [SqlServerFact]
+    public async Task WorkflowMigrationRenamesExecutionModeWithoutChangingOtherData()
+    {
+        var server = Environment.GetEnvironmentVariable("LIBOT_TEST_SQLSERVER")!;
+        var database = "LibotMigrationTest_" + Guid.NewGuid().ToString("N");
+        var masterBuilder = new SqlConnectionStringBuilder(server) { InitialCatalog = "master", Pooling = false };
+        await using var master = new SqlConnection(masterBuilder.ConnectionString);
+        await master.OpenAsync();
+        await Execute(master, $"CREATE DATABASE [{database}]");
+        try
+        {
+            var dbBuilder = new SqlConnectionStringBuilder(server) { InitialCatalog = database, Pooling = false };
+            await using var db = new SqlConnection(dbBuilder.ConnectionString);
+            await db.OpenAsync();
+            await Execute(db, """
+CREATE TABLE dbo.WORKFLOW_STEP (configuration nvarchar(max) NOT NULL);
+CREATE TABLE dbo.JOB_STEP (configuration nvarchar(max) NOT NULL);
+CREATE TABLE dbo.JOB (scope_context nvarchar(max) NOT NULL);
+INSERT dbo.WORKFLOW_STEP VALUES (N'{"params":{"payload":{"runtime_id":"${runtime_id}","runtimeId":"real","ref":"${runtimeId}","other":"keep"}}}');
+INSERT dbo.JOB_STEP VALUES (N'{"payload":{"runtime_id":"real","execution_mode":"sim","book":"A"}}');
+INSERT dbo.JOB VALUES (N'{"runtime_id":"real","runtimeId":"sim","other":"keep"}');
+""");
+            var sql = ((SqlOperation)new RenameWorkflowExecutionMode().UpOperations.Single()).Sql;
+            await Execute(db, sql);
+            Assert.Equal("${execution_mode}", await Scalar(db, "SELECT JSON_VALUE(configuration, '$.params.payload.execution_mode') FROM dbo.WORKFLOW_STEP"));
+            Assert.Equal("keep", await Scalar(db, "SELECT JSON_VALUE(configuration, '$.params.payload.other') FROM dbo.WORKFLOW_STEP"));
+            Assert.Equal("${execution_mode}", await Scalar(db, "SELECT JSON_VALUE(configuration, '$.params.payload.ref') FROM dbo.WORKFLOW_STEP"));
+            Assert.Equal(DBNull.Value, await Scalar(db, "SELECT JSON_VALUE(configuration, '$.params.payload.runtimeId') FROM dbo.WORKFLOW_STEP"));
+            Assert.Equal(DBNull.Value, await Scalar(db, "SELECT JSON_VALUE(configuration, '$.params.payload.runtime_id') FROM dbo.WORKFLOW_STEP"));
+            Assert.Equal("sim", await Scalar(db, "SELECT JSON_VALUE(configuration, '$.payload.execution_mode') FROM dbo.JOB_STEP"));
+            Assert.Equal("A", await Scalar(db, "SELECT JSON_VALUE(configuration, '$.payload.book') FROM dbo.JOB_STEP"));
+            Assert.Equal(DBNull.Value, await Scalar(db, "SELECT JSON_VALUE(configuration, '$.payload.runtime_id') FROM dbo.JOB_STEP"));
+            Assert.Equal("real", await Scalar(db, "SELECT JSON_VALUE(scope_context, '$.execution_mode') FROM dbo.JOB"));
+            Assert.Equal("keep", await Scalar(db, "SELECT JSON_VALUE(scope_context, '$.other') FROM dbo.JOB"));
+            Assert.Equal(DBNull.Value, await Scalar(db, "SELECT JSON_VALUE(scope_context, '$.runtime_id') FROM dbo.JOB"));
+            Assert.Equal(DBNull.Value, await Scalar(db, "SELECT JSON_VALUE(scope_context, '$.runtimeId') FROM dbo.JOB"));
+        }
+        finally
+        {
+            await Execute(master, $"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}];");
+        }
+    }
+
     private static async Task Execute(SqlConnection connection, string sql, SqlTransaction? transaction = null)
     {
         await using var command = new SqlCommand(sql, connection, transaction);

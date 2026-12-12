@@ -36,4 +36,11 @@ public sealed class InventoryReportDetail : Entity
         Status = status.Trim();
         Result = result.Trim();
     }
+
+    public void UpdateObservation(Guid? detectedShelfLevelId, string status, string result)
+    {
+        DetectedShelfLevelId = detectedShelfLevelId;
+        Status = status;
+        Result = result;
+    }
 }

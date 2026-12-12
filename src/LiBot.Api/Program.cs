@@ -27,6 +27,13 @@ var dotEnvSettings = DotEnvLoader.Load();
 var builder = WebApplication.CreateBuilder(args);
 builder.Configuration.AddInMemoryCollection(dotEnvSettings);
 
+// The default Windows Event Log provider requires elevated permissions on some
+// development machines. Keep application logs in the console so the API can
+// start normally when it is run from a regular user account.
+builder.Logging.ClearProviders();
+builder.Logging.AddConfiguration(builder.Configuration.GetSection("Logging"));
+builder.Logging.AddConsole();
+
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
 if (string.IsNullOrWhiteSpace(jwtOptions.Key) || Encoding.UTF8.GetByteCount(jwtOptions.Key) < 32)
@@ -168,6 +175,13 @@ builder.Services.AddHttpClient("RobotMqttRpc", client =>
     client.BaseAddress = new Uri(robotRpcBaseUrl, UriKind.Absolute);
     client.Timeout = TimeSpan.FromSeconds(30);
 });
+var inventoryVisionBaseUrl = builder.Configuration["InventoryVision:BaseUrl"]
+    ?? "http://127.0.0.1:8001";
+builder.Services.AddHttpClient("InventoryVision", client =>
+{
+    client.BaseAddress = new Uri(inventoryVisionBaseUrl.TrimEnd('/') + "/", UriKind.Absolute);
+    client.Timeout = TimeSpan.FromSeconds(15);
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
@@ -242,32 +256,6 @@ app.MapMcp("/mcp/voice-tools")
 
         return await next(context);
     });
-
-using (var scope = app.Services.CreateScope())
-{
-    try
-    {
-        var wfService = scope.ServiceProvider.GetRequiredService<LiBot.Application.Interfaces.IWorkflowManagementService>();
-        var operational = await wfService.GetAllOperationalAsync(CancellationToken.None);
-        var activeInventory = operational
-            .Where(w => w.IsActive && string.Equals(w.Code, LiBot.Domain.Workflow.SystemWorkflowCodes.BookshelfInventory, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        var hasNewSweep = activeInventory.Any(w => w.Tasks.Any(t => t.Steps.Any(s =>
-            string.Equals(s.Name, "SWEEP_AND_SCAN_SHELF", StringComparison.OrdinalIgnoreCase))));
-        if (!hasNewSweep)
-        {
-            foreach (var oldWf in activeInventory)
-                await wfService.UpdateStatusAsync(oldWf.Id, "INACTIVE", CancellationToken.None);
-            var created = await wfService.CreateFromTemplateAsync("bookshelf-inventory", null, CancellationToken.None);
-            if (created.Value is not null)
-                await wfService.ActivateAsync(created.Value.Id, CancellationToken.None);
-        }
-    }
-    catch (Exception ex)
-    {
-        app.Logger.LogWarning(ex, "Skipped automatic BOOKSHELF_INVENTORY workflow template sync.");
-    }
-}
 
 app.Run();
 

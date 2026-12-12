@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LiBot.Application.Models;
 
 public record JobListItemResponse(
@@ -5,7 +7,7 @@ public record JobListItemResponse(
     string WorkflowName,
     string Status,
     string Priority,
-    string? RuntimeId,
+    [property: JsonPropertyName("execution_mode")] string? ExecutionMode,
     DateTime CreatedAt);
 
 public record JobListResponse(

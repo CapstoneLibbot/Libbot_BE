@@ -64,6 +64,7 @@ services:
       RobotMqtt__UseTls: "true"
       RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
       RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
+      InventoryVision__BaseUrl: http://inventory-vision:8001
     depends_on:
       mqtt-broker:
         condition: service_healthy
@@ -83,6 +84,24 @@ services:
       timeout: 3s
       retries: 15
       start_period: 5s
+    restart: unless-stopped
+
+  inventory-vision:
+    build:
+      context: ./inventory-vision
+      dockerfile: Dockerfile
+    image: libot-inventory-vision:latest
+    container_name: libot-inventory-vision
+    networks:
+      - libot-network
+    ports:
+      - "${INVENTORY_VISION_PORT:-8001}:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
   voice-agent:

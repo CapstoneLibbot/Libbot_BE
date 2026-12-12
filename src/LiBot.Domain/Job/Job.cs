@@ -11,6 +11,13 @@ public class Job
     public Guid RobotId { get; private set; }
     public Guid WorkflowId { get; private set; }
     public int Priority { get; private set; }
+    public string ScopeContext { get; private set; } = "{}";
+    public string ExecutionMode { get; private set; } = "real";
+    public void SetExecutionParameters(string execution_mode, string? scopeContext)
+    {
+        ExecutionMode = string.IsNullOrWhiteSpace(execution_mode) ? "real" : execution_mode.Trim().ToLowerInvariant();
+        ScopeContext = string.IsNullOrWhiteSpace(scopeContext) ? "{}" : scopeContext;
+    }
 
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public JobStatus StatusCode => Enum.TryParse<JobStatus>(Status, true, out var status)

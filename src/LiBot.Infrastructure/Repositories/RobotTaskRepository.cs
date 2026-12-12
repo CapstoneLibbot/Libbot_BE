@@ -6,10 +6,10 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class RobotTaskRepository(LiBotDbContext db) : IRobotTaskRepository
 {
-    public async Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken)
+    public async Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken)
     {
-        var task = await db.JobTasks.AsNoTracking()
-            .FirstOrDefaultAsync(item => item.Id == taskId, cancellationToken);
-        return string.Equals(task?.RuntimeId, "sim", StringComparison.OrdinalIgnoreCase);
+        var job = await db.Jobs.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
+        return string.Equals(job?.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase);
     }
 }

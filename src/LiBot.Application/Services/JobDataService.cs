@@ -11,25 +11,27 @@ public sealed class JobDataService(IJobDataRepository repository) : IJobDataServ
         CancellationToken cancellationToken) => repository.GetJobsPageAsync(page, pageSize, cancellationToken);
     public Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken) =>
         repository.GetRunningJobIdsAsync(cancellationToken);
+    public Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(string? executionMode, CancellationToken cancellationToken) =>
+        repository.GetNonTerminalJobsAsync(executionMode, cancellationToken);
     public Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken) => repository.GetJobAsync(id, tracking, cancellationToken);
     public Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken) => repository.GetTaskAsync(jobId, tracking, cancellationToken);
     public Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken) => repository.GetWorkflowAsync(id, tracking, cancellationToken);
     public Task<bool> JobExistsAsync(Guid id, CancellationToken cancellationToken) => repository.JobExistsAsync(id, cancellationToken);
     public Task<bool> WorkflowExistsAsync(Guid id, CancellationToken cancellationToken) => repository.WorkflowExistsAsync(id, cancellationToken);
     public Task<bool> RobotExistsAsync(Guid id, CancellationToken cancellationToken) => repository.RobotExistsAsync(id, cancellationToken);
-    public Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string runtimeId, string robotName,
+    public Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string execution_mode, string robotName,
         CancellationToken cancellationToken) =>
-        repository.GetOrCreateRobotIdForMapAsync(mapId, runtimeId, robotName, cancellationToken);
+        repository.GetOrCreateRobotIdForMapAsync(mapId, execution_mode, robotName, cancellationToken);
     public Task<string?> GetRobotNameAsync(Guid id, CancellationToken cancellationToken) => repository.GetRobotNameAsync(id, cancellationToken);
     public Task<bool> MapExistsAsync(Guid id, CancellationToken cancellationToken) => repository.MapExistsAsync(id, cancellationToken);
-    public Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string runtimeId, string? initialContext,
-        CancellationToken cancellationToken) => repository.CreateJobAsync(job, workflowDocument, runtimeId, initialContext, cancellationToken);
+    public Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode, string? initialContext,
+        CancellationToken cancellationToken) => repository.CreateJobAsync(job, workflowDocument, execution_mode, initialContext, cancellationToken);
     public Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken) =>
         repository.GetRobotWorkflowDocumentAsync(jobId, cancellationToken);
     public Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken) => repository.GetWorkflowStepsAsync(workflowId, cancellationToken);
     public Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken) => repository.GetInitialContextAsync(jobId, cancellationToken);
-    public Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string runtimeId, CancellationToken cancellationToken) =>
-        repository.CreateMissingJobTaskAsync(jobId, workflowId, runtimeId, cancellationToken);
+    public Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode, CancellationToken cancellationToken) =>
+        repository.CreateMissingJobTaskAsync(jobId, workflowId, execution_mode, cancellationToken);
     public Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(Guid jobId, CancellationToken cancellationToken) =>
         repository.GetWorkflowStepEventDataAsync(jobId, cancellationToken);
     public Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,

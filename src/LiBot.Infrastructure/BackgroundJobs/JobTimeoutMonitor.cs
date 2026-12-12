@@ -84,6 +84,13 @@ public sealed class JobTimeoutMonitor(
 
         var state = ParseState(task.ExecutionState);
         var executionStatus = ReadString(state, "status");
+        if (string.Equals(executionStatus, "REPORT_PENDING", StringComparison.OrdinalIgnoreCase))
+        {
+            var terminalStatus = ReadString(state, "reportTerminalStatus") ?? "FAILED";
+            await FinalizeAsync(job, task, state!, terminalStatus == "SUCCEEDED" ? "COMPLETED" : terminalStatus,
+                ReadString(state, "reportTerminalError"), jobData, cancellationToken);
+            return;
+        }
         if (string.Equals(executionStatus, "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
         {
             await TryDispatchCancellationAsync(job, task, state!, jobData, cancellationToken);
@@ -96,8 +103,7 @@ public sealed class JobTimeoutMonitor(
         state ??= new JsonObject
         {
             ["jobId"] = job.Id.ToString(),
-            ["executionId"] = task.ExecutionId,
-            ["runtimeId"] = task.RuntimeId,
+            ["execution_mode"] = task.ExecutionMode,
         };
         var now = DateTimeOffset.UtcNow;
         state["status"] = "CANCEL_REQUESTED";
@@ -132,7 +138,7 @@ public sealed class JobTimeoutMonitor(
                     ? ProcessDataTimeout
                     : GeneralStepTimeout;
 
-        var runtime = runtimes.Get(task.RuntimeId);
+        var runtime = runtimes.Get(task.ExecutionMode);
         if (runtime is null || !runtime.Connected || runtime.Stale)
             timeout = TimeSpan.FromMinutes(2);
 
@@ -141,7 +147,7 @@ public sealed class JobTimeoutMonitor(
 
         var step = ReadString(state, "currentStepName") ?? ReadString(state, "currentStep") ?? "current step";
         if (runtime is null || !runtime.Connected || runtime.Stale)
-            return $"Robot runtime '{task.RuntimeId}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
+            return $"Robot runtime '{task.ExecutionMode}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
 
         return $"No execution progress was reported at {step} for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
     }
@@ -153,38 +159,37 @@ public sealed class JobTimeoutMonitor(
         IJobDataService jobData,
         CancellationToken cancellationToken)
     {
-        var executionId = task.ExecutionId ?? ReadString(state, "executionId");
-        if (string.IsNullOrWhiteSpace(executionId))
-        {
-            await FinalizeAsync(job, task, state, "FAILED",
-                "The execution has no robot execution id, so its state could not be confirmed.", jobData, cancellationToken);
-            return;
-        }
-
-        var runtime = runtimes.Get(task.RuntimeId);
+        var runtime = runtimes.Get(task.ExecutionMode);
         if (runtime is null || !runtime.Connected || runtime.Stale) return;
 
         try
         {
-            using var response = await robotCommands.SendAsync(task.RuntimeId, new
-            {
-                command = "cancel_workflow",
-                execution_id = executionId
-            }, cancellationToken, RobotCommandTimeout);
+            var cancelRequest = new { command = "cancel_workflow", job_id = job.Id.ToString() };
+            using var response = await robotCommands.SendAsync(task.ExecutionMode, cancelRequest, cancellationToken, RobotCommandTimeout);
 
             if (HasStatus(response.RootElement, "accepted"))
             {
-                await FinalizeCancellationAsync(job, task, state, jobData, cancellationToken);
+                var document = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken);
+                var isInventory = document?.Steps.Any(step => step.TryGetProperty("output_mapping", out var mapping)
+                    && mapping.ValueKind == JsonValueKind.Object && mapping.TryGetProperty("data.selected_shelf", out _)) == true;
+                // Inventory must wait for the executing step to stop before summarizing scans.
+                if (!isInventory) await FinalizeCancellationAsync(job, task, state, jobData, cancellationToken);
                 return;
             }
 
-            var robotState = await ReadRobotExecutionAsync(task.RuntimeId, executionId, cancellationToken);
+            var robotState = await ReadRobotExecutionAsync(task.ExecutionMode, job.Id.ToString(), cancellationToken);
             if (robotState is null) return;
 
-            var robotStatus = ReadString(robotState.Value, "status")?.ToUpperInvariant();
+            var robotExecution = robotState.Value.TryGetProperty("execution", out var nestedExecution)
+                && nestedExecution.ValueKind == JsonValueKind.Object ? nestedExecution : robotState.Value;
+            var robotStatus = ReadString(robotExecution, "status")?.ToUpperInvariant();
             if (robotStatus is "CANCELLED" or "CANCELED")
             {
-                await FinalizeCancellationAsync(job, task, state, jobData, cancellationToken);
+                var document = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken);
+                var isInventory = document?.Steps.Any(step => step.TryGetProperty("output_mapping", out var mapping)
+                    && mapping.ValueKind == JsonValueKind.Object && mapping.TryGetProperty("data.selected_shelf", out _)) == true;
+                if (!isInventory || (robotExecution.TryGetProperty("result", out var result) && result.ValueKind == JsonValueKind.Object))
+                    await FinalizeCancellationAsync(job, task, state, jobData, cancellationToken);
             }
             else if (robotStatus is "COMPLETED" or "SUCCEEDED")
             {
@@ -193,7 +198,7 @@ public sealed class JobTimeoutMonitor(
             else if (robotStatus == "FAILED")
             {
                 await FinalizeAsync(job, task, state, "FAILED",
-                    ReadString(robotState.Value, "last_error") ?? ReadString(robotState.Value, "error")
+                    ReadString(robotExecution, "last_error") ?? ReadString(robotExecution, "error")
                     ?? "The robot reported that this execution failed.", jobData, cancellationToken);
             }
             else if (IsExecutionMissing(robotState.Value)
@@ -211,22 +216,19 @@ public sealed class JobTimeoutMonitor(
     }
 
     private async Task<JsonElement?> ReadRobotExecutionAsync(
-        string runtimeId,
-        string executionId,
+        string execution_mode,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, new
-            {
-                command = "get_execution",
-                execution_id = executionId
-            }, cancellationToken, RobotCommandTimeout);
+            var lookup = new { command = "get_execution", job_id = jobId };
+            using var response = await robotCommands.SendAsync(execution_mode, lookup, cancellationToken, RobotCommandTimeout);
             return response.RootElement.Clone();
         }
         catch (RobotCommandException exception)
         {
-            logger.LogDebug(exception, "Unable to read robot execution {ExecutionId} on {RuntimeId}.", executionId, runtimeId);
+            logger.LogDebug(exception, "Unable to read robot job {JobId} on {ExecutionMode}.", jobId, execution_mode);
             return null;
         }
     }
@@ -258,15 +260,38 @@ public sealed class JobTimeoutMonitor(
     {
         if (job.Status != "Running") return;
 
-        switch (status)
+        var document = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken);
+        var localInventory = document?.Steps.Any(step =>
+            step.TryGetProperty("output_mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
+            && mapping.TryGetProperty("data.selected_shelf", out _)) == true;
+        if (localInventory)
+        {
+            state["status"] = "REPORT_PENDING";
+            state["reportTerminalStatus"] = status;
+            state["reportTerminalError"] = error;
+            state["updatedAt"] = DateTimeOffset.UtcNow;
+            task.UpdateExecutionState(state.ToJsonString());
+            await jobData.SaveChangesAsync(cancellationToken);
+            using var scope = scopeFactory.CreateScope();
+            var inventory = scope.ServiceProvider.GetRequiredService<IInventoryWorkflowService>();
+            using var context = JsonDocument.Parse(job.ScopeContext);
+            await inventory.FinalizeAsync(job.Id, task.ExecutionMode, context.RootElement,
+                status is "COMPLETED" or "SUCCEEDED", cancellationToken);
+        }
+
+        if (job.Status is not ("Completed" or "Failed" or "Cancelled")) switch (status)
         {
             case "CANCELLED": job.Cancel(); break;
             case "COMPLETED": job.Complete(); break;
             default: job.Fail(); status = "FAILED"; break;
         }
+        else if (!string.Equals(job.Status, status == "COMPLETED" ? "Completed" : status, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Pending report result conflicts with the terminal job status.");
 
         state["status"] = status;
         state["error"] = error;
+        state.Remove("reportTerminalStatus");
+        state.Remove("reportTerminalError");
         state["updatedAt"] = DateTimeOffset.UtcNow;
         if (status == "CANCELLED") state["cancelConfirmedAt"] = DateTimeOffset.UtcNow;
         else state.Remove("cancelConfirmedAt");

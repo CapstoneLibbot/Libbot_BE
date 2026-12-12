@@ -7,7 +7,6 @@ public class Robot
     public string Name { get; private set; }
     public string SerialNumber { get; private set; }
     public string Status { get; private set; } = "Offline";
-    public double BatteryLevel { get; private set; }
     public DateTime CreateAt { get; private set; } = DateTime.UtcNow;
     public DateTime UpdateAt { get; private set; } = DateTime.UtcNow;
 
@@ -29,12 +28,6 @@ public class Robot
     public void UpdateStatus(string status)
     {
         Status = status;
-        UpdateAt = DateTime.UtcNow;
-    }
-
-    public void UpdateBattery(double batteryLevel)
-    {
-        BatteryLevel = Math.Clamp(batteryLevel, 0, 100);
         UpdateAt = DateTime.UtcNow;
     }
 

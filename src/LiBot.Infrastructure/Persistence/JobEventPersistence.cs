@@ -13,23 +13,14 @@ internal static class JobEventPersistence
         string? data,
         CancellationToken cancellationToken)
     {
-        var tasks = await db.JobTasks.Where(item => item.JobId == jobId)
-            .OrderBy(item => item.SequenceNo).ToListAsync(cancellationToken);
-        if (tasks.Count == 0)
-            throw new InvalidOperationException($"Job '{jobId}' has no job task for its runtime data.");
-
-        var taskIds = tasks.Select(item => item.Id).ToArray();
-        var steps = await db.JobSteps.Where(item => taskIds.Contains(item.JobTaskId))
+        var steps = await db.JobSteps.Where(item => item.JobId == jobId)
             .OrderBy(item => item.Sequence).ToListAsync(cancellationToken);
-        var activeStepId = tasks.Select(item => ReadCurrentStepId(item.ExecutionState))
-            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        var activeStepId = ReadCurrentStepId(JobExecutionRuntime.Find(jobId)?.ExecutionState);
         var step = activeStepId is null
             ? null
             : steps.FirstOrDefault(item => string.Equals(ReadStepId(item.Configuration), activeStepId,
                 StringComparison.OrdinalIgnoreCase));
-        step ??= steps.FirstOrDefault(item =>
-            tasks.Any(task => task.Id == item.JobTaskId && string.Equals(task.Status, "Running", StringComparison.OrdinalIgnoreCase))
-            && string.Equals(item.Status, "Running", StringComparison.OrdinalIgnoreCase));
+        step ??= steps.FirstOrDefault(item => string.Equals(item.Status, "Running", StringComparison.OrdinalIgnoreCase));
         step ??= steps.FirstOrDefault();
         if (step is null)
             throw new InvalidOperationException($"Job '{jobId}' has no job step for its runtime data.");
@@ -47,8 +38,7 @@ internal static class JobEventPersistence
     {
         var stored = await (from item in db.JobEvents.AsNoTracking()
                             join step in db.JobSteps.AsNoTracking() on item.JobStepId equals step.Id
-                            join task in db.JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
-                            where task.JobId == jobId
+                            where step.JobId == jobId
                             orderby item.EventTimeUtc, item.Id
                             select item.Data).ToListAsync(cancellationToken);
         return stored.Select(JobEventDataEnvelope.Read)
@@ -63,8 +53,7 @@ internal static class JobEventPersistence
     {
         var stored = await (from item in db.JobEvents.AsNoTracking()
                             join step in db.JobSteps.AsNoTracking() on item.JobStepId equals step.Id
-                            join task in db.JobTasks.AsNoTracking() on step.JobTaskId equals task.Id
-                            where task.JobId == jobId
+                            where step.JobId == jobId
                             orderby item.EventTimeUtc, item.Id
                             select new { item.Data, step.StepType }).ToListAsync(cancellationToken);
 

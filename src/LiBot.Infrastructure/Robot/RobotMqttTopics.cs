@@ -4,13 +4,13 @@ public static class RobotMqttTopics
 {
     public const string Root = "libot/v1";
 
-    public static string BackendCommand(string runtimeId) => $"{Root}/{runtimeId}/backend/command";
-    public static string RobotCommandReply(string runtimeId) => $"{Root}/{runtimeId}/robot/command-reply";
-    public static string RobotRpcRequest(string runtimeId) => $"{Root}/{runtimeId}/robot/rpc-request";
-    public static string BackendRpcReply(string runtimeId) => $"{Root}/{runtimeId}/backend/rpc-reply";
-    public static string RobotEvent(string runtimeId) => $"{Root}/{runtimeId}/robot/event";
-    public static string RobotTelemetry(string runtimeId) => $"{Root}/{runtimeId}/robot/telemetry";
-    public static string RobotMap(string runtimeId) => $"{Root}/{runtimeId}/robot/map";
-    public static string RobotStatus(string runtimeId) => $"{Root}/{runtimeId}/robot/status";
-    public static string RobotCamera(string runtimeId) => $"{Root}/{runtimeId}/robot/camera";
+    public static string BackendCommand(string execution_mode) => $"{Root}/{execution_mode}/backend/command";
+    public static string RobotCommandReply(string execution_mode) => $"{Root}/{execution_mode}/robot/command-reply";
+    public static string RobotRpcRequest(string execution_mode) => $"{Root}/{execution_mode}/robot/rpc-request";
+    public static string BackendRpcReply(string execution_mode) => $"{Root}/{execution_mode}/backend/rpc-reply";
+    public static string RobotEvent(string execution_mode) => $"{Root}/{execution_mode}/robot/event";
+    public static string RobotTelemetry(string execution_mode) => $"{Root}/{execution_mode}/robot/telemetry";
+    public static string RobotMap(string execution_mode) => $"{Root}/{execution_mode}/robot/map";
+    public static string RobotStatus(string execution_mode) => $"{Root}/{execution_mode}/robot/status";
+    public static string RobotCamera(string execution_mode) => $"{Root}/{execution_mode}/robot/camera";
 }
