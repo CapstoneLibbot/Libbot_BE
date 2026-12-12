@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LiBot.Domain.Inventory;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -140,7 +141,7 @@ internal static class InventoryReportDetailMaterializer
                 qrCode,
                 candidate.ExpectedShelfLevelId ?? book?.ExpectedShelfLevelId,
                 candidate.DetectedShelfLevelId,
-                status,
+                InventoryReportDetailStatus.Complete,
                 result));
             if (bookItemId.HasValue) existingIds.Add(bookItemId.Value);
             if (qrCode is not null) existingCodes.Add(qrCode);

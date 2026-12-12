@@ -70,6 +70,10 @@ public sealed class InventorySqlIntegrationTests
         var jobData = new JobDataRepository(db);
         var job = new Job("Inventory", null, robot.Id, workflow.Id);
         await jobData.CreateJobAsync(job, document, "real", scope.GetRawText(), default);
+        Assert.False(await db.InventoryReports.AnyAsync(item => item.JobId == job.Id));
+        await repository.InitializeReportAsync(job.Id, JsonSerializer.SerializeToElement(shelves), default);
+        var initialReport = await db.InventoryReports.SingleAsync(item => item.JobId == job.Id);
+        Assert.Equal(2, await db.InventoryReportDetails.CountAsync(item => item.ReportId == initialReport.Id && item.Status == InventoryReportDetailStatus.Process));
         job.Start(); await db.SaveChangesAsync();
         var service = new InventoryWorkflowService(repository);
         var payloadA = JsonSerializer.SerializeToElement(new { shelf_id = shelfA.Id,
@@ -103,6 +107,7 @@ public sealed class InventorySqlIntegrationTests
 
         var partialJob = new Job("Inventory partial", null, robot.Id, workflow.Id);
         await jobData.CreateJobAsync(partialJob, document, "real", scope.GetRawText(), default);
+        await repository.InitializeReportAsync(partialJob.Id, JsonSerializer.SerializeToElement(shelves), default);
         partialJob.Start(); await db.SaveChangesAsync();
         await service.ExecuteAsync(new InventoryWorkflowActionRequest(partialJob.Id, "real", "VERIFY_BOOK", payloadA, "shelf-a"), false, default);
         await db.SaveChangesAsync();
@@ -122,6 +127,7 @@ public sealed class InventorySqlIntegrationTests
 
         var emptyJob = new Job("Inventory cancelled before scanning", null, robot.Id, workflow.Id);
         await jobData.CreateJobAsync(emptyJob, document, "real", scope.GetRawText(), default);
+        await repository.InitializeReportAsync(emptyJob.Id, JsonSerializer.SerializeToElement(shelves), default);
         await service.FinalizeAsync(emptyJob.Id, "real", scope, false, default);
         emptyJob.Cancel(); await jobData.SetJobTaskStatusesAsync(emptyJob.Id, "Cancelled", default);
         db.ChangeTracker.Clear();

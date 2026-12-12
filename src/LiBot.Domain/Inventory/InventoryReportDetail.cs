@@ -1,4 +1,5 @@
 using LiBot.Domain.Common;
+using LiBot.Domain.Enums;
 
 namespace LiBot.Domain.Inventory;
 
@@ -9,8 +10,8 @@ public sealed class InventoryReportDetail : Entity
     public string? QrCode { get; private set; }
     public Guid? ExpectedShelfLevelId { get; private set; }
     public Guid? DetectedShelfLevelId { get; private set; }
-    public string Status { get; private set; }
-    public string Result { get; private set; }
+    public InventoryReportDetailStatus Status { get; private set; }
+    public string? Result { get; private set; }
 
     public InventoryReportDetail(
         Guid reportId,
@@ -18,26 +19,25 @@ public sealed class InventoryReportDetail : Entity
         string? qrCode,
         Guid? expectedShelfLevelId,
         Guid? detectedShelfLevelId,
-        string status,
-        string result)
+        InventoryReportDetailStatus status,
+        string? result)
     {
         if (reportId == Guid.Empty || bookItemId == Guid.Empty || expectedShelfLevelId == Guid.Empty || detectedShelfLevelId == Guid.Empty)
             throw new ArgumentException("Identifiers must be valid when provided.");
         if (!bookItemId.HasValue && string.IsNullOrWhiteSpace(qrCode))
             throw new ArgumentException("A book item or QR code is required.");
-        if (string.IsNullOrWhiteSpace(status) || string.IsNullOrWhiteSpace(result))
-            throw new ArgumentException("Status and result are required.");
+        if (!Enum.IsDefined(status)) throw new ArgumentException("Invalid detail status.");
 
         ReportId = reportId;
         BookItemId = bookItemId;
         QrCode = string.IsNullOrWhiteSpace(qrCode) ? null : qrCode.Trim();
         ExpectedShelfLevelId = expectedShelfLevelId;
         DetectedShelfLevelId = detectedShelfLevelId;
-        Status = status.Trim();
-        Result = result.Trim();
+        Status = status;
+        Result = string.IsNullOrWhiteSpace(result) ? null : result.Trim();
     }
 
-    public void UpdateObservation(Guid? detectedShelfLevelId, string status, string result)
+    public void UpdateObservation(Guid? detectedShelfLevelId, InventoryReportDetailStatus status, string? result)
     {
         DetectedShelfLevelId = detectedShelfLevelId;
         Status = status;

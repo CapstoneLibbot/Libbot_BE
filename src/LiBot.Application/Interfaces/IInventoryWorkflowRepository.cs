@@ -1,9 +1,12 @@
 using LiBot.Application.Models;
+using System.Text.Json;
 
 namespace LiBot.Application.Interfaces;
 
 public interface IInventoryWorkflowRepository
 {
+    Task InitializeReportAsync(Guid jobId, JsonElement shelves, CancellationToken cancellationToken) => Task.CompletedTask;
+    Task FinalizeDetailStatusesAsync(Guid jobId, bool succeeded, CancellationToken cancellationToken) => Task.CompletedTask;
     Task<IReadOnlyList<InventoryShelfScopeRecord>> ResolveScopeAsync(
         Guid floorId,
         Guid? mapId,

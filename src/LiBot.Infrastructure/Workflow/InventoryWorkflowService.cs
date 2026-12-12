@@ -110,6 +110,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             }
             var request = new InventoryWorkflowActionRequest(jobId, execution_mode, "GENERATE_REPORT", scope, "finalize");
             var (report, _) = await GenerateReportAsync(request, simulation, cancellationToken);
+            if (!simulation) await repository.FinalizeDetailStatusesAsync(jobId, requireComplete, cancellationToken);
             var result = (InventoryWorkflowReportResponse)report with { ReportStatus = requireComplete ? "Complete" : "PartiallyCompleted" };
             if (simulation) InventoryWorkflowRuntimeStore.SetReport(jobId, result);
             return result;
@@ -370,10 +371,9 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var available = scanByCode.Count(item => booksByCode.TryGetValue(item.Key, out var book)
             && book.ExpectedShelfLevelId.HasValue
             && item.Value[0].ActualShelfLevelId == book.ExpectedShelfLevelId.Value);
-        var shelvesWithCodes = flattenedScans.Select(scan => scan.ShelfId).ToHashSet();
-        var completedLevelIds = shelves.Where(shelf => shelvesWithCodes.Contains(shelf.ShelfId))
+        var completedLevelIds = shelves.Where(shelf => scannedShelfIds.Contains(shelf.ShelfId))
             .SelectMany(shelf => shelf.Levels).Select(level => level.Id).ToHashSet();
-        var canConcludeMissing = scopeComplete && shelves.All(shelf => shelvesWithCodes.Contains(shelf.ShelfId));
+        var canConcludeMissing = scopeComplete;
         var missingCodes = expectedInScope.Values.Where(book => canConcludeMissing && book.ExpectedShelfLevelId.HasValue
                 && completedLevelIds.Contains(book.ExpectedShelfLevelId.Value) && !scanByCode.ContainsKey(book.QrCode))
             .Select(book => book.QrCode).ToArray();

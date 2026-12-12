@@ -117,22 +117,6 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             throw new InvalidOperationException("A job workflow must contain at least one step in every task.");
         job.SetExecutionParameters(execution_mode, initialContext);
         await db.Jobs.AddAsync(job, cancellationToken);
-        var inventorySelector = workflowDocument.Steps.FirstOrDefault(step =>
-            step.TryGetProperty("output_mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
-            && mapping.TryGetProperty("data.selected_shelf", out _));
-        if (!string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase)
-            && inventorySelector.ValueKind == JsonValueKind.Object)
-        {
-            var shelves = inventorySelector.GetProperty("params").GetProperty("payload").GetProperty("shelves");
-            var reportData = JsonSerializer.Serialize(new
-            {
-                scopeComplete = false,
-                details = new { shelves = shelves.EnumerateArray().Select(shelf => new {
-                    shelf_id = shelf.GetProperty("shelf_id").GetString(), inventory_status = "NOT_COMPLETED" }).ToArray() }
-            });
-            await db.InventoryReports.AddAsync(new InventoryReport(job.Id, job.ScopeContext, shelves.GetArrayLength(),
-                0, 0, 0, 0, reportData), cancellationToken);
-        }
         await db.SaveChangesAsync(cancellationToken);
         foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
         {

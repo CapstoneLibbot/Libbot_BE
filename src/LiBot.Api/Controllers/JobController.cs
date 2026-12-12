@@ -437,7 +437,8 @@ public class JobController(
         }
 
         var cancellationDocument = await jobData.GetRobotWorkflowDocumentAsync(id, cancellationToken);
-        if (cancellationDocument is not null && UsesLocalInventoryScope(cancellationDocument))
+        if (cancellationDocument is not null && UsesLocalInventoryScope(cancellationDocument)
+            && (job.Status != "Pending" || task?.IsDispatched == true))
         {
             try { job.Cancel(); }
             catch (InvalidOperationException exception) { return Conflict(exception.Message); }
@@ -660,6 +661,24 @@ public class JobController(
         if (!HasStatus(preflightResponse, "ok"))
             return Conflict(new { message = ReadMessage(preflightResponse) ?? "Robot preflight failed." });
 
+        if (!isSimulation && string.Equals(document.Type, "BOOKSHELF_INVENTORY", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (inventoryRepository is null) throw new InvalidOperationException("Inventory service is unavailable.");
+                using var scope = JsonDocument.Parse(job.ScopeContext);
+                if (!scope.RootElement.TryGetProperty("target_shelves", out var shelves)
+                    && !scope.RootElement.TryGetProperty("shelves", out shelves))
+                    throw new InvalidOperationException("Inventory job has no selected shelves.");
+                await inventoryRepository.InitializeReportAsync(id, shelves, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogError(exception, "Could not initialize inventory report for job {JobId}.", id);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Could not initialize the inventory report." });
+            }
+        }
+
         var acceptedState = new
         {
             jobId = id,
@@ -741,6 +760,11 @@ public class JobController(
                 }
                 else
                 {
+                    if (UsesLocalInventoryScope(document))
+                    {
+                        var failure = await FinalizeInventoryAsync(job, execution_mode, false, cancellationToken);
+                        if (failure is not null) return failure;
+                    }
                     job.Fail();
                     jobTask!.UpdateExecutionState(JsonSerializer.Serialize(failedState));
                     await jobData.SetJobTaskStatusesAsync(id, "Failed", cancellationToken);
@@ -768,6 +792,11 @@ public class JobController(
             }
             else
             {
+                if (UsesLocalInventoryScope(document))
+                {
+                    var failure = await FinalizeInventoryAsync(job, execution_mode, false, cancellationToken);
+                    if (failure is not null) return failure;
+                }
                 job.Fail();
                 jobTask!.UpdateExecutionState(JsonSerializer.Serialize(failedState));
                 await jobData.SetJobTaskStatusesAsync(id, "Failed", cancellationToken);

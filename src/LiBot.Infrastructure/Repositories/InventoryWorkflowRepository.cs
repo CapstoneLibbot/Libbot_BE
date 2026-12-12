@@ -13,6 +13,60 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryWorkflowRepository
 {
+    public async Task InitializeReportAsync(Guid jobId, JsonElement shelves, CancellationToken cancellationToken)
+    {
+        if (shelves.ValueKind != JsonValueKind.Array || shelves.GetArrayLength() == 0)
+            throw new ArgumentException("Inventory scope must contain shelves.");
+        var shelfIds = shelves.EnumerateArray().Select(item =>
+        {
+            var value = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("shelf_id", out var id)
+                ? id.ToString() : item.ValueKind == JsonValueKind.String ? item.GetString() : null;
+            return Guid.TryParse(value, out var parsed) ? parsed : Guid.Empty;
+        }).ToArray();
+        if (shelfIds.Any(id => id == Guid.Empty) || shelfIds.Distinct().Count() != shelfIds.Length)
+            throw new ArgumentException("Inventory scope contains invalid shelf IDs.");
+        await using var transaction = db.Database.IsRelational()
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
+        var job = await db.Jobs.SingleAsync(item => item.Id == jobId, cancellationToken);
+        var report = await db.InventoryReports.SingleOrDefaultAsync(item => item.JobId == jobId, cancellationToken);
+        var levels = await db.ShelfLevels.AsNoTracking().Where(level => shelfIds.Contains(level.ShelfId))
+            .Select(level => level.Id).ToArrayAsync(cancellationToken);
+        var books = await db.BookItems.AsNoTracking()
+            .Where(item => item.ExpectedShelfLevelId.HasValue && levels.Contains(item.ExpectedShelfLevelId.Value))
+            .Select(item => new { item.Id, item.Barcode, item.ExpectedShelfLevelId })
+            .ToListAsync(cancellationToken);
+        var data = JsonSerializer.Serialize(new { scopeComplete = false, details = new { shelves = shelfIds.Select(id =>
+            new { shelf_id = id, inventory_status = "NOT_COMPLETED" }).ToArray() } });
+        if (report is null)
+        {
+            report = new InventoryReport(job.Id, job.ScopeContext, shelfIds.Length, 0, 0, 0, 0, data);
+            db.InventoryReports.Add(report);
+        }
+        var existingBookIds = (await db.InventoryReportDetails.Where(item => item.ReportId == report.Id && item.BookItemId.HasValue)
+            .Select(item => item.BookItemId!.Value).ToListAsync(cancellationToken)).ToHashSet();
+        foreach (var book in books)
+            if (!existingBookIds.Contains(book.Id))
+                db.InventoryReportDetails.Add(new InventoryReportDetail(report.Id, book.Id, book.Barcode,
+                    book.ExpectedShelfLevelId, null, InventoryReportDetailStatus.Process, null));
+        await db.SaveChangesAsync(cancellationToken);
+        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+    }
+
+    public async Task FinalizeDetailStatusesAsync(Guid jobId, bool succeeded, CancellationToken cancellationToken)
+    {
+        var reportId = await db.InventoryReports.Where(report => report.JobId == jobId)
+            .Select(report => report.Id).SingleAsync(cancellationToken);
+        var pending = await db.InventoryReportDetails.Where(detail => detail.ReportId == reportId
+            && detail.Status == InventoryReportDetailStatus.Process).ToListAsync(cancellationToken);
+        foreach (var detail in pending)
+        {
+            var result = succeeded ? JsonSerializer.Serialize(new { status = "MISSING", qr_code = detail.QrCode }) : null;
+            detail.UpdateObservation(null, succeeded ? InventoryReportDetailStatus.Complete : InventoryReportDetailStatus.Fail, result);
+        }
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<InventoryShelfScopeRecord>> ResolveScopeAsync(
         Guid floorId,
         Guid? mapId,
@@ -238,11 +292,11 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
                 if (detail is null)
                 {
                     detail = new InventoryReportDetail(report.Id, item.BookItemId, item.QrCode,
-                        item.ExpectedShelfLevelId, item.ActualShelfLevelId, item.Status, result);
+                        item.ExpectedShelfLevelId, item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result);
                     existing.Add(detail);
                     db.InventoryReportDetails.Add(detail);
                 }
-                else detail.UpdateObservation(item.ActualShelfLevelId, item.Status, result);
+                else detail.UpdateObservation(item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result);
             }
         }
         return eventId;
