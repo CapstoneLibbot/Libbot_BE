@@ -1,0 +1,200 @@
+<mxfile host="app.diagrams.net" agent="Codex">
+  <diagram id="create-book-receipt" name="Create Book Receipt">
+    <mxGraphModel dx="3468" dy="1462" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1400" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <UserObject label="" mermaidData="{&quot;data&quot;:&quot;sequenceDiagram\nactor Librarian\nparticipant App as Library Admin UI\nparticipant API as BookLendingController\nparticipant Service as BookLendingService\nparticipant Repo as BookLendingRepository\nparticipant DB as LiBotDbContext\n\nLibrarian-&gt;&gt;+App: Select a loan and enter return details\nApp-&gt;&gt;+API: POST /api/book-loans/{loanId}/return\nAPI-&gt;&gt;+Service: ReturnAsync(loanId, ReturnBooksRequest)\nService-&gt;&gt;+Repo: Begin Serializable transaction\nService-&gt;&gt;Repo: GetLoanForUpdateAsync(loanId)\nRepo-&gt;&gt;+DB: Find BORROW record in BOOK_ISSUE\nDB--&gt;&gt;-Repo: Loan or not found\nRepo--&gt;&gt;Service: Active BookIssue\n\nalt Loan not found\n    Service--&gt;&gt;API: Book loan was not found\n    API--&gt;&gt;App: 404 BaseResponse error\nelse Loan already returned or cancelled\n    Service--&gt;&gt;API: Loan status conflict\n    API--&gt;&gt;App: 409 BaseResponse error\nelse Active loan\n    Service-&gt;&gt;Repo: GetDetailsAsync(loanId)\n    Repo-&gt;&gt;DB: Read BOOK_ISSUE_DETAIL\n    DB--&gt;&gt;Repo: Loan book item details\n    Repo--&gt;&gt;Service: BookIssueDetail list\n    alt Selected book items supplied\n        Service-&gt;&gt;Service: Normalize selected BookItemIds\n        Service-&gt;&gt;Service: Verify selected items belong to the loan\n    else No selection supplied\n        Service-&gt;&gt;Service: Select all book items in the loan\n    end\n    Service-&gt;&gt;Repo: GetBookItemsForUpdateAsync(selectedIds)\n    Repo-&gt;&gt;DB: Lock and read BOOK_ITEM rows\n    DB--&gt;&gt;Repo: Borrowed book items\n    Repo--&gt;&gt;Service: BookItem list\n    Service-&gt;&gt;Service: Verify every selected item is Borrowed\n    Service-&gt;&gt;Service: Create BookIssue with IssueType RETURN\n    Service-&gt;&gt;Service: Create BookIssueDetail for each returned item\n    Service-&gt;&gt;Service: ReturnToExpectedShelf for each BookItem\n    Service-&gt;&gt;Service: Set loan status Returned or PartiallyReturned\n    Service-&gt;&gt;Repo: AddIssue(receipt), AddDetails(details)\n    Service-&gt;&gt;Repo: SaveChangesAsync()\n    Repo-&gt;&gt;DB: Insert return receipt and details\n    Repo-&gt;&gt;DB: Update BOOK_ITEM and BORROW loan status\n    DB--&gt;&gt;Repo: Saved transaction\n    Repo--&gt;&gt;Service: Return receipt id\n    Service-&gt;&gt;Service: Build BookLoanResponse with ReturnReceiptId\n    Service--&gt;&gt;API: BookLoanResponse\n    API--&gt;&gt;App: 200 BaseResponse success\n    App--&gt;&gt;Librarian: Show return receipt and updated loan\nend\n\nNote over Service,DB: No separate BookReceipt entity exists. RETURN is stored in BookIssue.&quot;,&quot;config&quot;:null,&quot;version&quot;:&quot;12&quot;}" id="receipt-mermaid">
+          <mxCell connectable="0" parent="1" style="group;transparentBounds=1;editIcon=1;lockedGroup=0;groupPadding=10;fontSize=10;fontStyle=1" vertex="1">
+            <mxGeometry as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="lifeline-librarian" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;participant=seqActorStick;verticalAlign=bottom;align=center;spacingBottom=4;size=90;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="Librarian" vertex="1">
+          <mxGeometry height="1240" width="170" x="-20" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-app" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;size=73;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="Library Admin UI" vertex="1">
+          <mxGeometry height="1240" width="170" x="260" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-api" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;size=73;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="BookLendingController" vertex="1">
+          <mxGeometry height="1240" width="190" x="590" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-service" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;size=73;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="BookLendingService" vertex="1">
+          <mxGeometry height="1240" width="180" x="910" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-repo" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;size=73;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="BookLendingRepository" vertex="1">
+          <mxGeometry height="1240" width="200" x="1380" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="lifeline-db" parent="1" style="html=1;shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;container=1;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;lifelineDashed=0;strokeWidth=2;rounded=1;absoluteArcSize=1;arcSize=12;lifelineColor=#000000;fillColor=#ffffff;strokeColor=#000000;fontColor=#000000;size=73;lifelineMirror=0;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontSize=15;shadow=1;" value="LiBotDbContext" vertex="1">
+          <mxGeometry height="1240" width="170" x="1750" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="msg1" edge="1" parent="1" source="lifeline-librarian" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-app" value="Select loan and enter return details">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="270" y="280" />
+            </Array>
+            <mxPoint x="115" y="180" as="sourcePoint" />
+            <mxPoint x="345" y="180" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg2" edge="1" parent="1" source="lifeline-app" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-api" value="POST /api/book-loans/{loanId}/return">
+          <mxGeometry relative="1" x="0.0324" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="515" y="310" />
+            </Array>
+            <mxPoint x="345" y="240" as="sourcePoint" />
+            <mxPoint x="585" y="240" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg3" edge="1" parent="1" source="lifeline-api" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-service" value="ReturnAsync(loanId, ReturnBooksRequest)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="710" y="360" />
+            </Array>
+            <mxPoint x="585" y="300" as="sourcePoint" />
+            <mxPoint x="830" y="300" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg4" edge="1" parent="1" source="lifeline-service" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-repo" value="Begin Serializable transaction">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1360" y="380" />
+            </Array>
+            <mxPoint x="830" y="360" as="sourcePoint" />
+            <mxPoint x="1080" y="360" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg5" edge="1" parent="1" source="lifeline-service" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-repo" value="GetLoanForUpdateAsync(loanId)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1140" y="430" />
+            </Array>
+            <mxPoint x="831" y="220" as="sourcePoint" />
+            <mxPoint x="1081" y="220" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg6" edge="1" parent="1" source="lifeline-repo" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-db" value="Find BORROW in BOOK_ISSUE">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1560" y="470" />
+            </Array>
+            <mxPoint x="1080" y="480" as="sourcePoint" />
+            <mxPoint x="1325" y="480" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg7" edge="1" parent="1" source="lifeline-db" style="edgeStyle=sequenceEdgeStyle;dashed=1;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-repo" value="Loan or not found">
+          <mxGeometry relative="1" x="-0.0028" as="geometry">
+            <mxPoint x="1" as="offset" />
+            <Array as="points">
+              <mxPoint x="1580" y="530" />
+            </Array>
+            <mxPoint x="1325" y="790" as="sourcePoint" />
+            <mxPoint x="1080" y="790" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg8" edge="1" parent="1" source="lifeline-service" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-repo" value="GetDetailsAsync(loanId) and GetBookItemsForUpdateAsync(selectedIds)">
+          <mxGeometry relative="1" x="0.0438" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1390" y="1130" />
+            </Array>
+            <mxPoint x="831" y="730" as="sourcePoint" />
+            <mxPoint x="1081" y="730" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg9" edge="1" parent="1" source="lifeline-repo" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-db" value="Read and lock BOOK_ISSUE_DETAIL / BOOK_ITEM">
+          <mxGeometry relative="1" x="0.0028" as="geometry">
+            <mxPoint x="1" as="offset" />
+            <Array as="points">
+              <mxPoint x="1800" y="770" />
+            </Array>
+            <mxPoint x="1080" y="620" as="sourcePoint" />
+            <mxPoint x="1325" y="620" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg10" edge="1" parent="1" source="lifeline-service" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;innerLoopWaypoints=1;" target="lifeline-service" value="Validate items, create RETURN BookIssue and details, update book status">
+          <mxGeometry relative="1" x="-0.7273" y="10" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1100" y="480" />
+              <mxPoint x="1100" y="500" />
+            </Array>
+            <mxPoint x="830" y="780" as="sourcePoint" />
+            <mxPoint x="900" y="820" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg11" edge="1" parent="1" source="lifeline-service" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-repo" value="AddIssue + AddDetails + SaveChangesAsync">
+          <mxGeometry relative="1" x="0.0029" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1120" y="1210" />
+            </Array>
+            <mxPoint x="830" y="510" as="sourcePoint" />
+            <mxPoint x="1080" y="510" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg12" edge="1" parent="1" source="lifeline-repo" style="edgeStyle=sequenceEdgeStyle;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-db" value="Insert RETURN receipt and update loan/items">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1657" y="870" />
+            </Array>
+            <mxPoint x="1088" y="800" as="sourcePoint" />
+            <mxPoint x="1333" y="800" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg13" edge="1" parent="1" source="lifeline-service" style="edgeStyle=sequenceEdgeStyle;dashed=1;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-api" value="ReturnReceiptId and BookLoanResponse">
+          <mxGeometry relative="1" x="-0.0032" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="842" y="910" />
+            </Array>
+            <mxPoint x="845" y="1280" as="sourcePoint" />
+            <mxPoint x="600" y="1280" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg14" edge="1" parent="1" source="lifeline-api" style="edgeStyle=sequenceEdgeStyle;dashed=1;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-app" value="200 BaseResponse success / 404 or 409 error">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="499.5" y="950" />
+            </Array>
+            <mxPoint x="570" y="1290" as="sourcePoint" />
+            <mxPoint x="330" y="1290" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="msg15" edge="1" parent="1" source="lifeline-app" style="edgeStyle=sequenceEdgeStyle;dashed=1;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-librarian" value="Show return receipt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="290" y="1020" />
+            </Array>
+            <mxPoint x="410" y="930" as="sourcePoint" />
+            <mxPoint x="180" y="930" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="b-X07cD-jVtlSheqaD13-1" edge="1" parent="1" source="lifeline-repo" style="edgeStyle=sequenceEdgeStyle;dashed=1;endArrow=block;endSize=9;strokeWidth=1.5;html=1;fontSize=13;" target="lifeline-service" value="Loan Recor">
+          <mxGeometry relative="1" x="-0.0438" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="1460" y="580" />
+            </Array>
+            <mxPoint x="1314" y="950" as="sourcePoint" />
+            <mxPoint x="1000" y="950" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <UserObject label="alt" mermaidId="n:f2" mermaidBaseStyle="html=1;shape=umlFrame;dashed=1;fixDash=1;dashPattern=2 2;strokeWidth=2;pointerEvents=0;dropTarget=0;fillColor=#ffffff;strokeColor=#000000;fontSize=16;align=center;verticalAlign=middle;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=#000000;height=35;width=50;" mermaidBaseValue="alt" id="b-X07cD-jVtlSheqaD13-2">
+          <mxCell parent="1" style="html=1;shape=umlFrame;dashed=1;fixDash=1;dashPattern=2 2;strokeWidth=2;pointerEvents=0;dropTarget=0;fillColor=#ffffff;strokeColor=#000000;fontSize=16;align=center;verticalAlign=middle;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=#000000;height=35;width=50;" vertex="1">
+            <mxGeometry height="288" width="1314" x="616" y="750" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="b-X07cD-jVtlSheqaD13-3" parent="b-X07cD-jVtlSheqaD13-2" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=16;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=#000000;" value="[Category is requested]" vertex="1">
+          <mxGeometry height="16" width="1072.6530612244896" x="241.34693877551018" y="2" as="geometry" />
+        </mxCell>
+        <mxCell id="b-X07cD-jVtlSheqaD13-4" parent="b-X07cD-jVtlSheqaD13-2" style="shape=line;dashed=1;fixDash=1;dashPattern=2 2;strokeColor=#000000;" vertex="1">
+          <mxGeometry height="1" width="1314" y="142" as="geometry" />
+        </mxCell>
+        <mxCell id="b-X07cD-jVtlSheqaD13-5" parent="b-X07cD-jVtlSheqaD13-2" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;fontSize=16;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=#000000;" value="[Category is not requested]" vertex="1">
+          <mxGeometry height="16" width="1314" y="144" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

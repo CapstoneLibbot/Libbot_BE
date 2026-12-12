@@ -1,9 +1,10 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Application.Robot;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 
 namespace LiBot.Api.Controllers;
@@ -11,10 +12,10 @@ namespace LiBot.Api.Controllers;
 /// <summary>Quản lý bản đồ thư viện và bản đồ occupancy do robot lưu lại.</summary>
 /// <remarks>Dùng <c>/api/robot-runtimes/real/maps</c> để liệt kê và lưu snapshot occupancy của robot.</remarks>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/maps")]
 public class MapController(
     ILibraryMapService maps,
-    ILibraryResourceService<LibraryEndpoint, EndpointDto> endpoints,
     ILibraryResourceService<Zone, ZoneDto> zones,
     IRobotRuntimeService runtimes,
     ILogger<MapController> logger) : ControllerBase
@@ -26,35 +27,45 @@ public class MapController(
 
     /// <summary>Lấy snapshot occupancy mới nhất của robot thật.</summary>
     [HttpGet("/api/robot-runtimes/real/maps/latest")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetLatestRobotMap(CancellationToken cancellationToken) =>
         Ok(await maps.GetLatestRobotMapAsync(cancellationToken));
 
     /// <summary>Lấy chi tiết bản đồ theo ID.</summary>
     [HttpGet("{id:guid}")]
+    [AllowAnonymous]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var map = await maps.GetByIdAsync(id, cancellationToken);
         return map is null ? NotFound() : Ok(map);
     }
 
-    [HttpGet("{mapId:guid}/endpoints")]
-    public async Task<IActionResult> GetEndpoints(Guid mapId, CancellationToken cancellationToken)
+    /// <summary>Gets the endpoints assigned to a library map.</summary>
+    [HttpGet("{id:guid}/endpoints")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetEndpoints(Guid id, CancellationToken cancellationToken)
     {
-        if (await maps.GetByIdAsync(mapId, cancellationToken) is null)
+        if (!await maps.ExistsAsync(id, cancellationToken))
             return NotFound(new { message = "Map was not found." });
-
-        var resources = await endpoints.GetAllAsync(cancellationToken);
-        return Ok(resources.Where(endpoint => endpoint.MapId == mapId));
+        return Ok(await maps.GetEndpointsByMapIdAsync(id, cancellationToken));
     }
 
-    [HttpGet("{mapId:guid}/zones")]
-    public async Task<IActionResult> GetZones(Guid mapId, CancellationToken cancellationToken)
+    /// <summary>Gets the zones assigned to a library map.</summary>
+    [HttpGet("{id:guid}/zones")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetZones(Guid id, CancellationToken cancellationToken)
     {
-        if (await maps.GetByIdAsync(mapId, cancellationToken) is null)
+        if (!await maps.ExistsAsync(id, cancellationToken))
             return NotFound(new { message = "Map was not found." });
+        return Ok(await maps.GetZonesByMapIdAsync(id, cancellationToken));
+    }
 
-        var resources = await zones.GetAllAsync(cancellationToken);
-        return Ok(resources.Where(zone => zone.MapId == mapId));
+    /// <summary>Tạo bản đồ thư viện mới.</summary>
+    [HttpPost]
+    public async Task<IActionResult> Create(MapWriteRequest request, CancellationToken cancellationToken)
+    {
+        var map = await maps.CreateAsync(request, cancellationToken);
+        return CreatedAtAction(nameof(GetById), new { id = map.Id }, map);
     }
 
     /// <summary>Lưu snapshot occupancy và đường dẫn file map trên robot.</summary>
@@ -102,37 +113,38 @@ public class MapController(
     public async Task<IActionResult> StartNavigation(
         Guid id,
         [FromQuery] string? armLeaseId,
-        [FromQuery] string? runtimeId,
+        [FromQuery] string? execution_mode,
         CancellationToken cancellationToken)
     {
-        runtimeId = string.IsNullOrWhiteSpace(runtimeId) ? "real" : runtimeId.Trim().ToLowerInvariant();
-        if (runtimeId is not ("real" or "sim") || runtimes.Get(runtimeId) is null)
-            return BadRequest(new { message = "runtimeId must identify a configured 'real' or 'sim' runtime." });
+        execution_mode = string.IsNullOrWhiteSpace(execution_mode) ? "real" : execution_mode.Trim().ToLowerInvariant();
+        if (execution_mode is not ("real" or "sim") || runtimes.Get(execution_mode) is null)
+            return BadRequest(new { message = "execution_mode must identify a configured 'real' or 'sim' runtime." });
 
         var path = await maps.GetRobotMapPathAsync(id, cancellationToken);
         if (path is null) return NotFound();
         if (string.IsNullOrWhiteSpace(path))
             return Conflict(new { message = "Map has no robot-side PGM/YAML files or is not a saved occupancy map." });
 
-        var mapZones = await zones.GetAllAsync(cancellationToken);
-        var policyZones = mapZones
+        var activeZones = (await zones.GetAllAsync(cancellationToken))
             .Where(zone => zone.MapId == id && zone.IsActive)
             .Select(zone => new NavigationZonePolicy(
                 zone.ZoneType, zone.MinX, zone.MinY, zone.MaxX, zone.MaxY, zone.MaxSpeed))
             .ToList();
-        var expectedZoneCounts = policyZones
+        var expectedZoneCounts = activeZones
             .GroupBy(zone => zone.ZoneType.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 group => group.Key.ToUpperInvariant(),
                 group => group.Count(),
                 StringComparer.OrdinalIgnoreCase);
-        var result = await runtimes.StartNavigationModeAsync(runtimeId, id, path, policyZones, armLeaseId, cancellationToken);
+
+        var result = await runtimes.StartNavigationModeAsync(
+            execution_mode, id, path, activeZones, armLeaseId, cancellationToken);
         if (!result.Success)
             return Conflict(new { message = result.Error });
 
         if (!RuntimeConfirmedZonePolicies(result.Payload, expectedZoneCounts))
         {
-            await runtimes.StopNavigationModeAsync(runtimeId, cancellationToken);
+            await runtimes.StopNavigationModeAsync(execution_mode, cancellationToken);
             return Conflict(new
             {
                 message = "The robot runtime did not confirm applying every active navigation zone policy. Nav2 was stopped to avoid navigating with incomplete zone configuration.",
@@ -151,21 +163,37 @@ public class MapController(
         return map is null ? NotFound() : Ok(map);
     }
 
+    [HttpPatch("{id:guid}/status")]
+    public async Task<IActionResult> UpdateStatus(
+        Guid id, StatusUpdateRequest request, CancellationToken cancellationToken)
+    {
+        var current = await maps.GetByIdAsync(id, cancellationToken);
+        if (current is null) return NotFound(new { message = "Map was not found." });
+        try
+        {
+            var updated = await maps.UpdateAsync(id,
+                new MapWriteRequest(current.Name, current.Width, current.Height, current.Data,
+                    current.Version, current.FloorId, request.Status), cancellationToken);
+            return Ok(updated);
+        }
+        catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
+    }
+
     /// <summary>Xóa bản đồ theo ID.</summary>
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken) =>
         await maps.DeleteAsync(id, cancellationToken) ? NoContent() : NotFound();
 
     private static bool RuntimeConfirmedZonePolicies(
-        JsonElement? payload,
+        System.Text.Json.JsonElement? payload,
         IReadOnlyDictionary<string, int> expectedZoneCounts)
     {
-        if (payload is not { ValueKind: JsonValueKind.Object } response
+        if (payload is not { ValueKind: System.Text.Json.JsonValueKind.Object } response
             || !response.TryGetProperty("zone_count", out var totalElement)
             || !totalElement.TryGetInt32(out var reportedTotal)
             || reportedTotal != expectedZoneCounts.Values.Sum()
             || !response.TryGetProperty("zone_counts_by_type", out var typeCountsElement)
-            || typeCountsElement.ValueKind != JsonValueKind.Object)
+            || typeCountsElement.ValueKind != System.Text.Json.JsonValueKind.Object)
             return false;
 
         var reportedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

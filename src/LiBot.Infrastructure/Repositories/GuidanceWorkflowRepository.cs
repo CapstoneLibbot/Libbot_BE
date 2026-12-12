@@ -1,6 +1,7 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Domain.Mission;
+using LiBot.Domain.Enums;
+using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +15,7 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
     {
         var workflows = await db.Workflows
             .AsNoTracking()
-            .Where(item => item.Type == workflowType && item.IsActive)
+            .Where(item => item.Code == workflowType && item.Status == WorkflowStatus.Active)
             .OrderBy(item => item.Id)
             .Take(2)
             .ToListAsync(cancellationToken);
@@ -22,35 +23,16 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
         var snapshots = new List<GuidanceWorkflowSnapshot>(workflows.Count);
         foreach (var workflow in workflows)
         {
-            var tasks = await db.WorkflowTasks
-                .AsNoTracking()
-                .Where(item => item.WorkflowId == workflow.Id)
-                .OrderBy(item => item.SequenceNumber)
-                .ToListAsync(cancellationToken);
-
-            var taskIds = tasks.Select(item => item.Id).ToList();
-            var steps = taskIds.Count == 0
-                ? []
-                : await db.TaskSteps
-                    .AsNoTracking()
-                    .Where(item => taskIds.Contains(item.WorkflowTaskId))
-                    .ToListAsync(cancellationToken);
-            var stepsByTask = steps
-                .GroupBy(item => item.WorkflowTaskId)
-                .ToDictionary(group => group.Key, group => group
-                    .Select(step => new GuidanceTaskStepSnapshot(
-                        step.Id, step.StepType, step.Configuration, step.CreatedAtUtc))
-                    .ToList());
+            var steps = await db.TaskSteps.AsNoTracking().Where(item => item.WorkflowId == workflow.Id)
+                .OrderBy(item => item.SequenceNo).ToListAsync(cancellationToken);
 
             snapshots.Add(new GuidanceWorkflowSnapshot(
                 workflow.Id,
-                workflow.Type,
+                workflow.Code ?? workflow.Type,
                 workflow.Name,
-                tasks.Select(task => new GuidanceWorkflowTaskSnapshot(
-                    task.Id,
-                    task.Name,
-                    task.SequenceNumber,
-                    stepsByTask.GetValueOrDefault(task.Id) ?? []))
+                steps.Select(step => new GuidanceWorkflowTaskSnapshot(
+                    step.Id, step.Name, step.SequenceNo,
+                    [new GuidanceTaskStepSnapshot(step.Id, step.SequenceNo, step.StepType, step.Configuration, step.CreatedAtUtc)]))
                     .ToList()));
         }
 
@@ -58,45 +40,33 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
     }
 
     public async Task CreateExecutionAsync(
-        Mission mission,
+        Job job,
         JobTask jobTask,
-        Guid workflowId,
+        RobotWorkflowDocument workflowDocument,
         string initialContext,
         CancellationToken cancellationToken)
     {
-        db.Jobs.Add(mission);
-        db.JobTasks.Add(jobTask);
+        job.SetExecutionParameters(workflowDocument.ExecutionMode, initialContext);
+        db.Jobs.Add(job);
+        if (job.WorkflowId != workflowDocument.WorkflowId)
+            throw new InvalidOperationException("Job workflow id does not match the execution workflow id.");
+        if (workflowDocument.Tasks.Count == 0 || workflowDocument.Tasks.Any(task => task.Steps.Count == 0))
+            throw new InvalidOperationException("A guidance workflow must have at least one step in every task.");
 
-        var workflowTaskIds = await db.WorkflowTasks
-            .AsNoTracking()
-            .Where(task => task.WorkflowId == workflowId)
-            .OrderBy(task => task.SequenceNumber)
-            .Select(task => task.Id)
-            .ToListAsync(cancellationToken);
-        var steps = workflowTaskIds.Count == 0
-            ? []
-            : await db.TaskSteps
-                .AsNoTracking()
-                .Where(step => workflowTaskIds.Contains(step.WorkflowTaskId))
-                .OrderBy(step => step.CreatedAtUtc)
-                .ToListAsync(cancellationToken);
-
-        var stepsByTask = steps.GroupBy(step => step.WorkflowTaskId)
-            .ToDictionary(group => group.Key, group => group.ToList());
-        var sequence = 1;
-        foreach (var workflowTaskId in workflowTaskIds)
+        var stepSequence = 0;
+        foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
         {
-            if (!stepsByTask.TryGetValue(workflowTaskId, out var taskSteps)) continue;
-            foreach (var step in taskSteps)
-                db.JobSteps.Add(new JobStep(jobTask.Id, step.Id, sequence++));
+            foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
+                db.JobSteps.Add(new JobStep(job.Id, step.TaskStepId, ++stepSequence, step.Type,
+                    step.Configuration.GetRawText()));
         }
 
-        db.JobEvents.Add(new JobEvent(mission.Id, "WORKFLOW_INITIAL_CONTEXT", initialContext));
         await db.SaveChangesAsync(cancellationToken);
+        JobExecutionRuntime.Set(jobTask);
     }
 
-    public Task<Mission?> GetMissionAsync(Guid missionId, CancellationToken cancellationToken) =>
-        db.Jobs.FirstOrDefaultAsync(job => job.Id == missionId, cancellationToken);
+    public Task<Job?> GetJobAsync(Guid jobId, CancellationToken cancellationToken) =>
+        db.Jobs.FirstOrDefaultAsync(job => job.Id == jobId, cancellationToken);
 
     public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveChangesAsync(cancellationToken);
 }

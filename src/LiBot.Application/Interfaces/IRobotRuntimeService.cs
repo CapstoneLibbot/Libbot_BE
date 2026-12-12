@@ -5,32 +5,33 @@ namespace LiBot.Application.Services.Robot;
 public interface IRobotRuntimeService
 {
     IReadOnlyList<RobotRuntimeResponse> GetAll();
-    RobotRuntimeResponse? Get(string runtimeId);
-    string? ValidateGuidanceStart(string runtimeId, string? armLeaseId);
-    string? ValidateBookGuidanceStart(string runtimeId, string? armLeaseId);
-    ArmRuntimeResponse? Arm(string runtimeId);
-    bool Disarm(string runtimeId);
-    Task<bool> UpdateTelemetryAsync(string runtimeId, RobotTelemetryRequest telemetry, CancellationToken cancellationToken);
-    Task<bool> UpdateMapAsync(string runtimeId, OccupancyGridDto map, CancellationToken cancellationToken);
-    OccupancyGridDto? GetLatestMap(string runtimeId);
-    Task<CommandResult> SendManualVelocityAsync(string runtimeId, ManualVelocityRequest request, CancellationToken cancellationToken);
-    Task<CommandResult> StopManualAsync(string runtimeId, bool resumeNavigation, CancellationToken cancellationToken);
-    Task<CommandResult> SetMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken);
-    Task<CommandResult> SaveMapOnRobotAsync(string runtimeId, string fileStem, string? leaseId, CancellationToken cancellationToken);
+    RobotRuntimeResponse? Get(string execution_mode);
+    string? ValidateGuidanceStart(string execution_mode, string? armLeaseId);
+    string? ValidateVoiceGuidanceStart(string execution_mode);
+    ArmRuntimeResponse? Arm(string execution_mode);
+    bool Disarm(string execution_mode);
+    Task<bool> UpdateTelemetryAsync(string execution_mode, RobotTelemetryRequest telemetry, CancellationToken cancellationToken);
+    Task<bool> UpdateMapAsync(string execution_mode, OccupancyGridDto map, CancellationToken cancellationToken);
+    OccupancyGridDto? GetLatestMap(string execution_mode);
+    Task<CommandResult> SendManualVelocityAsync(string execution_mode, ManualVelocityRequest request, CancellationToken cancellationToken);
+    Task<CommandResult> StopManualAsync(string execution_mode, bool resumeNavigation, CancellationToken cancellationToken);
+    Task<CommandResult> SetMappingAsync(string execution_mode, bool enabled, string? leaseId, CancellationToken cancellationToken);
+    Task<CommandResult> SetAutonomousMappingAsync(string execution_mode, bool enabled, string? leaseId, CancellationToken cancellationToken);
+    Task<CommandResult> SaveMapOnRobotAsync(string execution_mode, string fileStem, string? leaseId, CancellationToken cancellationToken);
     Task<CommandResult> StartNavigationModeAsync(
-        string runtimeId,
+        string execution_mode,
         Guid mapId,
         string mapPath,
         IReadOnlyList<NavigationZonePolicy> zones,
         string? leaseId,
         CancellationToken cancellationToken);
     Task<CommandResult> UpdateNavigationZonesAsync(
-        string runtimeId,
+        string execution_mode,
         Guid mapId,
         IReadOnlyList<NavigationZonePolicy> zones,
         CancellationToken cancellationToken);
-    Task<CommandResult> StopNavigationModeAsync(string runtimeId, CancellationToken cancellationToken);
-    Task<CommandResult> SetInitialPoseAsync(string runtimeId, InitialPoseRequest request, CancellationToken cancellationToken);
-    Task<CommandResult> StartNavigationAsync(string runtimeId, NavigationGoalRequest request, CancellationToken cancellationToken);
-    Task<CommandResult> CancelNavigationAsync(string runtimeId, string commandId, string? armLeaseId, CancellationToken cancellationToken);
+    Task<CommandResult> StopNavigationModeAsync(string execution_mode, CancellationToken cancellationToken);
+    Task<CommandResult> SetInitialPoseAsync(string execution_mode, InitialPoseRequest request, CancellationToken cancellationToken);
+    Task<CommandResult> StartNavigationAsync(string execution_mode, NavigationGoalRequest request, CancellationToken cancellationToken);
+    Task<CommandResult> CancelNavigationAsync(string execution_mode, string commandId, string? armLeaseId, CancellationToken cancellationToken);
 }

@@ -6,4 +6,4 @@ namespace LiBot.Application.Models;
 public sealed record BookGuidanceEventRequest(
     string EventType,
     JsonElement? Data = null,
-    string? ExecutionId = null);
+    string? JobId = null);

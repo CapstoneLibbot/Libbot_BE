@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
+using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
+using LiBot.Infrastructure.Robot;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -17,14 +17,17 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     private const int MaxFirmwareWheelSpeedMmS = 1000;
     private readonly ConcurrentDictionary<string, RuntimeState> _runtimes;
     private readonly IRobotRuntimeEventPublisher _eventPublisher;
+    private readonly IRobotCommandClient _robotCommands;
     private readonly ILogger<RobotRuntimeService> _logger;
 
     public RobotRuntimeService(
         IConfiguration configuration,
         IRobotRuntimeEventPublisher eventPublisher,
+        IRobotCommandClient robotCommands,
         ILogger<RobotRuntimeService> logger)
     {
         _eventPublisher = eventPublisher;
+        _robotCommands = robotCommands;
         _logger = logger;
         _runtimes = new ConcurrentDictionary<string, RuntimeState>(
             StringComparer.OrdinalIgnoreCase);
@@ -39,14 +42,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
 
         foreach (var (id, endpoint) in configured)
         {
-            if (string.IsNullOrWhiteSpace(endpoint.Host)
-                || Uri.CheckHostName(endpoint.Host) == UriHostNameType.Unknown
-                || endpoint.Port is < 1 or > 65535)
-            {
-                throw new InvalidOperationException(
-                    $"Robot runtime '{id}' must define a valid Host and Port in the BE .env file.");
-            }
-
             endpoint.Id = id.ToLowerInvariant();
             endpoint.DisplayName ??= id.Equals("real", StringComparison.OrdinalIgnoreCase)
                 ? "LiBot thật"
@@ -68,12 +63,12 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         .Select(ToResponse)
         .ToList();
 
-    public RobotRuntimeResponse? Get(string runtimeId) =>
-        _runtimes.TryGetValue(runtimeId, out var runtime) ? ToResponse(runtime) : null;
+    public RobotRuntimeResponse? Get(string execution_mode) =>
+        _runtimes.TryGetValue(execution_mode, out var runtime) ? ToResponse(runtime) : null;
 
-    public string? ValidateGuidanceStart(string runtimeId, string? armLeaseId)
+    public string? ValidateGuidanceStart(string execution_mode, string? armLeaseId)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime))
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime))
             return "Robot runtime was not found.";
 
         var response = ToResponse(runtime);
@@ -83,19 +78,53 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             return "Robot must be localized before starting guidance.";
         if (runtime.Telemetry?.NavigationReady != true)
             return "Nav2 is not ready. Set the initial pose and wait for activation.";
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
-            && (!response.Armed || !string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal)))
-            return "Arm the physical robot and provide its current lease before starting guidance.";
+        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!response.Armed || string.IsNullOrWhiteSpace(armLeaseId))
+            {
+                if (Arm(execution_mode) is null)
+                    return "Arm the physical robot before starting guidance.";
+            }
+            else if (!string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal))
+            {
+                return "Arm the physical robot and provide its current lease before starting guidance.";
+            }
+        }
 
         return null;
     }
 
-    public string? ValidateBookGuidanceStart(string runtimeId, string? armLeaseId) =>
-        ValidateGuidanceStart(runtimeId, armLeaseId);
+    public string? ValidateBookGuidanceStart(string execution_mode, string? armLeaseId) =>
+        ValidateGuidanceStart(execution_mode, armLeaseId);
 
-    public ArmRuntimeResponse? Arm(string runtimeId)
+    /// <summary>
+    /// Validates a start from the trusted kiosk voice service. The robot still
+    /// has to be armed, localized, connected, and navigation-ready.
+    /// </summary>
+    public string? ValidateVoiceGuidanceStart(string execution_mode)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return null;
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime))
+            return "Robot runtime was not found.";
+
+        var response = ToResponse(runtime);
+        if (!response.Connected || response.Stale)
+            return "Robot runtime is offline or its telemetry is stale.";
+        if (!string.Equals(runtime.Telemetry?.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
+            return "Robot must be localized before starting guidance.";
+        if (runtime.Telemetry?.NavigationReady != true)
+            return "Nav2 is not ready. Set the initial pose and wait for activation.";
+        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase) && !response.Armed)
+        {
+            if (Arm(execution_mode) is null)
+                return "Arm the physical robot before starting guidance.";
+        }
+
+        return null;
+    }
+
+    public ArmRuntimeResponse? Arm(string execution_mode)
+    {
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return null;
         lock (runtime.SyncRoot)
         {
             if (runtime.LastTelemetryAt is null
@@ -109,9 +138,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         }
     }
 
-    public bool Disarm(string runtimeId)
+    public bool Disarm(string execution_mode)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return false;
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return false;
         lock (runtime.SyncRoot)
         {
             runtime.ArmLeaseId = null;
@@ -121,14 +150,18 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     public async Task<bool> UpdateTelemetryAsync(
-        string runtimeId,
+        string execution_mode,
         RobotTelemetryRequest telemetry,
         CancellationToken cancellationToken)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return false;
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return false;
         lock (runtime.SyncRoot)
         {
-            runtime.Telemetry = telemetry with { Timestamp = telemetry.Timestamp.ToUniversalTime() };
+            runtime.Telemetry = telemetry with
+            {
+                Timestamp = telemetry.Timestamp.ToUniversalTime(),
+                Battery = telemetry.BatteryUpdated ? telemetry.Battery : runtime.Telemetry?.Battery
+            };
             runtime.LastTelemetryAt = DateTimeOffset.UtcNow;
             runtime.MappingActive = telemetry.MappingActive;
             runtime.NavigationActive = telemetry.NavigationActive;
@@ -139,10 +172,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         return true;
     }
 
-    public async Task<bool> UpdateMapAsync(string runtimeId, OccupancyGridDto map, CancellationToken cancellationToken)
+    public async Task<bool> UpdateMapAsync(string execution_mode, OccupancyGridDto map, CancellationToken cancellationToken)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)
-            || !string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)
             || map.Width == 0 || map.Height == 0
             || map.Data is null
             || map.Data.Length != (long)map.Width * map.Height
@@ -154,16 +186,16 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         return true;
     }
 
-    public OccupancyGridDto? GetLatestMap(string runtimeId)
+    public OccupancyGridDto? GetLatestMap(string execution_mode)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return null;
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return null;
         lock (runtime.SyncRoot) return runtime.Map;
     }
 
     public async Task<CommandResult> SendManualVelocityAsync(
-        string runtimeId, ManualVelocityRequest request, CancellationToken cancellationToken)
+        string execution_mode, ManualVelocityRequest request, CancellationToken cancellationToken)
     {
-        if (!TryGetReadyRuntime(runtimeId, request.ArmLeaseId, requireLocalized: false, out var runtime, out var error))
+        if (!TryGetReadyRuntime(execution_mode, request.ArmLeaseId, requireLocalized: false, out var runtime, out var error))
             return CommandResult.Fail(error!);
         if (!string.Equals(runtime!.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
             return CommandResult.Fail("Manual mapping control is only available for the physical robot.");
@@ -184,11 +216,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     public async Task<CommandResult> StopManualAsync(
-        string runtimeId,
+        string execution_mode,
         bool resumeNavigation,
         CancellationToken cancellationToken)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
         var result = await SendCommandAsync(runtime, new
         {
             command = "manual_stop",
@@ -223,14 +255,14 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         return acknowledged.ValueKind == JsonValueKind.True;
     }
 
-    public async Task<CommandResult> SetMappingAsync(string runtimeId, bool enabled, string? leaseId, CancellationToken cancellationToken)
+    public async Task<CommandResult> SetMappingAsync(string execution_mode, bool enabled, string? leaseId, CancellationToken cancellationToken)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
         if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
             return CommandResult.Fail("SLAM mapping is only available for the physical robot.");
         if (enabled)
         {
-            if (!TryGetReadyRuntime(runtimeId, leaseId, requireLocalized: false, out runtime, out var error))
+            if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out runtime, out var error))
                 return CommandResult.Fail(error!);
             if (runtime!.NavigationActive) return CommandResult.Fail("Stop Nav2 before starting SLAM mapping.");
         }
@@ -240,14 +272,73 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             lock (runtime.SyncRoot)
             {
                 runtime.MappingActive = enabled;
+                runtime.NavigationActive = false;
+                if (runtime.Telemetry is not null)
+                {
+                    runtime.Telemetry = runtime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = false,
+                        AutonomousMappingState = enabled ? "MANUAL_MAPPING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Manual SLAM mapping is active."
+                            : "Mapping stopped.",
+                    };
+                }
             }
         }
         return result;
     }
 
-    public async Task<CommandResult> SaveMapOnRobotAsync(string runtimeId, string fileStem, string? leaseId, CancellationToken cancellationToken)
+    public async Task<CommandResult> SetAutonomousMappingAsync(
+        string execution_mode,
+        bool enabled,
+        string? leaseId,
+        CancellationToken cancellationToken)
     {
-        if (!TryGetReadyRuntime(runtimeId, leaseId, requireLocalized: false, out var runtime, out var error))
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime))
+            return CommandResult.Fail("Robot runtime was not found.");
+        if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+            return CommandResult.Fail("Autonomous SLAM mapping is only available for the physical robot.");
+        if (enabled)
+        {
+            if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out runtime, out var error))
+                return CommandResult.Fail(error!);
+            if (runtime!.NavigationActive || runtime.MappingActive)
+                return CommandResult.Fail("Stop the current mapping or navigation mode before starting autonomous mapping.");
+        }
+
+        var targetRuntime = runtime!;
+        var result = await SendCommandAsync(
+            targetRuntime,
+            new { command = enabled ? "start_autonomous_mapping" : "stop_autonomous_mapping" },
+            cancellationToken);
+        if (result.Success)
+        {
+            lock (targetRuntime.SyncRoot)
+            {
+                targetRuntime.MappingActive = enabled;
+                targetRuntime.NavigationActive = enabled;
+                if (targetRuntime.Telemetry is not null)
+                {
+                    targetRuntime.Telemetry = targetRuntime.Telemetry with
+                    {
+                        MappingActive = enabled,
+                        NavigationActive = enabled,
+                        AutonomousMappingState = enabled ? "STARTING" : "STOPPED",
+                        AutonomousMappingMessage = enabled
+                            ? "Starting SLAM and frontier exploration."
+                            : "Autonomous mapping stopped.",
+                    };
+                }
+            }
+        }
+        return result;
+    }
+
+    public async Task<CommandResult> SaveMapOnRobotAsync(string execution_mode, string fileStem, string? leaseId, CancellationToken cancellationToken)
+    {
+        if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out var runtime, out var error))
             return CommandResult.Fail(error!);
         if (runtime!.Map is null) return CommandResult.Fail("No live occupancy map has been received yet.");
         if (!runtime.MappingActive) return CommandResult.Fail("Start SLAM mapping before saving this map.");
@@ -256,14 +347,14 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     public async Task<CommandResult> StartNavigationModeAsync(
-        string runtimeId,
+        string execution_mode,
         Guid mapId,
         string mapPath,
         IReadOnlyList<NavigationZonePolicy> zones,
         string? leaseId,
         CancellationToken cancellationToken)
     {
-        if (!TryGetReadyRuntime(runtimeId, leaseId, requireLocalized: false, out var runtime, out var error))
+        if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out var runtime, out var error))
             return CommandResult.Fail(error!);
         if (runtime!.MappingActive) return CommandResult.Fail("Stop SLAM mapping before starting Nav2.");
         var result = await SendCommandAsync(
@@ -280,6 +371,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                     min_y = zone.MinY,
                     max_x = zone.MaxX,
                     max_y = zone.MaxY,
+                    width = zone.MaxX - zone.MinX,
+                    height = zone.MaxY - zone.MinY,
+                    rotation_angle = 0,
                     max_speed = zone.MaxSpeed,
                 }),
             },
@@ -295,27 +389,13 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
         return result;
     }
 
-    public async Task<CommandResult> StopNavigationModeAsync(string runtimeId, CancellationToken cancellationToken)
-    {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
-        var result = await SendCommandAsync(runtime, new { command = "stop_navigation_mode" }, cancellationToken);
-        if (result.Success)
-        {
-            lock (runtime.SyncRoot)
-            {
-                runtime.NavigationActive = false;
-            }
-        }
-        return result;
-    }
-
     public async Task<CommandResult> UpdateNavigationZonesAsync(
-        string runtimeId,
+        string execution_mode,
         Guid mapId,
         IReadOnlyList<NavigationZonePolicy> zones,
         CancellationToken cancellationToken)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out var runtime))
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime))
             return CommandResult.Fail("Robot runtime was not found.");
 
         var response = ToResponse(runtime);
@@ -339,6 +419,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                     min_y = zone.MinY,
                     max_x = zone.MaxX,
                     max_y = zone.MaxY,
+                    width = zone.MaxX - zone.MinX,
+                    height = zone.MaxY - zone.MinY,
+                    rotation_angle = 0,
                     max_speed = zone.MaxSpeed,
                 }),
             },
@@ -346,12 +429,31 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             TimeSpan.FromSeconds(20));
     }
 
+    public async Task<CommandResult> StopNavigationModeAsync(string execution_mode, CancellationToken cancellationToken)
+    {
+        if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
+        var result = await SendCommandAsync(runtime, new { command = "stop_navigation_mode" }, cancellationToken);
+        if (result.Success)
+        {
+            lock (runtime.SyncRoot)
+            {
+                runtime.NavigationActive = false;
+            }
+        }
+        return result;
+    }
+
     public async Task<CommandResult> SetInitialPoseAsync(
-        string runtimeId,
+        string execution_mode,
         InitialPoseRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetConnectedRuntime(runtimeId, out var runtime, out var error))
+        if (!TryGetReadyRuntime(
+                execution_mode,
+                request.ArmLeaseId,
+                requireLocalized: false,
+                out var runtime,
+                out var error))
             return CommandResult.Fail(error!);
 
         return await SendCommandAsync(runtime!, new
@@ -362,11 +464,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     public async Task<CommandResult> StartNavigationAsync(
-        string runtimeId,
+        string execution_mode,
         NavigationGoalRequest request,
         CancellationToken cancellationToken)
     {
-        if (!TryGetReadyRuntime(runtimeId, request.ArmLeaseId, requireLocalized: true, out var runtime, out var error))
+        if (!TryGetReadyRuntime(execution_mode, request.ArmLeaseId, requireLocalized: true, out var runtime, out var error))
             return CommandResult.Fail(error!);
         if (runtime!.Telemetry?.NavigationReady != true)
             return CommandResult.Fail("Nav2 is not ready. Set the initial pose and wait for activation.");
@@ -385,12 +487,12 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     public async Task<CommandResult> CancelNavigationAsync(
-        string runtimeId,
+        string execution_mode,
         string commandId,
         string? armLeaseId,
         CancellationToken cancellationToken)
     {
-        if (!TryGetReadyRuntime(runtimeId, armLeaseId, requireLocalized: false, out var runtime, out var error))
+        if (!TryGetReadyRuntime(execution_mode, armLeaseId, requireLocalized: false, out var runtime, out var error))
             return CommandResult.Fail(error!);
 
         return await SendCommandAsync(runtime!, new
@@ -430,13 +532,13 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     private bool TryGetReadyRuntime(
-        string runtimeId,
+        string execution_mode,
         string? leaseId,
         bool requireLocalized,
         out RuntimeState? runtime,
         out string? error)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out runtime))
+        if (!_runtimes.TryGetValue(execution_mode, out runtime))
         {
             error = "Robot runtime was not found.";
             return false;
@@ -464,11 +566,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     }
 
     private bool TryGetConnectedRuntime(
-        string runtimeId,
+        string execution_mode,
         out RuntimeState? runtime,
         out string? error)
     {
-        if (!_runtimes.TryGetValue(runtimeId, out runtime))
+        if (!_runtimes.TryGetValue(execution_mode, out runtime))
         {
             error = "Robot runtime was not found.";
             return false;
@@ -491,18 +593,11 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     {
         try
         {
-            using var client = new TcpClient();
-            await client.ConnectAsync(runtime.Endpoint.Host, runtime.Endpoint.Port, cancellationToken);
-            await using var stream = client.GetStream();
-            using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
-            using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
-            await writer.WriteLineAsync(JsonSerializer.Serialize(command).AsMemory(), cancellationToken);
-            await writer.FlushAsync(cancellationToken);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(responseTimeout ?? TimeSpan.FromSeconds(10));
-            var line = await reader.ReadLineAsync(timeout.Token);
-            if (string.IsNullOrWhiteSpace(line)) return CommandResult.Fail("Robot gateway returned an empty response.");
-            using var response = JsonDocument.Parse(line);
+            using var response = await _robotCommands.SendAsync(
+                runtime.Endpoint.Id,
+                command,
+                cancellationToken,
+                responseTimeout ?? TimeSpan.FromSeconds(10));
             var root = response.RootElement;
             var status = root.TryGetProperty("status", out var statusProperty)
                 ? statusProperty.GetString()
@@ -513,9 +608,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
                 : "Robot gateway rejected the command.";
             return CommandResult.Fail(message ?? "Robot gateway rejected the command.");
         }
-        catch (Exception exception) when (exception is SocketException or IOException or JsonException or OperationCanceledException)
+        catch (Exception exception) when (exception is RobotCommandException or IOException or JsonException or OperationCanceledException)
         {
-            _logger.LogWarning(exception, "Robot runtime command failed for {RuntimeId}", runtime.Endpoint.Id);
+            _logger.LogWarning(exception, "Robot runtime command failed for {ExecutionMode}", runtime.Endpoint.Id);
             return CommandResult.Fail(exception is OperationCanceledException
                 ? "Robot gateway command timed out."
                 : "Robot gateway is unavailable.");
@@ -560,8 +655,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     private sealed class RuntimeEndpoint
     {
         public string Id { get; set; } = "";
-        public string Host { get; set; } = string.Empty;
-        public int Port { get; set; }
         public int MaxWheelSpeedMmS { get; set; }
         public string? DisplayName { get; set; }
         public string? Kind { get; set; }

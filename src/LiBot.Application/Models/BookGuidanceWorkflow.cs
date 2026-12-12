@@ -6,5 +6,6 @@ namespace LiBot.Application.Models;
 /// </summary>
 public static class BookGuidanceWorkflow
 {
-    public const string Type = "SEARCH_AND_GUIDE_TO_BOOK";
+    public const string Type = "SYSTEM";
+    public const string Code = "SEARCH_AND_GUIDE_TO_BOOK";
 }

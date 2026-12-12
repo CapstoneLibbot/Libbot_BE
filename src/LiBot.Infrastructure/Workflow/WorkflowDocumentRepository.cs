@@ -17,16 +17,11 @@ public sealed class WorkflowDocumentRepository(LiBotDbContext db) : IWorkflowDoc
             .FirstOrDefaultAsync(item => item.Id == workflowId, cancellationToken);
         if (workflow is null) return null;
 
-        var tasks = await db.WorkflowTasks.AsNoTracking()
-            .Where(item => item.WorkflowId == workflowId)
-            .OrderBy(item => item.SequenceNumber)
-            .ToListAsync(cancellationToken);
-        var taskIds = tasks.Select(item => item.Id).ToList();
         var steps = await db.TaskSteps.AsNoTracking()
-            .Where(item => taskIds.Contains(item.WorkflowTaskId))
+            .Where(item => item.WorkflowId == workflowId)
+            .OrderBy(item => item.SequenceNo)
             .ToListAsync(cancellationToken);
-
-        return new WorkflowDocumentSource(workflow, tasks, steps);
+        return new WorkflowDocumentSource(workflow, steps.Select(WorkflowTask.FromStep).ToList(), steps);
     }
 
     public Task<Endpoint?> GetActiveEndpointAsync(

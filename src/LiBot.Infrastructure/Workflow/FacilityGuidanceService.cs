@@ -1,40 +1,40 @@
 using System.Text.Json;
-using LiBot.Application.Robot;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.FacilityGuidance;
 using LiBot.Application.Models;
-using LiBot.Contracts.Workflow;
-using LiBot.Domain.Mission;
-using LiBot.Infrastructure.Robot;
+using LiBot.Application.Services.Workflow;
+using LiBot.Application.Workflow;
+using LiBot.Domain.Enums;
+using LiBot.Domain.Job;
 
 namespace LiBot.Infrastructure.Workflow;
 
 public sealed class FacilityGuidanceService(
     IFacilityGuidanceRepository facilities,
     IGuidanceWorkflowRepository workflowRepository,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     FacilityGuidanceRuntimeRegistry runtimeRegistry,
-    IRobotTaskRepository robotTasks) : IFacilityGuidanceService
+    IRobotTaskRepository robotTasks,
+    IWorkflowDocumentService workflowDocuments,
+    IJobDataService jobData) : IFacilityGuidanceService
 {
-    public Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
-        robotTasks.IsSimulationTaskAsync(taskId, cancellationToken);
+    public Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken) =>
+        robotTasks.IsSimulationTaskAsync(jobId, cancellationToken);
 
     public async Task<FacilitySearchResponse> SearchAsync(
         string? query,
         string matchMode,
         int page,
         int pageSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? mapId = null)
     {
         var exact = string.Equals(matchMode, "EXACT", StringComparison.OrdinalIgnoreCase);
-        return await facilities.SearchAsync(query, exact, page, pageSize, cancellationToken);
+        return await facilities.SearchAsync(query, exact, page, pageSize, cancellationToken, mapId);
     }
 
     public Task<IReadOnlyList<FacilityGuidanceDetail>> GetAllFacilitiesAsync(CancellationToken cancellationToken) =>
         facilities.GetAllFacilitiesAsync(cancellationToken);
-
-    public Task<FacilityGuidanceDetail?> GetReadingRoomAsync(CancellationToken cancellationToken) =>
-        facilities.GetReadingRoomAsync(cancellationToken);
 
     public Task<FacilityGuidanceDetail?> GetFacilityAsync(
         Guid facilityId,
@@ -46,8 +46,8 @@ public sealed class FacilityGuidanceService(
         CancellationToken cancellationToken)
         => facilities.SaveFeedbackAsync(request, cancellationToken);
 
-    public Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? taskId, CancellationToken cancellationToken) =>
-        facilities.GetFeedbackAsync(taskId, cancellationToken);
+    public Task<IReadOnlyList<FacilityFeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken) =>
+        facilities.GetFeedbackAsync(jobId, cancellationToken);
 
     public Task<FacilityFeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken) =>
         facilities.GetFeedbackByIdAsync(feedbackId, cancellationToken);
@@ -60,12 +60,12 @@ public sealed class FacilityGuidanceService(
 
     public async Task<FacilityGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Type, cancellationToken);
+        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
             throw new FacilityGuidanceWorkflowConfigurationException(
-                $"More than one active workflow has type '{FacilityGuidanceWorkflow.Type}'.");
+                $"More than one active workflow has type '{FacilityGuidanceWorkflow.Code}'.");
         }
 
         var workflow = activeWorkflows.SingleOrDefault();
@@ -92,18 +92,17 @@ public sealed class FacilityGuidanceService(
                     $"Workflow task '{task.Name}' ({task.Id}) does not contain a step.");
             }
 
-            if (task.Steps.Count > 1)
+            foreach (var taskStep in task.Steps.OrderBy(item => item.SequenceNumber))
             {
-                throw new FacilityGuidanceWorkflowConfigurationException(
-                    $"Workflow task '{task.Name}' ({task.Id}) contains more than one step.");
+                var stepName = task.Steps.Count == 1 ? task.Name : $"{task.Name} {taskStep.SequenceNumber}";
+                var definition = ParseStepConfiguration(taskStep.Configuration, stepName, taskStep.StepType);
+                steps.Add(definition);
             }
-
-            var taskStep = task.Steps[0];
-            var definition = ParseStepConfiguration(taskStep.Configuration, task.Name, taskStep.StepType);
-            steps.Add(definition);
         }
 
-        return new FacilityGuidanceLoadedWorkflow(workflow.Id, workflow.Type, workflow.Name, steps);
+        var primaryTask = workflow.Tasks.OrderBy(item => item.SequenceNumber).First();
+        return new FacilityGuidanceLoadedWorkflow(workflow.Id, primaryTask.Id, primaryTask.SequenceNumber,
+            primaryTask.Name, workflow.Type, workflow.Name, steps);
     }
 
     public async Task<FacilityGuidanceStartResult> StartAsync(
@@ -117,66 +116,67 @@ public sealed class FacilityGuidanceService(
             return new FacilityGuidanceStartResult(Guid.Empty, null, default, false);
         }
 
-        var mission = new Mission("Search & Guide to Facility", $"Reader facility search: {request.Query.Trim()}");
-        mission.Update(
-            mission.Name,
-            mission.Description,
-            mission.Priority,
-            loadedWorkflow.Id,
-            mission.SourceEndpointId,
-            mission.DestinationEndpointId);
-        mission.Start();
-        var runtimeId = string.IsNullOrWhiteSpace(request.RuntimeId)
+        var queryText = request.Query?.Trim() ?? string.Empty;
+        var job = new Job("Search & Guide to Facility", $"Reader facility search: {(string.IsNullOrEmpty(queryText) ? "Facility Guidance" : queryText)}",
+            request.RobotId, loadedWorkflow.Id);
+        job.Start();
+        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
             ? "real"
-            : request.RuntimeId.Trim().ToLowerInvariant();
-        var jobTask = new JobTask(mission.Id, null, runtimeId);
+            : request.ExecutionMode.Trim().ToLowerInvariant();
+        RobotWorkflowDocument workflowDocument;
+        try
+        {
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
+                ?? throw new FacilityGuidanceWorkflowConfigurationException("The active facility guidance workflow was not found.");
+        }
+        catch (InvalidWorkflowDefinitionException exception)
+        {
+            throw new FacilityGuidanceWorkflowConfigurationException(exception.Message, exception);
+        }
+        var facility = request.FacilityId.HasValue
+            ? await facilities.GetFacilityAsync(request.FacilityId.Value, cancellationToken) : null;
+        if (facility?.Location.Endpoint is not { } endpoint
+            || !double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
+            throw new FacilityGuidanceWorkflowConfigurationException("The selected facility has no valid navigation endpoint.");
+        workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, endpoint.X, endpoint.Y, endpoint.Theta);
+        var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
+            loadedWorkflow.PrimaryTaskName, execution_mode);
         jobTask.Start();
-        jobTask.SetExecutionId(mission.Id.ToString());
+        jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
-            missionId = mission.Id,
-            executionId = mission.Id,
-            runtimeId,
+            jobId = job.Id,
+            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
-        var initialContext = JsonSerializer.Serialize(new Dictionary<string, object?>
+        var contextValues = new Dictionary<string, object?>
         {
-            ["query"] = request.Query.Trim(),
+            ["query"] = queryText,
             ["facility_id"] = request.FacilityId?.ToString(),
-            ["runtime_id"] = runtimeId,
-            ["task_id"] = mission.Id.ToString(),
-            ["backend_base_url"] = backendBaseUrl
-        });
-        await workflowRepository.CreateExecutionAsync(mission, jobTask, loadedWorkflow.Id, initialContext, cancellationToken);
+            ["execution_mode"] = execution_mode,
+            ["backend_base_url"] = backendBaseUrl,
+            ["workflow_type"] = FacilityGuidanceWorkflow.Code
+        };
+        var initialContext = JsonSerializer.Serialize(contextValues);
+        await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
+        var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
+            ?? throw new FacilityGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var tcpRequest = new LiBotStartWorkflowRequest(
-            "start_workflow",
-            mission.Id.ToString(),
-            mission.Id.ToString(),
-            new Dictionary<string, object?>
-            {
-                ["query"] = request.Query.Trim(),
-                ["facility_id"] = request.FacilityId?.ToString(),
-                ["runtime_id"] = runtimeId,
-                ["task_id"] = mission.Id.ToString(),
-                ["backend_base_url"] = backendBaseUrl
-            },
-            loadedWorkflow.Steps);
+        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), backendBaseUrl, persistedWorkflow.Steps);
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, tcpRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
             {
-                mission.Fail();
+                job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    missionId = mission.Id,
-                    executionId = mission.Id,
-                    runtimeId,
+                    jobId = job.Id,
+                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -185,19 +185,18 @@ public sealed class FacilityGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(mission.Id.ToString(), runtimeId);
+                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
             }
 
-            return new FacilityGuidanceStartResult(mission.Id, loadedWorkflow, body, isAccepted);
+            return new FacilityGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
-            mission.Fail();
+            job.Fail();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
-                missionId = mission.Id,
-                executionId = mission.Id,
-                runtimeId,
+                jobId = job.Id,
+                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
@@ -213,60 +212,60 @@ public sealed class FacilityGuidanceService(
     {
         try
         {
-            var executionId = request.ExecutionId?.Trim();
-            if (string.IsNullOrWhiteSpace(executionId)
-                || !runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
+            var jobId = request.JobId?.Trim();
+            if (string.IsNullOrWhiteSpace(jobId)
+                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
             {
-                throw new FacilityGuidanceExecutionNotFoundException(executionId ?? string.Empty);
+                throw new FacilityGuidanceExecutionNotFoundException(jobId ?? string.Empty);
             }
 
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(execution_mode, new
             {
                 command = "submit_event",
-                execution_id = executionId,
+                job_id = jobId,
                 event_type = request.EventType.Trim().ToUpperInvariant(),
                 data = request.Data
             }, cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
     public async Task<JsonElement> GetExecutionAsync(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            if (!runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
-                throw new FacilityGuidanceExecutionNotFoundException(executionId);
+            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
+                throw new FacilityGuidanceExecutionNotFoundException(jobId);
 
-            using var response = await tcpClient.SendAsync(
-                runtimeId,
-                new { command = "get_execution", execution_id = executionId },
+            using var response = await robotCommands.SendAsync(
+                execution_mode,
+                new { command = "get_execution", job_id = jobId },
                 cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
     public async Task<bool> CompleteTaskAsync(
-        Guid taskId,
+        Guid jobId,
         CompleteFacilityGuidanceRequest request,
         CancellationToken cancellationToken)
     {
-        var mission = await workflowRepository.GetMissionAsync(taskId, cancellationToken);
-        if (mission is null) return false;
-        if (mission.Status is "Completed" or "Failed" or "Cancelled") return true;
+        var job = await workflowRepository.GetJobAsync(jobId, cancellationToken);
+        if (job is null) return false;
+        if (job.StatusCode is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled) return true;
 
-        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) mission.Complete();
-        else mission.Fail();
+        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) job.Complete();
+        else job.Fail();
         await workflowRepository.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -324,4 +323,5 @@ public sealed class FacilityGuidanceService(
         definition["type"] = stepType;
         return definition;
     }
+
 }

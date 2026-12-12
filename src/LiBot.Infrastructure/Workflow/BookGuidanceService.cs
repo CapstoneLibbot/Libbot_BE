@@ -1,23 +1,25 @@
 using System.Text.Json;
-using LiBot.Application.Robot;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
 using LiBot.Application.Models;
-using LiBot.Contracts.Workflow;
-using LiBot.Domain.Mission;
-using LiBot.Infrastructure.Robot;
+using LiBot.Application.Services.Workflow;
+using LiBot.Application.Workflow;
+using LiBot.Domain.Enums;
+using LiBot.Domain.Job;
 
 namespace LiBot.Infrastructure.Workflow;
 
 public sealed class BookGuidanceService(
     IBookGuidanceRepository books,
     IGuidanceWorkflowRepository workflowRepository,
-    ILiBotTcpClient tcpClient,
+    IRobotCommandClient robotCommands,
     BookGuidanceRuntimeRegistry runtimeRegistry,
-    IRobotTaskRepository robotTasks) : IBookGuidanceService
+    IRobotTaskRepository robotTasks,
+    IWorkflowDocumentService workflowDocuments,
+    IJobDataService jobData) : IBookGuidanceService
 {
-    public Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
-        robotTasks.IsSimulationTaskAsync(taskId, cancellationToken);
+    public Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken) =>
+        robotTasks.IsSimulationTaskAsync(jobId, cancellationToken);
 
     public async Task<BookSearchResponse> SearchAsync(
         string? query,
@@ -31,18 +33,31 @@ public sealed class BookGuidanceService(
         return await books.SearchAsync(query, category, exact, page, pageSize, cancellationToken);
     }
 
+    public Task<BookSearchResponse> SearchTitlesAsync(
+        string query,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken) =>
+        books.SearchTitlesAsync(query, page, pageSize, cancellationToken);
+
     public Task<BookGuidanceDetail?> GetBookAsync(
         Guid bookId,
         CancellationToken cancellationToken)
         => books.GetBookAsync(bookId, cancellationToken);
+
+    public Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
+        Guid bookId,
+        Guid bookItemId,
+        CancellationToken cancellationToken)
+        => books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken);
 
     public Task<FeedbackResponse?> SaveFeedbackAsync(
         FeedbackRequest request,
         CancellationToken cancellationToken)
         => books.SaveFeedbackAsync(request, cancellationToken);
 
-    public Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? taskId, CancellationToken cancellationToken) =>
-        books.GetFeedbackAsync(taskId, cancellationToken);
+    public Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken) =>
+        books.GetFeedbackAsync(jobId, cancellationToken);
 
     public Task<FeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken) =>
         books.GetFeedbackByIdAsync(feedbackId, cancellationToken);
@@ -55,12 +70,12 @@ public sealed class BookGuidanceService(
 
     public async Task<BookGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Type, cancellationToken);
+        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
             throw new BookGuidanceWorkflowConfigurationException(
-                $"More than one active workflow has type '{BookGuidanceWorkflow.Type}'.");
+                $"More than one active workflow has type '{BookGuidanceWorkflow.Code}'.");
         }
 
         var workflow = activeWorkflows.SingleOrDefault();
@@ -87,18 +102,17 @@ public sealed class BookGuidanceService(
                     $"Workflow task '{task.Name}' ({task.Id}) does not contain a step.");
             }
 
-            if (task.Steps.Count > 1)
+            foreach (var taskStep in task.Steps.OrderBy(item => item.SequenceNumber))
             {
-                throw new BookGuidanceWorkflowConfigurationException(
-                    $"Workflow task '{task.Name}' ({task.Id}) contains more than one step.");
+                var stepName = task.Steps.Count == 1 ? task.Name : $"{task.Name} {taskStep.SequenceNumber}";
+                var definition = ParseStepConfiguration(taskStep.Configuration, stepName, taskStep.StepType);
+                steps.Add(definition);
             }
-
-            var taskStep = task.Steps[0];
-            var definition = ParseStepConfiguration(taskStep.Configuration, task.Name, taskStep.StepType);
-            steps.Add(definition);
         }
 
-        return new BookGuidanceLoadedWorkflow(workflow.Id, workflow.Type, workflow.Name, steps);
+        var primaryTask = workflow.Tasks.OrderBy(item => item.SequenceNumber).First();
+        return new BookGuidanceLoadedWorkflow(workflow.Id, primaryTask.Id, primaryTask.SequenceNumber,
+            primaryTask.Name, workflow.Type, workflow.Name, steps);
     }
 
     public async Task<BookGuidanceStartResult> StartAsync(
@@ -112,68 +126,68 @@ public sealed class BookGuidanceService(
             return new BookGuidanceStartResult(Guid.Empty, null, default, false);
         }
 
-        var mission = new Mission("Search & Guide to Book", $"Reader search: {request.Query.Trim()}");
-        mission.Update(
-            mission.Name,
-            mission.Description,
-            mission.Priority,
-            loadedWorkflow.Id,
-            mission.SourceEndpointId,
-            mission.DestinationEndpointId);
-        mission.Start();
-        var runtimeId = string.IsNullOrWhiteSpace(request.RuntimeId)
+        var queryText = request.Query?.Trim() ?? string.Empty;
+        var job = new Job("Search & Guide to Book", $"Reader search: {(string.IsNullOrEmpty(queryText) ? "Guidance" : queryText)}",
+            request.RobotId, loadedWorkflow.Id);
+        job.Start();
+        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
             ? "sim"
-            : request.RuntimeId.Trim().ToLowerInvariant();
-        var jobTask = new JobTask(mission.Id, null, runtimeId);
+            : request.ExecutionMode.Trim().ToLowerInvariant();
+        RobotWorkflowDocument workflowDocument;
+        try
+        {
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
+                ?? throw new BookGuidanceWorkflowConfigurationException("The active book guidance workflow was not found.");
+        }
+        catch (InvalidWorkflowDefinitionException exception)
+        {
+            throw new BookGuidanceWorkflowConfigurationException(exception.Message, exception);
+        }
+        var preparedTarget = await ResolveBookGuidanceTargetAsync(request, cancellationToken);
+        if (preparedTarget is not { } resolved)
+            throw new BookGuidanceWorkflowConfigurationException("The selected book has no valid navigation endpoint.");
+        workflowDocument = GuidanceWireDocument.Prepare(workflowDocument,
+            resolved.Endpoint.X, resolved.Endpoint.Y, resolved.Endpoint.Theta);
+        var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
+            loadedWorkflow.PrimaryTaskName, execution_mode);
         jobTask.Start();
-        jobTask.SetExecutionId(mission.Id.ToString());
+        jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
-            missionId = mission.Id,
-            executionId = mission.Id,
-            runtimeId,
+            jobId = job.Id,
+            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
-        var initialContext = JsonSerializer.Serialize(new Dictionary<string, object?>
+        var contextValues = new Dictionary<string, object?>
         {
-            ["query"] = request.Query.Trim(),
+            ["query"] = queryText,
             ["book_id"] = request.BookId?.ToString(),
             ["book_item_id"] = request.BookItemId?.ToString(),
-            ["runtime_id"] = runtimeId,
-            ["task_id"] = mission.Id.ToString(),
-            ["backend_base_url"] = backendBaseUrl
-        });
-        await workflowRepository.CreateExecutionAsync(mission, jobTask, loadedWorkflow.Id, initialContext, cancellationToken);
+            ["endpoint_id"] = request.EndpointId?.ToString(),
+            ["execution_mode"] = execution_mode,
+            ["backend_base_url"] = backendBaseUrl,
+            ["workflow_type"] = BookGuidanceWorkflow.Code
+        };
+        var initialContext = JsonSerializer.Serialize(contextValues);
+        await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
+        var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
+            ?? throw new BookGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
-        var tcpRequest = new LiBotStartWorkflowRequest(
-            "start_workflow",
-            mission.Id.ToString(),
-            mission.Id.ToString(),
-            new Dictionary<string, object?>
-            {
-                ["query"] = request.Query.Trim(),
-                ["book_id"] = request.BookId?.ToString(),
-                ["book_item_id"] = request.BookItemId?.ToString(),
-                ["runtime_id"] = runtimeId,
-                ["task_id"] = mission.Id.ToString(),
-                ["backend_base_url"] = backendBaseUrl
-            },
-            loadedWorkflow.Steps);
+        var workflowRequest = new GuidanceStartRequest("start_workflow", job.Id.ToString(), backendBaseUrl, persistedWorkflow.Steps);
 
         try
         {
-            using var response = await tcpClient.SendAsync(runtimeId, tcpRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
             {
-                mission.Fail();
+                job.Fail();
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
-                    missionId = mission.Id,
-                    executionId = mission.Id,
-                    runtimeId,
+                    jobId = job.Id,
+                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -182,19 +196,18 @@ public sealed class BookGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(mission.Id.ToString(), runtimeId);
+                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
             }
 
-            return new BookGuidanceStartResult(mission.Id, loadedWorkflow, body, isAccepted);
+            return new BookGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
-            mission.Fail();
+            job.Fail();
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
-                missionId = mission.Id,
-                executionId = mission.Id,
-                runtimeId,
+                jobId = job.Id,
+                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
@@ -210,60 +223,60 @@ public sealed class BookGuidanceService(
     {
         try
         {
-            var executionId = request.ExecutionId?.Trim();
-            if (string.IsNullOrWhiteSpace(executionId)
-                || !runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
+            var jobId = request.JobId?.Trim();
+            if (string.IsNullOrWhiteSpace(jobId)
+                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
             {
-                throw new BookGuidanceExecutionNotFoundException(executionId ?? "");
+                throw new BookGuidanceExecutionNotFoundException(jobId ?? "");
             }
 
-            using var response = await tcpClient.SendAsync(runtimeId, new
+            using var response = await robotCommands.SendAsync(execution_mode, new
             {
                 command = "submit_event",
-                execution_id = executionId,
+                job_id = jobId,
                 event_type = request.EventType.Trim().ToUpperInvariant(),
                 data = request.Data
             }, cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
     public async Task<JsonElement> GetExecutionAsync(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
-            if (!runtimeRegistry.TryGetRuntime(executionId, out var runtimeId))
-                throw new BookGuidanceExecutionNotFoundException(executionId);
+            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
+                throw new BookGuidanceExecutionNotFoundException(jobId);
 
-            using var response = await tcpClient.SendAsync(
-                runtimeId,
-                new { command = "get_execution", execution_id = executionId },
+            using var response = await robotCommands.SendAsync(
+                execution_mode,
+                new { command = "get_execution", job_id = jobId },
                 cancellationToken);
             return response.RootElement.Clone();
         }
-        catch (LiBotTcpException exception)
+        catch (RobotCommandException exception)
         {
             throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
     public async Task<bool> CompleteTaskAsync(
-        Guid taskId,
+        Guid jobId,
         CompleteBookGuidanceRequest request,
         CancellationToken cancellationToken)
     {
-        var mission = await workflowRepository.GetMissionAsync(taskId, cancellationToken);
-        if (mission is null) return false;
-        if (mission.Status is "Completed" or "Failed" or "Cancelled") return true;
+        var job = await workflowRepository.GetJobAsync(jobId, cancellationToken);
+        if (job is null) return false;
+        if (job.StatusCode is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled) return true;
 
-        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) mission.Complete();
-        else mission.Fail();
+        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) job.Complete();
+        else job.Fail();
         await workflowRepository.SaveChangesAsync(cancellationToken);
         return true;
     }
@@ -321,4 +334,41 @@ public sealed class BookGuidanceService(
         definition["type"] = stepType;
         return definition;
     }
+
+    private async Task<(NavigationEndpoint Endpoint, string LocationLabel, string BookTitle)?> ResolveBookGuidanceTargetAsync(
+        StartBookGuidanceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.BookId is not { } bookId) return null;
+
+        if (request.BookItemId is { } bookItemId)
+        {
+            var copyTarget = await books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken);
+            if (copyTarget?.Endpoint is { } copyEndpoint
+                && double.IsFinite(copyEndpoint.X) && double.IsFinite(copyEndpoint.Y) && double.IsFinite(copyEndpoint.Theta))
+            {
+                return (copyEndpoint, copyEndpoint.Name, copyTarget.BookTitle);
+            }
+            return null;
+        }
+
+        var book = await books.GetBookAsync(bookId, cancellationToken);
+        if (book is null) return null;
+
+        var matchedItem = request.EndpointId.HasValue
+            ? book.BookItems.FirstOrDefault(item => item.Location?.Endpoint?.EndpointId == request.EndpointId.Value)
+            : book.BookItems.FirstOrDefault(item =>
+                string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase)
+                && item.Location?.Endpoint is not null);
+
+        var endpoint = matchedItem?.Location?.Endpoint;
+        if (endpoint is null || !double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
+            return null;
+
+        var locationLabel = !string.IsNullOrWhiteSpace(matchedItem?.Location?.ShelfName)
+            ? matchedItem.Location.ShelfName
+            : endpoint.Name;
+        return (endpoint, locationLabel, book.Title);
+    }
+
 }

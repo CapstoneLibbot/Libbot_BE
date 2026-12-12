@@ -1,0 +1,40 @@
+using LiBot.Application.Models;
+using LiBot.Domain.Job;
+using LiBot.Domain.Workflow;
+
+namespace LiBot.Application.Interfaces;
+
+public interface IJobDataService
+{
+    Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(string? executionMode, CancellationToken cancellationToken);
+    Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken);
+    Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken);
+    Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken);
+    Task<bool> JobExistsAsync(Guid id, CancellationToken cancellationToken);
+    Task<bool> WorkflowExistsAsync(Guid id, CancellationToken cancellationToken);
+    Task<bool> RobotExistsAsync(Guid id, CancellationToken cancellationToken);
+    Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string execution_mode, string robotName,
+        CancellationToken cancellationToken);
+    Task<string?> GetRobotNameAsync(Guid id, CancellationToken cancellationToken);
+    Task<bool> MapExistsAsync(Guid id, CancellationToken cancellationToken);
+    Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode,
+        string? initialContext, CancellationToken cancellationToken);
+    Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<JobStepWithEventsResponse>> GetJobStepsWithEventsAsync(Guid jobId,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken);
+    Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken);
+    Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(Guid jobId, CancellationToken cancellationToken);
+    Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,
+        CancellationToken cancellationToken);
+    Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken);
+    Task SetJobTaskStatusesAsync(Guid jobId, string status, CancellationToken cancellationToken);
+    Task AddJobTaskAsync(JobTask task, CancellationToken cancellationToken);
+    Task SaveChangesAsync(CancellationToken cancellationToken);
+    Task DeleteJobAsync(Job job, CancellationToken cancellationToken);
+}

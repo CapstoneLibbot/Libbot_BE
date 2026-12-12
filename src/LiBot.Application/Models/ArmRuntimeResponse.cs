@@ -1,6 +1,6 @@
 
-using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace LiBot.Application.Models;
 
-public sealed record ArmRuntimeResponse(string RuntimeId, string LeaseId, DateTimeOffset ExpiresAt);
+public sealed record ArmRuntimeResponse([property: JsonPropertyName("execution_mode")] string ExecutionMode, string LeaseId, DateTimeOffset ExpiresAt);

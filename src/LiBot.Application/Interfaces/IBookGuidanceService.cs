@@ -5,7 +5,7 @@ namespace LiBot.Application.Workflow.BookGuidance;
 
 public interface IBookGuidanceService
 {
-    Task<bool> IsSimulationTaskAsync(Guid taskId, CancellationToken cancellationToken);
+    Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken);
 
     Task<BookSearchResponse> SearchAsync(
         string? query,
@@ -15,14 +15,25 @@ public interface IBookGuidanceService
         int pageSize,
         CancellationToken cancellationToken);
 
+    Task<BookSearchResponse> SearchTitlesAsync(
+        string query,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken);
+
     Task<BookGuidanceDetail?> GetBookAsync(
         Guid bookId,
+        CancellationToken cancellationToken);
+
+    Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
+        Guid bookId,
+        Guid bookItemId,
         CancellationToken cancellationToken);
 
     Task<FeedbackResponse?> SaveFeedbackAsync(
         FeedbackRequest request,
         CancellationToken cancellationToken);
-    Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? taskId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken);
     Task<FeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken);
     Task<FeedbackResponse?> UpdateFeedbackAsync(Guid feedbackId, FeedbackUpdateRequest request, CancellationToken cancellationToken);
     Task<bool> DeleteFeedbackAsync(Guid feedbackId, CancellationToken cancellationToken);
@@ -39,11 +50,11 @@ public interface IBookGuidanceService
         CancellationToken cancellationToken);
 
     Task<JsonElement> GetExecutionAsync(
-        string executionId,
+        string jobId,
         CancellationToken cancellationToken);
 
     Task<bool> CompleteTaskAsync(
-        Guid taskId,
+        Guid jobId,
         CompleteBookGuidanceRequest request,
         CancellationToken cancellationToken);
 }

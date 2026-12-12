@@ -1,16 +1,21 @@
 using Microsoft.AspNetCore.Mvc;
+using LiBot.Api.Authentication;
+using Microsoft.AspNetCore.Authorization;
 
 namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý lịch chạy workflow.</summary>
 [ApiController]
+[Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/workflows/schedules")]
 public class ScheduleController(IScheduleService schedules) : ControllerBase
 {
     /// <summary>Lấy toàn bộ lịch chạy workflow.</summary>
     [HttpGet]
-    public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
-        Ok(await schedules.GetAllAsync(cancellationToken));
+    public async Task<IActionResult> GetAll(
+        [FromQuery] Guid? workflowId,
+        CancellationToken cancellationToken) =>
+        Ok(await schedules.GetAllAsync(workflowId, cancellationToken));
 
     /// <summary>Lấy chi tiết lịch chạy theo ID.</summary>
     [HttpGet("{id:guid}")]

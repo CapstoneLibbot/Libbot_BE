@@ -1,0 +1,58 @@
+services:
+  mqtt-broker:
+    build:
+      context: ./mqtt
+      dockerfile: Dockerfile
+    image: libot-mqtt:local
+    container_name: libot-mqtt-local
+    restart: unless-stopped
+    env_file:
+      - .env
+    networks:
+      libot-network:
+        aliases:
+          - mqtt-broker
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./.mqtt/certs:/mosquitto/certs
+      - ./.mqtt/data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /mosquitto/certs/ca.crt && nc -z 127.0.0.1 8883"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  libbot-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: libbot-api:local
+    container_name: libbot-api-local
+    env_file:
+      - .env
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      Swagger__Enabled: "true"
+      RobotMqtt__Host: mqtt-broker
+      RobotMqtt__Port: "8883"
+      RobotMqtt__UseTls: "true"
+      RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
+      RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
+    depends_on:
+      mqtt-broker:
+        condition: service_healthy
+    networks:
+      - libot-network
+    ports:
+      - "5205:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./.mqtt/certs:/mqtt-certs:ro
+    restart: unless-stopped
+
+networks:
+  libot-network:
+    name: libot-network

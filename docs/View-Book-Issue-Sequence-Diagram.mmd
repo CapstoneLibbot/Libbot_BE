@@ -1,0 +1,46 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>+App: Open book loans
+    App->>+API: GET /api/book-loans?status={status}&page=1&pageSize=20
+    API->>+Service: GetLoansAsync(status, page, pageSize)
+    Service->>+Repo: GetLoansAsync(status, page, pageSize)
+    Repo->>+DB: Read BOOK_ISSUE where IssueType = BORROW
+    DB-->>-Repo: Paginated loan records
+    Repo-->>-Service: Loan records
+    Service->>Repo: GetDetailsAsync(issueIds)
+    Repo->>DB: Read BOOK_ISSUE_DETAIL and BOOK_ITEM
+    DB-->>Repo: Loan item data
+    Repo-->>Service: Item details
+    Service-->>-API: BookLoanListResponse
+    API-->>-App: 200 BaseResponse success
+    App-->>Librarian: Display loan list
+
+    opt View one loan
+        Librarian->>App: Open a loan
+        App->>API: GET /api/book-loans/{id}
+        API->>Service: GetLoanAsync(id)
+        Service->>Repo: GetLoanAsync(id)
+        Repo->>DB: Find BORROW issue by id
+        DB-->>Repo: Loan or null
+        Repo-->>Service: Loan or null
+        alt Loan exists
+            Service->>Repo: GetDetailsAsync(id)
+            Repo->>DB: Read BOOK_ISSUE_DETAIL and BOOK_ITEM
+            DB-->>Repo: Loan items
+            Repo-->>Service: Details and items
+            Service->>Service: Build BookLoanResponse
+            Service-->>API: BookLoanResponse
+            API-->>App: 200 BaseResponse success
+            App-->>Librarian: Display loan details
+        else Loan not found
+            Service-->>API: Not found
+            API-->>App: 404 BaseResponse error
+            App-->>Librarian: Display not found message
+        end
+    end

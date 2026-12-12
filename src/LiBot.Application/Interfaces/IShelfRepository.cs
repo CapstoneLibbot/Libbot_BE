@@ -10,7 +10,7 @@ public interface IShelfRepository
     Task<bool> AisleExistsAsync(Guid id, CancellationToken cancellationToken);
     Task<ShelfResponse> CreateAsync(ShelfWriteRequest request, string? expand, CancellationToken cancellationToken);
     Task<ShelfResponse?> UpdateAsync(Guid id, ShelfWriteRequest request, string? expand, CancellationToken cancellationToken);
-    Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken);
+    Task<ShelfDeleteResult> DeleteAsync(Guid id, CancellationToken cancellationToken);
     Task<(IReadOnlyList<ShelfLevelResponse> Items, int TotalCount)> SearchLevelsAsync(ShelfLevelQuery query, CancellationToken cancellationToken);
     Task<ShelfLevelResponse?> GetLevelByIdAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> ShelfExistsAsync(Guid id, CancellationToken cancellationToken);

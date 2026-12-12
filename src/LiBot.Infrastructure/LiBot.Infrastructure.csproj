@@ -11,8 +11,17 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\docs\database\create-logical-erd-schema.sql" LogicalName="LiBot.Infrastructure.Persistence.Migrations.create-logical-erd-schema.sql" />
+    <EmbeddedResource Include="..\..\docs\database\update-logical-erd.sql" LogicalName="LiBot.Infrastructure.Persistence.Migrations.update-logical-erd.sql" />
+    <EmbeddedResource Include="..\..\docs\database\migrations\align-legacy-schema-to-logical-erd.sql" LogicalName="LiBot.Infrastructure.Persistence.Migrations.align-legacy-schema-to-logical-erd.sql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.S3" Version="4.1.3.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.31" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Identity.Core" Version="8.0.31" />
+    <PackageReference Include="MQTTnet" Version="5.2.0.1603" />
   </ItemGroup>
 
   <ItemGroup>

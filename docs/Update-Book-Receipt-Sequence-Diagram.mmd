@@ -1,0 +1,36 @@
+sequenceDiagram
+    actor Librarian
+    participant App as Library Admin UI
+    participant API as BookLendingController
+    participant Service as BookLendingService
+    participant Repo as BookLendingRepository
+    participant DB as LiBotDbContext
+
+    Librarian->>App: Edit return receipt note
+    App->>API: PATCH /api/book-loans/returns/{id}
+    API->>Service: UpdateReturnAsync(id, UpdateBookReturnRequest)
+    Service->>Repo: GetReturnReceiptForUpdateAsync(id)
+    Repo->>DB: Find BOOK_ISSUE where IssueType = RETURN
+    DB-->>Repo: Receipt or null
+    Repo-->>Service: Receipt or null
+    alt Receipt not found
+        Service-->>API: Book return receipt was not found
+        API-->>App: 404 BaseResponse error
+        App-->>Librarian: Display not found message
+    else Receipt exists
+        Service->>Service: Trim or clear receipt note
+        Service->>Service: Update BookIssue.Note
+        Service->>Repo: SaveChangesAsync()
+        Repo->>DB: UPDATE BOOK_ISSUE Note
+        DB-->>Repo: Updated receipt
+        Repo-->>Service: Save completed
+        Service->>Repo: GetDetailsAsync(id)
+        Repo->>DB: Read receipt details
+        DB-->>Repo: Receipt items and notes
+        Repo-->>Service: Receipt details
+        Service-->>API: BookReturnResponse
+        API-->>App: 200 BaseResponse success
+        App-->>Librarian: Display updated receipt
+    end
+
+    Note over API,DB: Update changes receipt metadata only. It does not change returned book status or loan status.
