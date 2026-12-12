@@ -691,6 +691,26 @@ public class JobController(
             updatedAt = DateTime.UtcNow
         };
 
+        var isPatrol = string.Equals(document.Type, SystemWorkflowCodes.LibraryPatrol,
+            StringComparison.OrdinalIgnoreCase);
+        if (!isSimulation && isPatrol)
+        {
+            if (workflowData is null)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    new { message = "Patrol report service is unavailable." });
+
+            // Open the report before the workflow reaches the robot, so every endpoint
+            // capture can be appended to this one report while the patrol is running.
+            await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(
+                "PARTIAL",
+                JsonSerializer.Serialize(new
+                {
+                    status = "IN_PROGRESS",
+                    job_id = id,
+                    images = Array.Empty<object>()
+                })), cancellationToken);
+        }
+
         if (isSimulation)
         {
             if (!SimulationExecutionStore.TryStart(id, execution_mode, acceptedState))

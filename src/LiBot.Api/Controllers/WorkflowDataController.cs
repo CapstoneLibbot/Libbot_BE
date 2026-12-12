@@ -849,6 +849,8 @@ public sealed class WorkflowDataController(
                 evidence_id = evidenceId,
                 job_id = request.JobId,
                 path_id = request.PathId,
+                endpoint_id = request.EndpointId,
+                endpoint_name = request.EndpointName,
                 category,
                 object_label = request.ObjectLabel,
                 confidence = request.Confidence,
@@ -859,10 +861,14 @@ public sealed class WorkflowDataController(
                 upload_status = uploadStatus,
                 failure_message = uploadStatus == "FAILED" ? message : null,
                 object_key = uploadStatus == "UPLOADED" ? objectKey : null,
+                image_url = uploadStatus == "UPLOADED"
+                    ? $"{Request.Scheme}://{Request.Host}/api/workflow-data/patrol/evidence/{evidenceId}/image?jobId={request.JobId}"
+                    : null,
                 content_type = uploadStatus == "UPLOADED" ? "image/jpeg" : null,
                 size_bytes = imageSize
             });
             await dataService.AppendJobStepDataAsync(request.JobId, eventType, data, cancellationToken);
+            await UpdatePatrolReportImagesAsync(request.JobId, "PARTIAL", cancellationToken);
 
             if (request.NotifyLibrarian && category is not null)
                 await patrolNotifications.PublishPatrolObservationAsync(new PatrolObservationNotification(
@@ -904,6 +910,30 @@ public sealed class WorkflowDataController(
                 return NotFound(new { message = "Patrol evidence was not found." });
             var lifetime = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15));
             return Ok(new { evidenceId, downloadUrl = patrolEvidenceStorage.CreateDownloadUrl(objectKey, lifetime), expiresAtUtc = DateTimeOffset.UtcNow.Add(lifetime) });
+        }
+        return NotFound(new { message = "Patrol evidence image was not found." });
+    }
+
+    /// <summary>Redirects to a short-lived storage URL for an image retained in a patrol report.</summary>
+    [HttpGet("patrol/evidence/{evidenceId:guid}/image")]
+    public async Task<IActionResult> ViewPatrolEvidence(Guid evidenceId, [FromQuery] Guid jobId,
+        CancellationToken cancellationToken)
+    {
+        if (evidenceId == Guid.Empty || jobId == Guid.Empty)
+            return BadRequest(new { message = "jobId and evidenceId are required." });
+        if (!patrolEvidenceStorage.IsConfigured)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Patrol image storage is not configured." });
+
+        foreach (var eventType in new[] { "PATROL_OBSERVATION", "PATROL_ENDPOINT_CAPTURE" })
+        {
+            var data = await dataService.GetJobEventDataAsync(jobId, eventType, cancellationToken);
+            var matching = data.FirstOrDefault(item => HasEvidenceId(item, evidenceId) && ReadObjectKey(item) is not null);
+            var objectKey = ReadObjectKey(matching);
+            if (objectKey is null) continue;
+            if (!IsValidEvidenceObjectKey(matching, objectKey, jobId, evidenceId, allowLegacyPatrol: true))
+                return NotFound(new { message = "Patrol evidence was not found." });
+            var lifetime = TimeSpan.FromMinutes(Math.Clamp(configuration.GetValue("PatrolEvidenceStorage:PresignedUrlMinutes", 5), 1, 15));
+            return Redirect(patrolEvidenceStorage.CreateDownloadUrl(objectKey, lifetime));
         }
         return NotFound(new { message = "Patrol evidence image was not found." });
     }
@@ -981,15 +1011,8 @@ public sealed class WorkflowDataController(
                 DateTime.UtcNow), cancellationToken);
             return Ok(simulationReport);
         }
-        var evidenceData = (await dataService.GetJobEventDataAsync(request.JobId, "PATROL_OBSERVATION", cancellationToken))
-            .Concat(await dataService.GetJobEventDataAsync(request.JobId, "PATROL_ENDPOINT_CAPTURE", cancellationToken));
-        var images = evidenceData
-            .Where(item => !string.IsNullOrWhiteSpace(item))
-            .Select(item => ParsePatrolEvidenceImage(item!))
-            .Where(item => item is not null)
-            .Cast<object>()
-            .ToArray();
-        var reportData = JsonSerializer.Serialize(new { images });
+        var images = await GetPatrolImagesAsync(request.JobId, cancellationToken);
+        var reportData = JsonSerializer.Serialize(new { status = "COMPLETED", job_id = request.JobId, images });
         var completedAt = DateTime.UtcNow;
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, new PatrolReportWriteData(
             "COMPLETED", reportData), cancellationToken);
@@ -1013,15 +1036,41 @@ public sealed class WorkflowDataController(
                 return null;
             TryGetProperty(root, "category", out var category);
             TryGetProperty(root, "observed_at", out var observedAt);
+            TryGetProperty(root, "endpoint_id", out var endpointId);
+            TryGetProperty(root, "endpoint_name", out var endpointName);
+            TryGetProperty(root, "image_url", out var imageUrl);
             return new
             {
                 evidence_id = evidenceId.GetString(),
                 object_key = objectKey.GetString(),
+                endpoint_id = endpointId.ValueKind == JsonValueKind.String ? endpointId.GetString() : null,
+                endpoint_name = endpointName.ValueKind == JsonValueKind.String ? endpointName.GetString() : null,
+                image_url = imageUrl.ValueKind == JsonValueKind.String ? imageUrl.GetString() : null,
                 category = category.ValueKind == JsonValueKind.String ? category.GetString() : null,
                 observed_at = observedAt.ValueKind == JsonValueKind.String ? observedAt.GetString() : null
             };
         }
         catch (JsonException) { return null; }
+    }
+
+    private async Task<object[]> GetPatrolImagesAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var evidenceData = (await dataService.GetJobEventDataAsync(jobId, "PATROL_OBSERVATION", cancellationToken))
+            .Concat(await dataService.GetJobEventDataAsync(jobId, "PATROL_ENDPOINT_CAPTURE", cancellationToken));
+        return evidenceData
+            .Where(item => !string.IsNullOrWhiteSpace(item))
+            .Select(item => ParsePatrolEvidenceImage(item!))
+            .Where(item => item is not null)
+            .Cast<object>()
+            .ToArray();
+    }
+
+    private async Task UpdatePatrolReportImagesAsync(Guid jobId, string status, CancellationToken cancellationToken)
+    {
+        var images = await GetPatrolImagesAsync(jobId, cancellationToken);
+        await dataService.SavePatrolReportAsync(jobId, new PatrolReportWriteData(
+            status,
+            JsonSerializer.Serialize(new { status, job_id = jobId, images })), cancellationToken);
     }
 
     private static bool MatchesRuntime(string assignedRuntime, string requestedRuntime) =>

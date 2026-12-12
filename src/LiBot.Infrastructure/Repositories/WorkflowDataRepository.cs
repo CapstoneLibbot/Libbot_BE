@@ -116,8 +116,19 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
     public async Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData reportData,
         CancellationToken cancellationToken)
     {
-        var report = new PatrolReport(jobId, reportData.Status, reportData.Data);
-        await db.PatrolReports.AddAsync(report, cancellationToken);
+        // A patrol report is opened before dispatch and updated as each endpoint image arrives.
+        var report = await db.PatrolReports
+            .OrderByDescending(item => item.CreatedAtUtc)
+            .FirstOrDefaultAsync(item => item.JobId == jobId, cancellationToken);
+        if (report is null)
+        {
+            report = new PatrolReport(jobId, reportData.Status, reportData.Data);
+            await db.PatrolReports.AddAsync(report, cancellationToken);
+        }
+        else
+        {
+            report.Update(reportData.Status, reportData.Data);
+        }
         await db.SaveChangesAsync(cancellationToken);
         return report.Id;
     }
