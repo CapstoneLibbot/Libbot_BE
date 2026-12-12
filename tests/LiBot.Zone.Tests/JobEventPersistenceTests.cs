@@ -55,6 +55,31 @@ public sealed class JobEventPersistenceTests
         Assert.Equal(new[] { "{\"move_status\":\"COMPLETED\"}" }, callbacks);
     }
 
+    [Fact]
+    public async Task GetsJobStepsWithTheirEventsAndExcludesOtherJobs()
+    {
+        await using var db = CreateDb();
+        var job = new Job("Job", null, Guid.NewGuid(), Guid.NewGuid());
+        var step = new JobStep(job.Id, Guid.NewGuid(), 1, "MOVE", "{\"target\":{\"x\":1}}", "Completed");
+        var stepWithoutEvents = new JobStep(job.Id, Guid.NewGuid(), 2, "END", "{\"status\":\"SUCCEEDED\"}");
+        var otherJobStep = new JobStep(Guid.NewGuid(), Guid.NewGuid(), 1, "MOVE", "{}");
+        db.Jobs.Add(job);
+        db.JobSteps.AddRange(step, stepWithoutEvents, otherJobStep);
+        db.JobEvents.Add(new JobEvent(step.Id, "MOVE", "{\"status\":\"STEP_COMPLETED\"}"));
+        db.JobEvents.Add(new JobEvent(otherJobStep.Id, "MOVE", "{\"status\":\"OTHER_JOB\"}"));
+        await db.SaveChangesAsync();
+
+        var steps = await new JobDataRepository(db).GetJobStepsWithEventsAsync(job.Id, default);
+
+        Assert.Equal(new[] { step.Id, stepWithoutEvents.Id }, steps.Select(item => item.Id));
+        Assert.Equal("Completed", steps[0].Status);
+        Assert.Equal(1, steps[0].Configuration!.Value.GetProperty("target").GetProperty("x").GetInt32());
+        var recordedEvent = Assert.Single(steps[0].Events);
+        Assert.Equal("MOVE", recordedEvent.EventType);
+        Assert.Equal("STEP_COMPLETED", recordedEvent.Data!.Value.GetProperty("status").GetString());
+        Assert.Empty(steps[1].Events);
+    }
+
     [Theory]
     [InlineData("SEARCH_AND_GUIDE_TO_BOOK")]
     [InlineData("BOOKSHELF_INVENTORY")]

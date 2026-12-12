@@ -23,6 +23,8 @@ public interface IJobDataService
     Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode,
         string? initialContext, CancellationToken cancellationToken);
     Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<JobStepWithEventsResponse>> GetJobStepsWithEventsAsync(Guid jobId,
+        CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken);
     Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken);
     Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode,

@@ -66,6 +66,15 @@ public class JobController(
             GetReportedJobStatus(job, task)));
     }
 
+    /// <summary>Lấy các step của job cùng những event gắn với từng step.</summary>
+    [HttpGet("{id:guid}/steps")]
+    public async Task<ActionResult<JobStepsResponse>> GetJobSteps(Guid id, CancellationToken cancellationToken)
+    {
+        if (!await jobData.JobExistsAsync(id, cancellationToken)) return NotFound();
+        var steps = await jobData.GetJobStepsWithEventsAsync(id, cancellationToken);
+        return Ok(new JobStepsResponse(id, steps));
+    }
+
     /// <summary>Tạo job gắn với workflow và runtime được chọn.</summary>
     [HttpPost]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)

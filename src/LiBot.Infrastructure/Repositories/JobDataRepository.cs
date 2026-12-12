@@ -175,6 +175,37 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             job.ExecutionMode, taskDocuments);
     }
 
+    public async Task<IReadOnlyList<JobStepWithEventsResponse>> GetJobStepsWithEventsAsync(Guid jobId,
+        CancellationToken cancellationToken)
+    {
+        var steps = await db.JobSteps.AsNoTracking().Where(item => item.JobId == jobId)
+            .OrderBy(item => item.Sequence).ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        if (steps.Count == 0) return [];
+
+        var stepIds = steps.Select(item => item.Id).ToArray();
+        var events = await db.JobEvents.AsNoTracking().Where(item => stepIds.Contains(item.JobStepId))
+            .OrderBy(item => item.EventTimeUtc).ThenBy(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var eventsByStep = events.GroupBy(item => item.JobStepId).ToDictionary(
+            group => group.Key,
+            group => (IReadOnlyList<JobEventResponse>)group.Select(item =>
+            {
+                var (eventType, data) = JobEventDataEnvelope.Read(item.Data);
+                return new JobEventResponse(item.Id, eventType, item.EventTimeUtc, ParseConfiguration(data));
+            }).ToArray());
+
+        return steps.Select(step => new JobStepWithEventsResponse(
+            step.Id,
+            step.WorkflowStepId,
+            step.Sequence,
+            step.StepType,
+            step.Status,
+            ParseConfiguration(step.Configuration),
+            eventsByStep.GetValueOrDefault(step.Id, Array.Empty<JobEventResponse>())))
+            .ToArray();
+    }
+
     public async Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId,
         CancellationToken cancellationToken)
     {

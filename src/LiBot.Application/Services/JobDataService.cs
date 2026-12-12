@@ -28,6 +28,8 @@ public sealed class JobDataService(IJobDataRepository repository) : IJobDataServ
         CancellationToken cancellationToken) => repository.CreateJobAsync(job, workflowDocument, execution_mode, initialContext, cancellationToken);
     public Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken) =>
         repository.GetRobotWorkflowDocumentAsync(jobId, cancellationToken);
+    public Task<IReadOnlyList<JobStepWithEventsResponse>> GetJobStepsWithEventsAsync(Guid jobId,
+        CancellationToken cancellationToken) => repository.GetJobStepsWithEventsAsync(jobId, cancellationToken);
     public Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken) => repository.GetWorkflowStepsAsync(workflowId, cancellationToken);
     public Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken) => repository.GetInitialContextAsync(jobId, cancellationToken);
     public Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode, CancellationToken cancellationToken) =>
