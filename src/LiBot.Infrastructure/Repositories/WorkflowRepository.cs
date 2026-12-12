@@ -215,8 +215,15 @@ public sealed class WorkflowRepository(LiBotDbContext db) : IWorkflowRepository
             ? new JsonObject()
             : JsonNode.Parse(configuration) as JsonObject
               ?? throw new InvalidOperationException($"Step '{step.Name}' configuration must be a JSON object.");
-        configObject["id"] ??= string.IsNullOrWhiteSpace(step.Id) ? Guid.NewGuid().ToString("N") : step.Id;
-        configObject["name"] ??= step.Name;
+        if (configObject["params"] is JsonObject && configObject["sequence"] is JsonValue sequence)
+        {
+            if (sequence.TryGetValue<int>(out var number)) configObject["sequence"] = number.ToString();
+        }
+        else
+        {
+            configObject["id"] ??= string.IsNullOrWhiteSpace(step.Id) ? Guid.NewGuid().ToString("N") : step.Id;
+            configObject["name"] ??= step.Name;
+        }
         configObject["type"] ??= step.Type;
         return configObject.ToJsonString();
     }
