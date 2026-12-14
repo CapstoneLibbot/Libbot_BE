@@ -9,25 +9,25 @@ public interface IJobDataService
     Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
         CancellationToken cancellationToken);
     Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken);
-    Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(string? executionMode, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(CancellationToken cancellationToken);
     Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken);
     Task<JobTask?> GetTaskAsync(Guid jobId, bool tracking, CancellationToken cancellationToken);
     Task<WorkflowDefinition?> GetWorkflowAsync(Guid id, bool tracking, CancellationToken cancellationToken);
     Task<bool> JobExistsAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> WorkflowExistsAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> RobotExistsAsync(Guid id, CancellationToken cancellationToken);
-    Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string execution_mode, string robotName,
+    Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string robotName,
         CancellationToken cancellationToken);
     Task<string?> GetRobotNameAsync(Guid id, CancellationToken cancellationToken);
     Task<bool> MapExistsAsync(Guid id, CancellationToken cancellationToken);
-    Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument, string execution_mode,
+    Task CreateJobAsync(Job job, RobotWorkflowDocument workflowDocument,
         string? initialContext, CancellationToken cancellationToken);
     Task<RobotWorkflowDocument?> GetRobotWorkflowDocumentAsync(Guid jobId, CancellationToken cancellationToken);
     Task<IReadOnlyList<JobStepWithEventsResponse>> GetJobStepsWithEventsAsync(Guid jobId,
         CancellationToken cancellationToken);
     Task<IReadOnlyList<WorkflowStepResponse>> GetWorkflowStepsAsync(Guid workflowId, CancellationToken cancellationToken);
     Task<string?> GetInitialContextAsync(Guid jobId, CancellationToken cancellationToken);
-    Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId, string execution_mode,
+    Task<JobTask> CreateMissingJobTaskAsync(Guid jobId, Guid workflowId,
         CancellationToken cancellationToken);
     Task<IReadOnlyList<string?>> GetWorkflowStepEventDataAsync(Guid jobId, CancellationToken cancellationToken);
     Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,

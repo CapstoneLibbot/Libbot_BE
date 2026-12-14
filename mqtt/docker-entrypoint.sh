@@ -8,8 +8,6 @@ BACKEND_USER="${RobotMqtt__Username:-backend}"
 BACKEND_PASS="${RobotMqtt__Password:-}"
 REAL_USER="${MQTT_REAL_USERNAME:-real}"
 REAL_PASS="${MQTT_REAL_PASSWORD:-}"
-SIM_USER="${MQTT_SIM_USERNAME:-sim}"
-SIM_PASS="${MQTT_SIM_PASSWORD:-}"
 
 CERT_DIR="/mosquitto/certs"
 PASS_FILE="/mosquitto/config/passwords"
@@ -52,15 +50,14 @@ EOF
 fi
 
 # 2. Sync Mosquitto password file from .env on every start
-if [ -z "$BACKEND_PASS" ] || [ -z "$REAL_PASS" ] || [ -z "$SIM_PASS" ]; then
-    echo "[mqtt-init] ERROR: RobotMqtt__Password, MQTT_REAL_PASSWORD, and MQTT_SIM_PASSWORD must be set in .env" >&2
+if [ -z "$BACKEND_PASS" ] || [ -z "$REAL_PASS" ]; then
+    echo "[mqtt-init] ERROR: RobotMqtt__Password and MQTT_REAL_PASSWORD must be set in .env" >&2
     exit 1
 fi
 
 rm -f "$PASS_FILE"
 mosquitto_passwd -c -b "$PASS_FILE" "$BACKEND_USER" "$BACKEND_PASS"
 mosquitto_passwd -b "$PASS_FILE" "$REAL_USER" "$REAL_PASS"
-mosquitto_passwd -b "$PASS_FILE" "$SIM_USER" "$SIM_PASS"
 
 # 3. Sync ACL file with configured usernames
 cat > "$ACL_FILE" <<EOF
@@ -71,10 +68,6 @@ topic write libot/v1/+/backend/#
 user $REAL_USER
 topic read libot/v1/real/backend/#
 topic write libot/v1/real/robot/#
-
-user $SIM_USER
-topic read libot/v1/sim/backend/#
-topic write libot/v1/sim/robot/#
 EOF
 
 chown -R mosquitto:mosquitto "$CERT_DIR" /mosquitto/data
@@ -82,5 +75,5 @@ chown mosquitto:mosquitto "$PASS_FILE" "$ACL_FILE"
 chmod 640 "$PASS_FILE" "$CERT_DIR/server.key"
 chmod 644 "$CERT_DIR/ca.crt" "$CERT_DIR/server.crt" "$ACL_FILE"
 
-echo "[mqtt-init] Synced MQTT users ($BACKEND_USER, $REAL_USER, $SIM_USER) and ACL."
+echo "[mqtt-init] Synced MQTT users ($BACKEND_USER, $REAL_USER) and ACL."
 exec /docker-entrypoint.sh mosquitto -c /mosquitto/config/mosquitto.conf

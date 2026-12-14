@@ -29,8 +29,7 @@ reuse the original result instead of repeating a workflow or database action.
 
 Robot JSON calls use named operations in `RobotMqttRpcDispatcher`; they cannot
 select an arbitrary backend URL or HTTP route. Current operations cover
-`maps.*`, `books.*`, `facilities.*`, `simulation.books.*`,
-`simulation.facilities.*`, `inventory.*`, `patrol.*`,
+`maps.*`, `books.*`, `facilities.*`, `inventory.*`, `patrol.*`,
 `job.execution.state`, `job.execution.completed`, and
 `media.upload-token`. The dispatcher forwards JSON operations through the
 existing API pipeline so its validation, application services and database

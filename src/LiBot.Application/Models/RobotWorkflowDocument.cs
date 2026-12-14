@@ -9,7 +9,6 @@ public sealed record RobotWorkflowDocument(
     Guid WorkflowId,
     string Name,
     string Type,
-    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     IReadOnlyList<RobotWorkflowTaskDocument> Tasks)
 {
     public IReadOnlyList<JsonElement> Steps => Tasks

@@ -34,28 +34,22 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
 
         var configured = configuration.GetSection("RobotRuntimes")
             .Get<Dictionary<string, RuntimeEndpoint>>() ?? [];
-        if (!configured.ContainsKey("real"))
+        if (!configured.TryGetValue(RobotRuntimeIds.Default, out var realEndpoint))
         {
             throw new InvalidOperationException(
-                "Robot runtime 'real' must be configured in the BE .env file.");
+                $"Robot runtime '{RobotRuntimeIds.Default}' must be configured in the BE .env file.");
         }
 
-        foreach (var (id, endpoint) in configured)
+        realEndpoint.Id = RobotRuntimeIds.Default;
+        realEndpoint.DisplayName ??= "LiBot";
+        realEndpoint.Kind = "REAL";
+        if (realEndpoint.MaxWheelSpeedMmS is < 1 or > MaxFirmwareWheelSpeedMmS)
         {
-            endpoint.Id = id.ToLowerInvariant();
-            endpoint.DisplayName ??= id.Equals("real", StringComparison.OrdinalIgnoreCase)
-                ? "LiBot thật"
-                : "Gazebo mô phỏng";
-            endpoint.Kind ??= id.Equals("real", StringComparison.OrdinalIgnoreCase) ? "REAL" : "SIM";
-            if (string.Equals(endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
-                && endpoint.MaxWheelSpeedMmS is < 1 or > MaxFirmwareWheelSpeedMmS)
-            {
-                throw new InvalidOperationException(
-                    $"Robot runtime '{id}' must configure MaxWheelSpeedMmS between 1 and {MaxFirmwareWheelSpeedMmS}, " +
-                    "matching the current STM32 firmware limit.");
-            }
-            _runtimes[id] = new RuntimeState(endpoint);
+            throw new InvalidOperationException(
+                $"Robot runtime '{RobotRuntimeIds.Default}' must configure MaxWheelSpeedMmS between 1 and {MaxFirmwareWheelSpeedMmS}, " +
+                "matching the current STM32 firmware limit.");
         }
+        _runtimes[RobotRuntimeIds.Default] = new RuntimeState(realEndpoint);
     }
 
     public IReadOnlyList<RobotRuntimeResponse> GetAll() => _runtimes.Values
@@ -78,17 +72,14 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             return "Robot must be localized before starting guidance.";
         if (runtime.Telemetry?.NavigationReady != true)
             return "Nav2 is not ready. Set the initial pose and wait for activation.";
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
+        if (!response.Armed || string.IsNullOrWhiteSpace(armLeaseId))
         {
-            if (!response.Armed || string.IsNullOrWhiteSpace(armLeaseId))
-            {
-                if (Arm(execution_mode) is null)
-                    return "Arm the physical robot before starting guidance.";
-            }
-            else if (!string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal))
-            {
-                return "Arm the physical robot and provide its current lease before starting guidance.";
-            }
+            if (Arm(execution_mode) is null)
+                return "Arm the robot before starting guidance.";
+        }
+        else if (!string.Equals(runtime.ArmLeaseId, armLeaseId, StringComparison.Ordinal))
+        {
+            return "Arm the robot and provide its current lease before starting guidance.";
         }
 
         return null;
@@ -113,10 +104,10 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             return "Robot must be localized before starting guidance.";
         if (runtime.Telemetry?.NavigationReady != true)
             return "Nav2 is not ready. Set the initial pose and wait for activation.";
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase) && !response.Armed)
+        if (!response.Armed)
         {
             if (Arm(execution_mode) is null)
-                return "Arm the physical robot before starting guidance.";
+                return "Arm the robot before starting guidance.";
         }
 
         return null;
@@ -134,7 +125,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             }
             runtime.ArmLeaseId = Guid.NewGuid().ToString("N");
             runtime.ArmExpiresAt = DateTimeOffset.UtcNow.Add(ArmDuration);
-            return new ArmRuntimeResponse(runtime.Endpoint.Id, runtime.ArmLeaseId, runtime.ArmExpiresAt.Value);
+            return new ArmRuntimeResponse(runtime.ArmLeaseId, runtime.ArmExpiresAt.Value);
         }
     }
 
@@ -197,9 +188,7 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     {
         if (!TryGetReadyRuntime(execution_mode, request.ArmLeaseId, requireLocalized: false, out var runtime, out var error))
             return CommandResult.Fail(error!);
-        if (!string.Equals(runtime!.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
-            return CommandResult.Fail("Manual mapping control is only available for the physical robot.");
-        if (runtime.NavigationActive || string.Equals(runtime.Telemetry?.NavigationState, "NAVIGATING", StringComparison.OrdinalIgnoreCase))
+        if (runtime!.NavigationActive || string.Equals(runtime.Telemetry?.NavigationState, "NAVIGATING", StringComparison.OrdinalIgnoreCase))
             return CommandResult.Fail("Stop Nav2 before using manual control.");
         var result = await SendCommandAsync(runtime, new
         {
@@ -258,8 +247,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     public async Task<CommandResult> SetMappingAsync(string execution_mode, bool enabled, string? leaseId, CancellationToken cancellationToken)
     {
         if (!_runtimes.TryGetValue(execution_mode, out var runtime)) return CommandResult.Fail("Robot runtime was not found.");
-        if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
-            return CommandResult.Fail("SLAM mapping is only available for the physical robot.");
         if (enabled)
         {
             if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out runtime, out var error))
@@ -298,8 +285,6 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
     {
         if (!_runtimes.TryGetValue(execution_mode, out var runtime))
             return CommandResult.Fail("Robot runtime was not found.");
-        if (!string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase))
-            return CommandResult.Fail("Autonomous SLAM mapping is only available for the physical robot.");
         if (enabled)
         {
             if (!TryGetReadyRuntime(execution_mode, leaseId, requireLocalized: false, out runtime, out var error))
@@ -549,10 +534,9 @@ public sealed class RobotRuntimeService : BackgroundService, IRobotRuntimeServic
             error = "Robot telemetry is offline or stale.";
             return false;
         }
-        if (string.Equals(runtime.Endpoint.Kind, "REAL", StringComparison.OrdinalIgnoreCase)
-            && (!response.Armed || !string.Equals(runtime.ArmLeaseId, leaseId, StringComparison.Ordinal)))
+        if (!response.Armed || !string.Equals(runtime.ArmLeaseId, leaseId, StringComparison.Ordinal))
         {
-            error = "The real robot is not armed with a valid lease.";
+            error = "The robot is not armed with a valid lease.";
             return false;
         }
         if (requireLocalized

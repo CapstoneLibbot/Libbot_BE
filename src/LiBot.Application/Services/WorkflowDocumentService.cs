@@ -321,7 +321,6 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
 
     public async Task<RobotWorkflowDocument?> BuildRobotDocumentAsync(
         Guid workflowId,
-        string execution_mode,
         CancellationToken cancellationToken)
     {
         var source = await repository.GetDocumentSourceAsync(workflowId, cancellationToken);
@@ -448,7 +447,6 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             workflow.Id,
             workflow.Name,
             workflow.Code ?? workflow.Type,
-            execution_mode.ToLowerInvariant(),
             exportedTasks);
     }
 

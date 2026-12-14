@@ -14,20 +14,6 @@ namespace LiBot.Infrastructure.Persistence;
 
 public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContext(options)
 {
-    public override int SaveChanges(bool acceptAllChangesOnSuccess)
-    {
-        DetachSimulationJobEvents();
-        return base.SaveChanges(acceptAllChangesOnSuccess);
-    }
-
-    public override async Task<int> SaveChangesAsync(
-        bool acceptAllChangesOnSuccess,
-        CancellationToken cancellationToken = default)
-    {
-        await DetachSimulationJobEventsAsync(cancellationToken);
-        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
-    }
-
     public DbSet<User> Users => Set<User>();
     public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
@@ -59,76 +45,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<BookIssueDetail> BookIssueDetails => Set<BookIssueDetail>();
     public DbSet<InventoryReportDetail> InventoryReportDetails => Set<InventoryReportDetail>();
     public DbSet<ConfigBatteryRobot> BatteryRobotConfigs => Set<ConfigBatteryRobot>();
-
-    private void DetachSimulationJobEvents()
-    {
-        var addedEvents = ChangeTracker.Entries<JobEvent>()
-            .Where(item => item.State == EntityState.Added)
-            .ToList();
-        if (addedEvents.Count == 0) return;
-
-        var simulationStepIds = new HashSet<Guid>();
-        var unresolvedStepIds = new List<Guid>();
-        foreach (var entry in addedEvents)
-        {
-            var step = JobSteps.Local.FirstOrDefault(item => item.Id == entry.Entity.JobStepId);
-            var job = step is null
-                ? null
-                : Jobs.Local.FirstOrDefault(item => item.Id == step.JobId);
-            if (job is null)
-                unresolvedStepIds.Add(entry.Entity.JobStepId);
-            else if (string.Equals(job.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
-                simulationStepIds.Add(entry.Entity.JobStepId);
-        }
-
-        if (unresolvedStepIds.Count > 0)
-        {
-            var ids = unresolvedStepIds.Distinct().ToArray();
-            var persistedSimulationIds = (from step in JobSteps.AsNoTracking()
-                                          join job in Jobs.AsNoTracking() on step.JobId equals job.Id
-                                          where ids.Contains(step.Id) && job.ExecutionMode == "sim"
-                                          select step.Id).ToList();
-            simulationStepIds.UnionWith(persistedSimulationIds);
-        }
-
-        foreach (var entry in addedEvents.Where(item => simulationStepIds.Contains(item.Entity.JobStepId)))
-            entry.State = EntityState.Detached;
-    }
-
-    private async Task DetachSimulationJobEventsAsync(CancellationToken cancellationToken)
-    {
-        var addedEvents = ChangeTracker.Entries<JobEvent>()
-            .Where(item => item.State == EntityState.Added)
-            .ToList();
-        if (addedEvents.Count == 0) return;
-
-        var simulationStepIds = new HashSet<Guid>();
-        var unresolvedStepIds = new List<Guid>();
-        foreach (var entry in addedEvents)
-        {
-            var step = JobSteps.Local.FirstOrDefault(item => item.Id == entry.Entity.JobStepId);
-            var job = step is null
-                ? null
-                : Jobs.Local.FirstOrDefault(item => item.Id == step.JobId);
-            if (job is null)
-                unresolvedStepIds.Add(entry.Entity.JobStepId);
-            else if (string.Equals(job.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
-                simulationStepIds.Add(entry.Entity.JobStepId);
-        }
-
-        if (unresolvedStepIds.Count > 0)
-        {
-            var ids = unresolvedStepIds.Distinct().ToArray();
-            var persistedSimulationIds = await (from step in JobSteps.AsNoTracking()
-                                                join job in Jobs.AsNoTracking() on step.JobId equals job.Id
-                                                where ids.Contains(step.Id) && job.ExecutionMode == "sim"
-                                                select step.Id).ToListAsync(cancellationToken);
-            simulationStepIds.UnionWith(persistedSimulationIds);
-        }
-
-        foreach (var entry in addedEvents.Where(item => simulationStepIds.Contains(item.Entity.JobStepId)))
-            entry.State = EntityState.Detached;
-    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -280,7 +196,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             entity.ToTable("JOB");
             entity.HasKey(x => x.Id);
-            entity.Property(x => x.ExecutionMode).HasMaxLength(16);
             entity.Ignore(x => x.CreatedBy);
             entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.NoAction);

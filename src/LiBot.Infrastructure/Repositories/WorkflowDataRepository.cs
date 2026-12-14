@@ -8,24 +8,10 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRepository
 {
-    public async Task<SimulationEndpointRecord?> GetSimulationEndpointAsync(CancellationToken cancellationToken)
-    {
-        var endpoint = await db.Endpoints.AsNoTracking().FirstOrDefaultAsync(item =>
-            item.IsActive && EF.Functions.Like(item.Name, "%A3%"), cancellationToken);
-        return endpoint is null ? null : new SimulationEndpointRecord(endpoint.Id, endpoint.Name, endpoint.MapId,
-            endpoint.PositionX, endpoint.PositionY, endpoint.Theta);
-    }
-
-    public async Task<SimulationMapRecord?> GetMapAsync(Guid mapId, CancellationToken cancellationToken)
-    {
-        var map = await db.Maps.AsNoTracking().FirstOrDefaultAsync(item => item.Id == mapId, cancellationToken);
-        return map is null ? null : new SimulationMapRecord(map.Id, map.Name, map.Width, map.Height);
-    }
-
     public async Task<WorkflowJobRecord?> GetJobAsync(Guid jobId, CancellationToken cancellationToken)
     {
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
-        return job is null ? null : new WorkflowJobRecord(job.ExecutionMode, job.StartedAtUtc);
+        return job is null ? null : new WorkflowJobRecord(job.StartedAtUtc);
     }
 
     public async Task<PatrolMapRecord?> GetPatrolMapAsync(Guid mapId, CancellationToken cancellationToken)

@@ -47,7 +47,7 @@ def bool_env(name: str, default: bool) -> bool:
 
 
 class MockRobotMqtt:
-    """Simulates a physical ('real') or Gazebo ('sim') LiBot runtime over MQTT."""
+    """Mock LiBot runtime over MQTT for backend testing."""
 
     def __init__(
         self,
@@ -66,8 +66,8 @@ class MockRobotMqtt:
         always_stream_camera: bool = False,
     ) -> None:
         self.execution_mode = execution_mode.strip().lower()
-        if self.execution_mode not in {"real", "sim"}:
-            raise ValueError("execution_mode must be 'real' or 'sim'.")
+        if self.execution_mode != "real":
+            raise ValueError("execution_mode must be 'real'.")
 
         self.host = host
         self.port = port
@@ -291,18 +291,7 @@ class MockRobotMqtt:
             return {"status": "ok", "message": "libot mock robot is running", "step_types": STEP_TYPES}
 
         if cmd == "preflight_workflow":
-            return {"status": "ok", "ready": True, "execution_mode": self.execution_mode, "battery": self.battery}
-
-        if cmd == "get_simulation_speed":
-            if self.execution_mode != "sim":
-                return {"status": "error", "message": "Simulation speed is available only for the SIM runtime."}
-            return {"status": "ok", "multiplier": self.simulation_speed}
-
-        if cmd == "set_simulation_speed":
-            if self.execution_mode != "sim":
-                return {"status": "error", "message": "Simulation speed is available only for the SIM runtime."}
-            self.simulation_speed = int(payload.get("multiplier", 1))
-            return {"status": "ok", "multiplier": self.simulation_speed}
+            return {"status": "ok", "ready": True, "battery": self.battery}
 
         if cmd == "set_initial_pose":
             pose = payload.get("pose") or {}
@@ -584,7 +573,7 @@ class MockRobotMqtt:
         if step_type == "NOTIFY":
             channel = params.get("channel", "LOG")
             message = params.get("content", params.get("message", "Notification"))
-            delivery = "simulated" if self.execution_mode == "sim" else "delivered"
+            delivery = "delivered"
             time.sleep(0.25)
             return {
                 "status": "notified",
@@ -1117,7 +1106,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Mock LiBot Robot MQTT client for BE testing.")
     parser.add_argument("--target", choices=["local", "vm"], default="local", help="Preset target: local (127.0.0.1) or vm (20.239.60.50).")
     parser.add_argument("--env-file", default=str(default_env), help="Path to .env file for auto-loading MQTT credentials.")
-    parser.add_argument("--runtime", default=os.getenv("LIBOT_EXECUTION_MODE", "real"), choices=["real", "sim"])
+    parser.add_argument("--runtime", default="real", choices=["real"])
     parser.add_argument("--host", default=None, help="MQTT broker host (overrides --target).")
     parser.add_argument("--port", type=int, default=int(os.getenv("LIBOT_MQTT_PORT", "8883")))
     parser.add_argument("--username", default=None)
@@ -1146,10 +1135,8 @@ def main() -> None:
     ca_cert = args.ca_cert or os.getenv("LIBOT_MQTT_CA_CERT") or (str(default_ca) if default_ca.exists() else "")
     use_tls = False if args.no_tls else bool_env("LIBOT_MQTT_TLS", True)
 
-    env_user_key = "MQTT_REAL_USERNAME" if runtime == "real" else "MQTT_SIM_USERNAME"
-    env_pass_key = "MQTT_REAL_PASSWORD" if runtime == "real" else "MQTT_SIM_PASSWORD"
-    username = args.username or os.getenv("LIBOT_MQTT_USERNAME") or dotenv.get(env_user_key) or runtime
-    password = args.password if args.password is not None else (os.getenv("LIBOT_MQTT_PASSWORD") or dotenv.get(env_pass_key, ""))
+    username = args.username or os.getenv("LIBOT_MQTT_USERNAME") or dotenv.get("MQTT_REAL_USERNAME") or runtime
+    password = args.password if args.password is not None else (os.getenv("LIBOT_MQTT_PASSWORD") or dotenv.get("MQTT_REAL_PASSWORD", ""))
 
     robot = MockRobotMqtt(
         execution_mode=runtime,

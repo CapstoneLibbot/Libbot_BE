@@ -23,12 +23,12 @@ public sealed class DirectStepSqlServerTests
         var workflow = await db.Workflows.AsNoTracking().FirstAsync(item => item.Code == "SEARCH_AND_GUIDE_TO_BOOK" && item.Status == LiBot.Domain.Enums.WorkflowStatus.Active);
         var robotId = await db.Robots.Select(item => item.Id).FirstAsync();
         var source = await new WorkflowDocumentService(new LiBot.Infrastructure.Workflow.WorkflowDocumentRepository(db))
-            .BuildRobotDocumentAsync(workflow.Id, "real", default);
+            .BuildRobotDocumentAsync(workflow.Id, default);
         var job = new Job("Legacy guidance rejection test", null, robotId, workflow.Id);
         var repository = new JobDataRepository(db);
         try
         {
-            await repository.CreateJobAsync(job, source!, "real", "{}", default);
+            await repository.CreateJobAsync(job, source!, "{}", default);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 repository.RecordWorkflowStepResultAsync(job.Id, "1", "STEP_COMPLETED", "{}", default));
         }
@@ -50,13 +50,13 @@ public sealed class DirectStepSqlServerTests
         var workflow = await db.Workflows.AsNoTracking().FirstAsync(item => item.Code == "SEARCH_AND_GUIDE_TO_BOOK" && item.Status == LiBot.Domain.Enums.WorkflowStatus.Active);
         var robotId = await db.Robots.Select(item => item.Id).FirstAsync();
         var source = await new WorkflowDocumentService(new LiBot.Infrastructure.Workflow.WorkflowDocumentRepository(db))
-            .BuildRobotDocumentAsync(workflow.Id, "real", default);
+            .BuildRobotDocumentAsync(workflow.Id, default);
         var document = GuidanceWireDocument.Prepare(source!, 1.5, 2, 0);
         var job = new Job("Guidance sequence integration test", null, robotId, workflow.Id);
         var repository = new JobDataRepository(db);
         try
         {
-            await repository.CreateJobAsync(job, document, "real", "{}", default);
+            await repository.CreateJobAsync(job, document, "{}", default);
             Assert.True(await repository.RecordWorkflowStepResultAsync(job.Id, "1", "STEP_COMPLETED", "{}", default));
             var steps = await db.JobSteps.Where(item => item.JobId == job.Id).OrderBy(item => item.Sequence).ToListAsync();
             Assert.Equal(4, steps.Count);
@@ -119,8 +119,8 @@ public sealed class DirectStepSqlServerTests
         {
             var document = await new LiBot.Application.Services.WorkflowDocumentService(
                 new LiBot.Infrastructure.Workflow.WorkflowDocumentRepository(db))
-                .BuildRobotDocumentAsync(workflow.Id, "real", default);
-            await repository.CreateJobAsync(job, document!, "real", "{\"scope_type\":\"SHELVES\"}", default);
+                .BuildRobotDocumentAsync(workflow.Id, default);
+            await repository.CreateJobAsync(job, document!, "{\"scope_type\":\"SHELVES\"}", default);
             Assert.True(await repository.RecordWorkflowStepResultAsync(job.Id, "end", "STEP_COMPLETED", "{}", default));
             Assert.Equal("Completed", (await db.JobSteps.SingleAsync(item => item.JobId == job.Id)).Status);
             Assert.Single(await repository.GetWorkflowStepEventDataAsync(job.Id, default));
@@ -150,7 +150,7 @@ public sealed class DirectStepSqlServerTests
         var workflow = new WorkflowDefinition("Direct step integration test", null);
         var workflowStep = new WorkflowStep(workflow.Id, "Test step", "END", "{\"id\":\"end\",\"name\":\"Test step\",\"type\":\"END\"}", 1);
         var job = new Job("Direct step integration test", null, robotId, workflow.Id);
-        job.SetExecutionParameters("real", "{\"target_shelves\":[]}");
+        job.SetScopeContext("{\"target_shelves\":[]}");
         var jobStep = new JobStep(job.Id, workflowStep.Id, 1, "END", workflowStep.Configuration);
         db.Workflows.Add(workflow);
         db.TaskSteps.Add(workflowStep);
@@ -165,11 +165,10 @@ public sealed class DirectStepSqlServerTests
         Assert.Equal(workflowStep.Id, source.Steps[0].Id);
         var workflowDocument = await new LiBot.Application.Services.WorkflowDocumentService(
             new LiBot.Infrastructure.Workflow.WorkflowDocumentRepository(db))
-            .BuildRobotDocumentAsync(workflow.Id, "real", default);
+            .BuildRobotDocumentAsync(workflow.Id, default);
         Assert.Single(workflowDocument!.Steps);
         var document = await new JobDataRepository(db).GetRobotWorkflowDocumentAsync(job.Id, default);
         Assert.Single(document!.Steps);
-        Assert.Equal("real", document.ExecutionMode);
         Assert.Equal(job.ScopeContext, await new JobDataRepository(db).GetInitialContextAsync(job.Id, default));
         var reportId = await new InventoryWorkflowRepository(db).SaveInventoryReportAsync(job.Id, "IGNORED",
             0, 0, 0, 0, 0, "{\"totalLeaningBookDetections\":2,\"scopeComplete\":true}", default);

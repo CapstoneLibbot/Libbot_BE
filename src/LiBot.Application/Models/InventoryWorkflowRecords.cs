@@ -71,7 +71,6 @@ public sealed record InventoryReportRecord(
 
 public sealed record InventoryWorkflowActionRequest(
     Guid JobId,
-    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     string Action,
     System.Text.Json.JsonElement Payload,
     string IdempotencyKey);
@@ -110,8 +109,6 @@ public sealed record InventoryWorkflowReportResponse(
     Guid JobId,
     [property: JsonPropertyName("reportType")]
     string ReportType,
-    [property: JsonPropertyName("execution_mode")]
-    string ExecutionMode,
     [property: JsonPropertyName("totalShelves")]
     int TotalShelves,
     [property: JsonPropertyName("totalBooksScanned")]

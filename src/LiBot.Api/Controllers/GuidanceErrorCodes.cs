@@ -3,7 +3,6 @@ namespace LiBot.Api.Controllers;
 /// <summary>Machine-readable error codes shared across guidance endpoints for Mobile kiosk localization.</summary>
 internal static class GuidanceErrorCodes
 {
-    public const string SimUseRunButton = "SIM_USE_RUN_BUTTON";
     public const string CopyUnavailable = "COPY_UNAVAILABLE";
     public const string EndpointMismatch = "ENDPOINT_MISMATCH";
     public const string InvalidEndpoint = "INVALID_ENDPOINT";

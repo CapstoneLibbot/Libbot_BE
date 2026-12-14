@@ -6,7 +6,6 @@ public sealed record PatrolCompletedNotification(
     Guid JobId,
     Guid ReportId,
     string ReportType,
-    [property: JsonPropertyName("execution_mode")] string ExecutionMode,
     int ObservationCount,
     int FallenBookCount,
     int UnknownObstacleCount,
