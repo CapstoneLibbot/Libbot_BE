@@ -1,5 +1,6 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -120,6 +121,15 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         var report = await db.PatrolReports
             .OrderByDescending(item => item.CreatedAtUtc)
             .FirstOrDefaultAsync(item => item.JobId == jobId, cancellationToken);
+        if (report is not null && reportData.OnlyWhileProcessing)
+        {
+            await db.PatrolReports
+                .Where(item => item.Id == report.Id && item.Status == PatrolReportStatus.Process)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Data, reportData.Data.Trim()),
+                    cancellationToken);
+            return report.Id;
+        }
+
         if (report is null)
         {
             report = new PatrolReport(jobId, reportData.Status, reportData.Data);

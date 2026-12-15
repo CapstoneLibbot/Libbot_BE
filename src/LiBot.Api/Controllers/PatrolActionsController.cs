@@ -5,6 +5,7 @@ using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
+using LiBot.Domain.Enums;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -429,9 +430,21 @@ public sealed class PatrolActionsController(
         var plannedEndpointCount = Math.Max(plannedEndpointIds.Count, visitedEndpointCount + skippedEndpointCount);
         var coveragePercent = totalPaths == 0 ? 0 : Math.Min(100d, 100d * coveredCount / totalPaths);
         var completedAt = DateTime.UtcNow;
-        var reportStatus = requestedStatus is "PARTIAL" or "FAILED" ? requestedStatus
-            : skippedEndpointCount > 0 || captureFailureCount > 0 || (plannedEndpointCount > 0 && visitedEndpointCount < plannedEndpointCount)
-                ? "PARTIAL" : "COMPLETED";
+        var hasIncompleteCoverage = skippedEndpointCount > 0 || captureFailureCount > 0
+            || (plannedEndpointCount > 0 && visitedEndpointCount < plannedEndpointCount);
+        var status = requestedStatus switch
+        {
+            "FAILED" => PatrolReportStatus.Fail,
+            "PARTIAL" => PatrolReportStatus.PartiallyCompleted,
+            _ when hasIncompleteCoverage => PatrolReportStatus.PartiallyCompleted,
+            _ => PatrolReportStatus.Complete
+        };
+        var reportStatus = status switch
+        {
+            PatrolReportStatus.Fail => "FAILED",
+            PatrolReportStatus.PartiallyCompleted => "PARTIAL",
+            _ => "COMPLETED"
+        };
         var images = observationData.Concat(captureData)
             .Select(item => new
             {
@@ -472,7 +485,7 @@ public sealed class PatrolActionsController(
         }
 
         reportId = await dataService.SavePatrolReportAsync(request.JobId,
-            new PatrolReportWriteData(reportStatus, reportData), cancellationToken);
+            new PatrolReportWriteData(status, reportData), cancellationToken);
         var result = new { report_id = reportId, status = reportStatus, images, observations };
         await PublishReportNotificationAsync(new PatrolCompletedNotification(
             request.JobId, reportId, "PATROL", execution_mode, observationData.Length,

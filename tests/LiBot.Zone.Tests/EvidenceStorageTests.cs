@@ -4,6 +4,8 @@ using LiBot.Api.Controllers;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Workflow.BookGuidance;
+using LiBot.Domain.Enums;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -37,6 +39,9 @@ public sealed class EvidenceStorageTests
             ImageBase64 = Convert.ToBase64String([0xff, 0xd8, 0xff, 0x00]), NotifyLibrarian = false };
         Assert.IsType<OkObjectResult>(await fixture.Controller.RecordPatrolEvidence(request, default));
         Assert.IsType<OkObjectResult>(await fixture.Controller.RecordPatrolEvidence(request, default));
+        var report = Assert.Single(fixture.PatrolReportWrites);
+        Assert.Equal(PatrolReportStatus.Process, report.Status);
+        Assert.True(report.OnlyWhileProcessing);
         Assert.Single(fixture.Storage.Uploaded);
         Assert.Equal(EvidenceObjectKey.ForDate(job, id, observed), fixture.Storage.Uploaded[0]);
         Assert.IsType<OkObjectResult>(await fixture.Controller.GetPatrolEvidenceDownloadUrl(id, job, default));
@@ -142,6 +147,7 @@ public sealed class EvidenceStorageTests
         public Guid Job { get; } = Guid.NewGuid();
         public Guid Shelf { get; } = Guid.NewGuid();
         public List<(Guid Job, string Type, string? Data)> Events { get; } = [];
+        public List<PatrolReportWriteData> PatrolReportWrites { get; } = [];
         public FakeStorage Storage { get; } = new();
         public bool FailAppend { get; set; }
         public WorkflowDataController Controller { get; }
@@ -153,6 +159,7 @@ public sealed class EvidenceStorageTests
                 "GetJobAsync" => Task.FromResult<WorkflowJobRecord?>((Guid)args[0]! == Job ? new("real", null) : null),
                 "GetJobEventDataAsync" => Task.FromResult<IReadOnlyList<string?>>(Events.Where(e => e.Job == (Guid)args[0]! && e.Type == (string)args[1]!).Select(e => e.Data).ToArray()),
                 "AppendJobStepDataAsync" => Append((Guid)args[0]!, (string)args[1]!, (string?)args[2]),
+                "SavePatrolReportAsync" => SavePatrolReport((PatrolReportWriteData)args[1]!),
                 _ => throw new NotImplementedException(name)
             });
             var endpoint = new InventoryNavigationTargetRecord(Guid.NewGuid(), "A", 0, 0, 0, Guid.NewGuid());
@@ -161,7 +168,16 @@ public sealed class EvidenceStorageTests
                 ? Task.FromResult<InventoryShelfScopeRecord?>(shelf) : throw new NotImplementedException(name));
             Controller = new WorkflowDataController(data, Proxy<IBookGuidanceService>.Make((name, _) => throw new NotImplementedException(name)),
                 Proxy<IPatrolNotificationPublisher>.Make((_, _) => Task.CompletedTask), inventory, Storage,
-                new ConfigurationBuilder().Build(), NullLogger<WorkflowDataController>.Instance);
+                new ConfigurationBuilder().Build(), NullLogger<WorkflowDataController>.Instance)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+        }
+
+        private Task<Guid> SavePatrolReport(PatrolReportWriteData report)
+        {
+            PatrolReportWrites.Add(report);
+            return Task.FromResult(Guid.NewGuid());
         }
 
         private Task<Guid> Append(Guid job, string type, string? data)
