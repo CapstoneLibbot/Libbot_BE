@@ -63,6 +63,19 @@ public sealed class RobotBatteryConfigController(LiBotDbContext db) : Controller
         return config is null ? NotFound() : Ok(ToResponse(config));
     }
 
+    [HttpGet("active")]
+    public async Task<ActionResult<RobotBatteryConfigResponse>> GetActive(
+        CancellationToken cancellationToken)
+    {
+        var config = await db.BatteryRobotConfigs
+            .AsNoTracking()
+            .Where(item => item.IsActive)
+            .OrderByDescending(item => item.CreatedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return config is null ? NoContent() : Ok(ToResponse(config));
+    }
+
     private static RobotBatteryConfigResponse ToResponse(ConfigBatteryRobot config) =>
         new(config.Id, config.AccountId, config.RobotId, config.BatteryThreshold, config.IsActive);
 }
