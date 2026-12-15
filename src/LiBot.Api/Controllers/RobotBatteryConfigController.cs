@@ -70,7 +70,7 @@ public sealed class RobotBatteryConfigController(LiBotDbContext db) : Controller
         var config = await db.BatteryRobotConfigs
             .AsNoTracking()
             .Where(item => item.IsActive)
-            .OrderByDescending(item => item.CreatedAtUtc)
+            .OrderBy(item => item.Id)
             .FirstOrDefaultAsync(cancellationToken);
 
         return config is null ? NoContent() : Ok(ToResponse(config));
