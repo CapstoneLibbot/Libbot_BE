@@ -655,14 +655,14 @@ public class JobController(
                     new { message = "Patrol report service is unavailable." });
             await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(
                 PatrolReportStatus.Process,
-                JsonSerializer.Serialize(new { status = "IN_PROGRESS", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+                JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Process), job_id = id, images = Array.Empty<object>() })), cancellationToken);
         }
 
         if (runtimes.Get(execution_mode) is null)
         {
             if (!isSimulation && isPatrol)
                 await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
-                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+                    JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Fail), job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return BadRequest(new { message = $"Robot runtime '{execution_mode}' is not configured." });
         }
 
@@ -671,7 +671,7 @@ public class JobController(
         {
             if (!isSimulation && isPatrol)
                 await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
-                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+                    JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Fail), job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return Conflict(new { message = preflightError });
         }
 
@@ -692,14 +692,14 @@ public class JobController(
             logger.LogWarning(exception, "Workflow preflight failed for job {JobId} on {ExecutionMode}.", id, execution_mode);
             if (!isSimulation && isPatrol)
                 await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
-                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+                    JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Fail), job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return Conflict(new { message = exception.Message });
         }
         if (!HasStatus(preflightResponse, "ok"))
         {
             if (!isSimulation && isPatrol)
                 await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
-                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+                    JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Fail), job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return Conflict(new { message = ReadMessage(preflightResponse) ?? "Robot preflight failed." });
         }
 

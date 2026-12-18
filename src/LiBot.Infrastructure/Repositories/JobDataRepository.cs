@@ -314,12 +314,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
                     try { data = JsonNode.Parse(report.Data ?? "{}") as JsonObject; }
                     catch (JsonException) { }
                     data ??= new JsonObject();
-                    data["status"] = result switch
-                    {
-                        PatrolReportStatus.Complete => "COMPLETED",
-                        PatrolReportStatus.PartiallyCompleted => "PARTIAL",
-                        _ => "FAILED"
-                    };
+                    data["status"] = result.ToString();
                     report.Update(result, data.ToJsonString());
                 }
             }

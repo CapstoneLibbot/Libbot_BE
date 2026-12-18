@@ -52,13 +52,13 @@ public sealed class PatrolReportFinalizationTests
     }
 
     [Theory]
-    [InlineData("Completed", 2, PatrolReportStatus.Complete, "COMPLETED")]
-    [InlineData("Completed", 1, PatrolReportStatus.PartiallyCompleted, "PARTIAL")]
-    [InlineData("Completed", 0, PatrolReportStatus.Fail, "FAILED")]
-    [InlineData("Failed", 0, PatrolReportStatus.Fail, "FAILED")]
-    [InlineData("Failed", 1, PatrolReportStatus.PartiallyCompleted, "PARTIAL")]
-    [InlineData("Cancelled", 1, PatrolReportStatus.PartiallyCompleted, "PARTIAL")]
-    [InlineData("Failed", 2, PatrolReportStatus.PartiallyCompleted, "PARTIAL")]
+    [InlineData("Completed", 2, PatrolReportStatus.Complete, "Complete")]
+    [InlineData("Completed", 1, PatrolReportStatus.PartiallyCompleted, "PartiallyCompleted")]
+    [InlineData("Completed", 0, PatrolReportStatus.Fail, "Fail")]
+    [InlineData("Failed", 0, PatrolReportStatus.Fail, "Fail")]
+    [InlineData("Failed", 1, PatrolReportStatus.PartiallyCompleted, "PartiallyCompleted")]
+    [InlineData("Cancelled", 1, PatrolReportStatus.PartiallyCompleted, "PartiallyCompleted")]
+    [InlineData("Failed", 2, PatrolReportStatus.PartiallyCompleted, "PartiallyCompleted")]
     public async Task FinalStatusUsesOutcomeAndImagesAcrossScope(string jobStatus, int capturedCount,
         PatrolReportStatus expected, string expectedText)
     {

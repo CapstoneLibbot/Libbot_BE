@@ -1013,7 +1013,7 @@ public sealed class WorkflowDataController(
             return Ok(simulationReport);
         }
         var images = await GetPatrolImagesAsync(request.JobId, cancellationToken);
-        var reportData = JsonSerializer.Serialize(new { status = "COMPLETED", job_id = request.JobId, images });
+        var reportData = JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Complete), job_id = request.JobId, images });
         var completedAt = DateTime.UtcNow;
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, new PatrolReportWriteData(
             PatrolReportStatus.Complete, reportData), cancellationToken);
@@ -1071,7 +1071,7 @@ public sealed class WorkflowDataController(
         var images = await GetPatrolImagesAsync(jobId, cancellationToken);
         await dataService.SavePatrolReportAsync(jobId, new PatrolReportWriteData(
             PatrolReportStatus.Process,
-            JsonSerializer.Serialize(new { status = "IN_PROGRESS", job_id = jobId, images }),
+            JsonSerializer.Serialize(new { status = nameof(PatrolReportStatus.Process), job_id = jobId, images }),
             OnlyWhileProcessing: true), cancellationToken);
     }
 
