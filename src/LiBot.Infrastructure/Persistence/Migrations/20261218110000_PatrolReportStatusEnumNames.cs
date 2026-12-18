@@ -25,7 +25,10 @@ FROM sys.default_constraints dc
 JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
 WHERE dc.parent_object_id = OBJECT_ID(N'dbo.PATROL_REPORT') AND c.name = N'status';
 IF @defaultName IS NOT NULL
-    EXEC(N'ALTER TABLE dbo.PATROL_REPORT DROP CONSTRAINT ' + QUOTENAME(@defaultName));
+BEGIN
+    DECLARE @dropDefault nvarchar(max) = N'ALTER TABLE dbo.PATROL_REPORT DROP CONSTRAINT ' + QUOTENAME(@defaultName);
+    EXEC sys.sp_executesql @dropDefault;
+END;
 
 ALTER TABLE dbo.PATROL_REPORT ALTER COLUMN [status] nvarchar(20) NOT NULL;
 UPDATE dbo.PATROL_REPORT SET [status] = CASE UPPER(LTRIM(RTRIM([status])))
