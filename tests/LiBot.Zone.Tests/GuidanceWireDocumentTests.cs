@@ -16,7 +16,7 @@ public class GuidanceWireDocumentTests
             new RobotWorkflowTaskDocument(Guid.NewGuid(), index + 1, stepType, null,
                 [new RobotWorkflowStepDocument(Guid.NewGuid(), index + 1, stepType,
                     JsonSerializer.SerializeToElement(new { id = $"old{index}" }))])).ToArray();
-        var source = new RobotWorkflowDocument(1, Guid.NewGuid(), "Guidance", type, "real", tasks);
+        var source = new RobotWorkflowDocument(1, Guid.NewGuid(), "Guidance", type, tasks);
         var steps = GuidanceWireDocument.Prepare(source, 1.5, 2, 0).Steps;
         Assert.Equal(new[] { "1", "2", "3", "4" }, steps.Select(step => step.GetProperty("sequence").GetString()));
         Assert.All(steps, step => { Assert.False(step.TryGetProperty("id", out _)); Assert.False(step.TryGetProperty("name", out _)); });

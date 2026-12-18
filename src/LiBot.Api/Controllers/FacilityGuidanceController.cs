@@ -63,9 +63,6 @@ public sealed class FacilityGuidanceController(
         CancellationToken cancellationToken)
     {
         if (request.Rating is < 1 or > 5) return BadRequest("Rating must be between 1 and 5.");
-        var isSimulationTask = await service.IsSimulationTaskAsync(request.JobId, cancellationToken);
-        if (isSimulationTask)
-            return Ok(new FacilityFeedbackResponse(Guid.Empty, request.JobId, request.Rating));
         var feedback = await service.SaveFeedbackAsync(request, cancellationToken);
         if (feedback is null)
             return NotFound("Task was not found.");
@@ -128,22 +125,19 @@ public sealed class FacilityGuidanceController(
     }
 
     /// <summary>Bắt đầu nhiệm vụ robot hướng dẫn đến địa điểm đã tìm được.</summary>
-    /// <remarks>Luồng Gazebo được khởi chạy qua job Run để giữ trạng thái mô phỏng tạm thời.</remarks>
     [HttpPost("start")]
     [AllowAnonymous]
     public async Task<IActionResult> Start(
         StartFacilityGuidanceRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.ExecutionMode) || request.FacilityId is null)
-            return BadRequest("execution_mode and facilityId are required.");
+        if (request.FacilityId is null)
+            return BadRequest("facilityId is required.");
 
-        var execution_mode = request.ExecutionMode.Trim().ToLowerInvariant();
-        var runtime = runtimes.Get(execution_mode);
+        var runtimeId = RobotRuntimeIds.Default;
+        var runtime = runtimes.Get(runtimeId);
         if (runtime is null)
-            return BadRequest(new { message = $"Robot runtime '{execution_mode}' is not configured." });
-        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
-            return Conflict(new { code = GuidanceErrorCodes.SimUseRunButton, message = "Start Gazebo runs from the job Run button so execution state stays transient." });
+            return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
 
         var facility = await service.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
         if (facility is null) return NotFound("Facility not found.");
@@ -151,7 +145,7 @@ public sealed class FacilityGuidanceController(
         if (!double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
             return UnprocessableEntity(new { code = GuidanceErrorCodes.InvalidEndpoint, message = "Selected facility has no valid navigation endpoint." });
 
-        var runtimeError = runtimes.ValidateGuidanceStart(execution_mode, request.ArmLeaseId);
+        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, request.ArmLeaseId);
         if (runtimeError is not null)
             return Conflict(new { code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError), message = runtimeError });
         if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
@@ -165,7 +159,7 @@ public sealed class FacilityGuidanceController(
         if (robotId == Guid.Empty)
         {
             robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, execution_mode, runtime.DisplayName, cancellationToken);
+                activeMapId, runtime.DisplayName, cancellationToken);
         }
         else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
         {
@@ -181,7 +175,7 @@ public sealed class FacilityGuidanceController(
 
         try
         {
-            var normalizedRequest = request with { Query = queryName, RobotId = robotId, ExecutionMode = execution_mode };
+            var normalizedRequest = request with { Query = queryName, RobotId = robotId };
             var result = await service.StartAsync(normalizedRequest, baseUrl, cancellationToken);
             if (result.Workflow is null)
             {
@@ -201,7 +195,6 @@ public sealed class FacilityGuidanceController(
                 jobId = result.JobId,
 
                 workflowId = result.Workflow.Id,
-                execution_mode = execution_mode,
                 robot = result.Robot
             });
         }

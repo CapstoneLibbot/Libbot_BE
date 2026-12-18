@@ -5,8 +5,6 @@ namespace LiBot.Application.Workflow.BookGuidance;
 
 public interface IBookGuidanceService
 {
-    Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken);
-
     Task<BookSearchResponse> SearchAsync(
         string? query,
         string? category,

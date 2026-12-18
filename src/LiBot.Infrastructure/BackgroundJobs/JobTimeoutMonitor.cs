@@ -112,7 +112,6 @@ public sealed class JobTimeoutMonitor(
         state ??= new JsonObject
         {
             ["jobId"] = job.Id.ToString(),
-            ["execution_mode"] = task.ExecutionMode,
         };
         var now = DateTimeOffset.UtcNow;
         state["status"] = "CANCEL_REQUESTED";
@@ -147,7 +146,7 @@ public sealed class JobTimeoutMonitor(
                     ? ProcessDataTimeout
                     : GeneralStepTimeout;
 
-        var runtime = runtimes.Get(task.ExecutionMode);
+        var runtime = runtimes.Get(RobotRuntimeIds.Default);
         if (runtime is null || !runtime.Connected || runtime.Stale)
             timeout = TimeSpan.FromMinutes(2);
 
@@ -156,7 +155,7 @@ public sealed class JobTimeoutMonitor(
 
         var step = ReadString(state, "currentStepName") ?? ReadString(state, "currentStep") ?? "current step";
         if (runtime is null || !runtime.Connected || runtime.Stale)
-            return $"Robot runtime '{task.ExecutionMode}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
+            return $"Robot '{RobotRuntimeIds.Default}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
 
         return $"No execution progress was reported at {step} for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
     }
@@ -168,13 +167,13 @@ public sealed class JobTimeoutMonitor(
         IJobDataService jobData,
         CancellationToken cancellationToken)
     {
-        var runtime = runtimes.Get(task.ExecutionMode);
+        var runtime = runtimes.Get(RobotRuntimeIds.Default);
         if (runtime is null || !runtime.Connected || runtime.Stale) return;
 
         try
         {
             var cancelRequest = new { command = "cancel_workflow", job_id = job.Id.ToString() };
-            using var response = await robotCommands.SendAsync(task.ExecutionMode, cancelRequest, cancellationToken, RobotCommandTimeout);
+            using var response = await robotCommands.SendAsync(RobotRuntimeIds.Default, cancelRequest, cancellationToken, RobotCommandTimeout);
 
             if (HasStatus(response.RootElement, "accepted"))
             {
@@ -186,7 +185,7 @@ public sealed class JobTimeoutMonitor(
                 return;
             }
 
-            var robotState = await ReadRobotExecutionAsync(task.ExecutionMode, job.Id.ToString(), cancellationToken);
+            var robotState = await ReadRobotExecutionAsync(RobotRuntimeIds.Default, job.Id.ToString(), cancellationToken);
             if (robotState is null) return;
 
             var robotExecution = robotState.Value.TryGetProperty("execution", out var nestedExecution)
@@ -225,19 +224,19 @@ public sealed class JobTimeoutMonitor(
     }
 
     private async Task<JsonElement?> ReadRobotExecutionAsync(
-        string execution_mode,
+        string runtimeId,
         string jobId,
         CancellationToken cancellationToken)
     {
         try
         {
             var lookup = new { command = "get_execution", job_id = jobId };
-            using var response = await robotCommands.SendAsync(execution_mode, lookup, cancellationToken, RobotCommandTimeout);
+            using var response = await robotCommands.SendAsync(runtimeId, lookup, cancellationToken, RobotCommandTimeout);
             return response.RootElement.Clone();
         }
         catch (RobotCommandException exception)
         {
-            logger.LogDebug(exception, "Unable to read robot job {JobId} on {ExecutionMode}.", jobId, execution_mode);
+            logger.LogDebug(exception, "Unable to read robot job {JobId} on {RuntimeId}.", jobId, runtimeId);
             return null;
         }
     }
@@ -284,7 +283,7 @@ public sealed class JobTimeoutMonitor(
             using var scope = scopeFactory.CreateScope();
             var inventory = scope.ServiceProvider.GetRequiredService<IInventoryWorkflowService>();
             using var context = JsonDocument.Parse(job.ScopeContext);
-            await inventory.FinalizeAsync(job.Id, task.ExecutionMode, context.RootElement,
+            await inventory.FinalizeAsync(job.Id, context.RootElement,
                 status is "COMPLETED" or "SUCCEEDED", cancellationToken);
         }
 

@@ -23,7 +23,6 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     public async Task<InventoryWorkflowActionResponse> ExecuteAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         CancellationToken cancellationToken)
     {
         var action = request.Action.Trim().ToUpperInvariant();
@@ -34,7 +33,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var cached = await FindCachedActionAsync(request, simulation, cancellationToken);
+            var cached = await FindCachedActionAsync(request, cancellationToken);
             if (cached is not null)
             {
                 if (!string.Equals(cached.Fingerprint, fingerprint, StringComparison.Ordinal))
@@ -46,14 +45,14 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             {
                 "RESOLVE_INVENTORY_SCOPE" => await ResolveScopeAsync(request.Payload, cancellationToken),
                 "ADVANCE_INVENTORY_SCOPE" => AdvanceScope(request.Payload),
-                "VERIFY_BOOK" => await VerifyBooksAsync(request, simulation, cancellationToken),
-                "UPDATE_BOOK_ITEM_INVENTORY_STATUS" => await UpdateStatusesAsync(request.Payload, simulation, cancellationToken),
-                "GENERATE_REPORT" => await GenerateReportAsync(request, simulation, cancellationToken),
+                "VERIFY_BOOK" => await VerifyBooksAsync(request, cancellationToken),
+                "UPDATE_BOOK_ITEM_INVENTORY_STATUS" => await UpdateStatusesAsync(request.Payload, cancellationToken),
+                "GENERATE_REPORT" => await GenerateReportAsync(request, cancellationToken),
                 _ => throw new ArgumentException($"Unsupported inventory action '{action}'.")
             };
 
             var response = new InventoryWorkflowActionResponse("SUCCEEDED", data, Guid.NewGuid(), affectedRecords);
-            await SaveCachedActionAsync(request, simulation, fingerprint, response, cancellationToken);
+            await SaveCachedActionAsync(request, fingerprint, response, cancellationToken);
             return response;
         }
         finally
@@ -64,12 +63,8 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     public async Task<InventoryWorkflowReportResponse?> GetReportAsync(
         Guid jobId,
-        string execution_mode,
         CancellationToken cancellationToken)
     {
-        if (string.Equals(execution_mode, "sim", StringComparison.OrdinalIgnoreCase))
-            return InventoryWorkflowRuntimeStore.GetReport<InventoryWorkflowReportResponse>(jobId);
-
         var record = await repository.GetInventoryReportAsync(jobId, cancellationToken);
         if (record is null) return null;
         using var document = JsonDocument.Parse(record.Data);
@@ -83,23 +78,22 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var latestReview = ReadLatestReview(reviewEvents);
         var mergedDetails = MergeReviewIntoDetails(details, latestReview);
 
-        return new InventoryWorkflowReportResponse(record.ReportId, jobId, "INVENTORY", "real",
+        return new InventoryWorkflowReportResponse(record.ReportId, jobId, "INVENTORY",
             record.TotalShelves, record.TotalBooksScanned, record.TotalAvailable, record.TotalMisplaced,
             record.TotalMissing, unknown, visualStatus, leaningCount, mergedDetails, record.CreatedAtUtc, record.ReportStatus);
     }
 
-    public async Task<InventoryWorkflowReportResponse> FinalizeAsync(Guid jobId, string execution_mode, JsonElement scope,
+    public async Task<InventoryWorkflowReportResponse> FinalizeAsync(Guid jobId, JsonElement scope,
         bool requireComplete, CancellationToken cancellationToken)
     {
         var gate = FinalizationLocks.GetOrAdd(jobId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var simulation = execution_mode.Equals("sim", StringComparison.OrdinalIgnoreCase);
             var targetShelves = ReadGuidArray(scope, "target_shelves", "targetShelves");
             if (requireComplete)
             {
-                var events = await GetScansAsync(jobId, simulation, cancellationToken);
+                var events = await GetScansAsync(jobId, cancellationToken);
                 var received = events.Select(json =>
                 {
                     using var document = JsonDocument.Parse(json);
@@ -108,22 +102,12 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 if (targetShelves.Any(id => !received.Contains(id)))
                     throw new InvalidOperationException("Inventory results are incomplete for the selected shelves.");
             }
-            var request = new InventoryWorkflowActionRequest(jobId, execution_mode, "GENERATE_REPORT", scope, "finalize");
-            var (report, _) = await GenerateReportAsync(request, simulation, cancellationToken);
-            if (!simulation) await repository.FinalizeDetailStatusesAsync(jobId, requireComplete, cancellationToken);
-            var result = (InventoryWorkflowReportResponse)report with { ReportStatus = requireComplete ? "Complete" : "PartiallyCompleted" };
-            if (simulation) InventoryWorkflowRuntimeStore.SetReport(jobId, result);
-            return result;
+            var request = new InventoryWorkflowActionRequest(jobId, "GENERATE_REPORT", scope, "finalize");
+            var (report, _) = await GenerateReportAsync(request, cancellationToken);
+            await repository.FinalizeDetailStatusesAsync(jobId, requireComplete, cancellationToken);
+            return (InventoryWorkflowReportResponse)report with { ReportStatus = requireComplete ? "Complete" : "PartiallyCompleted" };
         }
         finally { gate.Release(); }
-    }
-
-    public async Task<InventoryWorkflowReportResponse> InitializeSimulationAsync(Guid jobId, JsonElement scope,
-        CancellationToken cancellationToken)
-    {
-        var request = new InventoryWorkflowActionRequest(jobId, "sim", "GENERATE_REPORT", scope, "initialize");
-        var (report, _) = await GenerateReportAsync(request, true, cancellationToken);
-        return (InventoryWorkflowReportResponse)report;
     }
 
     public async Task<InventoryReportReviewResult> ReviewReportAsync(
@@ -204,7 +188,6 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private async Task<(object Data, int AffectedRecords)> VerifyBooksAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         CancellationToken cancellationToken)
     {
         var payload = request.Payload;
@@ -247,8 +230,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             issueDetected |= misplaced;
             verified.Add(new VerifiedInventoryBookItem(book.Id, group.Key, book.ExpectedShelfLevelId,
                 actualLevelId, status, true, misplaced, false));
-            if (!simulation)
-                updates.Add(new InventoryBookItemUpdate(book.Id, actualLevelId, misplaced ? "Misplaced" : "Available"));
+            updates.Add(new InventoryBookItemUpdate(book.Id, actualLevelId, misplaced ? "Misplaced" : "Available"));
         }
 
         var applyImmediately = isNewContract || (TryGet(payload, "apply_immediately", out var applyEl)
@@ -272,9 +254,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             verified_book_items = verified,
             scanned_at = DateTime.UtcNow
         };
-        if (simulation)
-            InventoryWorkflowRuntimeStore.AddScan(request.JobId, scanEvent);
-        else if (isNewContract)
+        if (isNewContract)
             affected = await repository.SaveShelfScanAndUpdateAsync(request.JobId, JsonSerializer.Serialize(scanEvent),
                 verified, scans, updates, cancellationToken);
         else
@@ -291,7 +271,6 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private async Task<(object Data, int AffectedRecords)> UpdateStatusesAsync(
         JsonElement payload,
-        bool simulation,
         CancellationToken cancellationToken)
     {
         var items = ReadVerifiedItems(payload);
@@ -304,7 +283,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             .ToArray();
         var applyImmediately = TryGet(payload, "apply_immediately", out var applyEl)
             && applyEl.ValueKind == JsonValueKind.True;
-        var affected = simulation || !applyImmediately || updates.Length == 0
+        var affected = !applyImmediately || updates.Length == 0
             ? 0
             : await repository.UpdateBookItemsAsync(updates, cancellationToken);
         return (new { updated_book_items = updates.Length, pending_review = !applyImmediately, update_status = true, update_location = true }, affected);
@@ -312,7 +291,6 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private async Task<(object Data, int AffectedRecords)> GenerateReportAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         CancellationToken cancellationToken)
     {
         var payload = request.Payload;
@@ -323,13 +301,9 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var shelves = snapshot ?? await repository.ResolveScopeAsync(floorId, mapId, shelfIds, cancellationToken);
         if (snapshot is not null && !snapshot.Select(item => item.ShelfId).ToHashSet().SetEquals(shelfIds))
             throw new InvalidOperationException("Stored shelf snapshot does not match the job scope.");
-        var scans = await GetScansAsync(request.JobId, simulation, cancellationToken);
-        IReadOnlyList<string?> visualCheckEvents = simulation
-            ? Array.Empty<string?>()
-            : await repository.GetJobEventDataAsync(request.JobId, VisualCheckEventType, cancellationToken);
-        IReadOnlyList<string?> tiltObservationEvents = simulation
-            ? Array.Empty<string?>()
-            : await repository.GetJobEventDataAsync(request.JobId, TiltObservationEventType, cancellationToken);
+        var scans = await GetScansAsync(request.JobId, cancellationToken);
+        var visualCheckEvents = await repository.GetJobEventDataAsync(request.JobId, VisualCheckEventType, cancellationToken);
+        var tiltObservationEvents = await repository.GetJobEventDataAsync(request.JobId, TiltObservationEventType, cancellationToken);
         var flattenedScans = FlattenScans(scans, shelves);
         var scannedShelfIds = scans.Select(json =>
         {
@@ -342,17 +316,13 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var leaningObservations = ReadTiltObservations(tiltObservationEvents, request.JobId.ToString(), shelfIdsInScope);
         var visualStatusByShelf = shelves.ToDictionary(
             shelf => shelf.ShelfId,
-            shelf => simulation
-                ? "NOT_RUN"
-                : visualChecks.GetValueOrDefault(shelf.ShelfId,
-                    leaningObservations.Any(item => item.ShelfId == shelf.ShelfId) ? "PARTIAL" : "UNAVAILABLE"));
-        var visualCheckStatus = simulation
-            ? "NOT_RUN"
-            : visualStatusByShelf.Values.All(status => status == "COMPLETED")
-                ? "COMPLETED"
-                : visualStatusByShelf.Values.All(status => status == "UNAVAILABLE")
-                    ? "UNAVAILABLE"
-                    : "PARTIAL";
+            shelf => visualChecks.GetValueOrDefault(shelf.ShelfId,
+                leaningObservations.Any(item => item.ShelfId == shelf.ShelfId) ? "PARTIAL" : "UNAVAILABLE"));
+        var visualCheckStatus = visualStatusByShelf.Values.All(status => status == "COMPLETED")
+            ? "COMPLETED"
+            : visualStatusByShelf.Values.All(status => status == "UNAVAILABLE")
+                ? "UNAVAILABLE"
+                : "PARTIAL";
         var shelfLevelIds = shelves.SelectMany(item => item.Levels).Select(item => item.Id).Distinct().ToArray();
         var codes = flattenedScans.Select(item => item.QrCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var books = await repository.GetBookItemsAsync(shelfLevelIds, codes, cancellationToken);
@@ -450,32 +420,26 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             pendingBookUpdates = updates,
             details
         });
-        var reportId = simulation
-            ? InventoryWorkflowRuntimeStore.GetReport<InventoryWorkflowReportResponse>(request.JobId)?.ReportId ?? Guid.NewGuid()
-            : await repository.SaveInventoryReportAsync(request.JobId,
-                ReadOptionalString(payload, "scope_type", "scopeType") ?? "SHELVES",
-                shelves.Count, totalScanned, available, misplaced, missingCodes.Length,
-                reportData, cancellationToken);
+        var reportId = await repository.SaveInventoryReportAsync(request.JobId,
+            ReadOptionalString(payload, "scope_type", "scopeType") ?? "SHELVES",
+            shelves.Count, totalScanned, available, misplaced, missingCodes.Length,
+            reportData, cancellationToken);
 
         var tiltedCount = flattenedScans.Where(scan => scan.IsTilted).Select(scan => scan.QrCode)
             .Distinct(StringComparer.OrdinalIgnoreCase).Count();
         var report = new InventoryWorkflowReportResponse(reportId, request.JobId,
-            simulation ? "SIMULATION_INVENTORY" : "INVENTORY", request.ExecutionMode,
+            "INVENTORY",
             shelves.Count, totalScanned, available, misplaced, missingCodes.Length, unknownCodes.Length,
             visualCheckStatus, tiltedCount,
             details, createdAt);
-        if (simulation) InventoryWorkflowRuntimeStore.SetReport(request.JobId, report);
         return (report, shelves.Count);
     }
 
     private async Task<IReadOnlyList<string>> GetScansAsync(
         Guid jobId,
-        bool simulation,
         CancellationToken cancellationToken)
     {
-        var events = simulation
-            ? InventoryWorkflowRuntimeStore.GetScans(jobId).Cast<string?>().ToArray()
-            : await repository.GetJobEventDataAsync(jobId, ScanEventType, cancellationToken);
+        var events = await repository.GetJobEventDataAsync(jobId, ScanEventType, cancellationToken);
         return events.Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item!).ToArray();
     }
 
@@ -577,18 +541,8 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private async Task<CachedResponse?> FindCachedActionAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         CancellationToken cancellationToken)
     {
-        if (simulation)
-        {
-            return InventoryWorkflowRuntimeStore.TryGetAction(request.JobId, request.IdempotencyKey.Trim(),
-                    out var cachedFingerprint, out var json)
-                ? new CachedResponse(cachedFingerprint,
-                    JsonSerializer.Deserialize<InventoryWorkflowActionResponse>(json, JsonOptions)!)
-                : null;
-        }
-
         var records = await repository.GetJobEventDataAsync(request.JobId, IdempotencyEventType, cancellationToken);
         foreach (var record in records.Where(item => !string.IsNullOrWhiteSpace(item)))
         {
@@ -606,17 +560,10 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
 
     private async Task SaveCachedActionAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         string fingerprint,
         InventoryWorkflowActionResponse response,
         CancellationToken cancellationToken)
     {
-        if (simulation)
-        {
-            InventoryWorkflowRuntimeStore.AddAction(request.JobId, request.IdempotencyKey.Trim(), fingerprint, response);
-            return;
-        }
-
         await repository.AppendJobStepDataAsync(request.JobId, IdempotencyEventType,
             JsonSerializer.Serialize(new
             {

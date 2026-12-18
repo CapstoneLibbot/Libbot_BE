@@ -62,14 +62,14 @@ public sealed class InventorySqlIntegrationTests
             @params = new { action = "ADVANCE_INVENTORY_SCOPE", payload = new { shelves } },
             output_mapping = new Dictionary<string, string> { ["data.selected_shelf"] = "selected_shelf" },
             transitions = new { }, policy = new { } });
-        var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!, "real",
+        var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, workflow.Code!,
             [new RobotWorkflowTaskDocument(selector.Id, 1, "Select", null,
                 [new RobotWorkflowStepDocument(selector.Id, 1, "PROCESS_DATA", configuration)])]);
         var scope = JsonSerializer.SerializeToElement(new { floor_id = floor.Id, map_id = map.Id,
             target_shelves = new[] { shelfA.Id, shelfB.Id }, scope_type = "SHELVES" });
         var jobData = new JobDataRepository(db);
         var job = new Job("Inventory", null, robot.Id, workflow.Id);
-        await jobData.CreateJobAsync(job, document, "real", scope.GetRawText(), default);
+        await jobData.CreateJobAsync(job, document, scope.GetRawText(), default);
         Assert.False(await db.InventoryReports.AnyAsync(item => item.JobId == job.Id));
         await repository.InitializeReportAsync(job.Id, JsonSerializer.SerializeToElement(shelves), default);
         var initialReport = await db.InventoryReports.SingleAsync(item => item.JobId == job.Id);
@@ -78,23 +78,23 @@ public sealed class InventorySqlIntegrationTests
         var service = new InventoryWorkflowService(repository);
         var payloadA = JsonSerializer.SerializeToElement(new { shelf_id = shelfA.Id,
             scanned_items = new[] { new { qr_code = second.Barcode, level_number = 1, is_tilted = false } } });
-        var requestA = new InventoryWorkflowActionRequest(job.Id, "real", "VERIFY_BOOK", payloadA, "shelf-a");
+        var requestA = new InventoryWorkflowActionRequest(job.Id, "VERIFY_BOOK", payloadA, "shelf-a");
         var payloadB = JsonSerializer.SerializeToElement(new { shelf_id = shelfB.Id,
             scanned_items = new[] { new { qr_code = first.Barcode, level_number = 1, is_tilted = true } } });
         var robotRoot = Environment.GetEnvironmentVariable("LIBOT_ROBOT_ROOT");
         if (string.IsNullOrWhiteSpace(robotRoot))
         {
-            await service.ExecuteAsync(requestA, false, default);
-            await service.ExecuteAsync(requestA, false, default);
-            await service.ExecuteAsync(new InventoryWorkflowActionRequest(job.Id, "real", "VERIFY_BOOK", payloadB, "shelf-b"), false, default);
+            await service.ExecuteAsync(requestA, default);
+            await service.ExecuteAsync(requestA, default);
+            await service.ExecuteAsync(new InventoryWorkflowActionRequest(job.Id, "VERIFY_BOOK", payloadB, "shelf-b"), default);
         }
         else
         {
             var requests = await RunRobotOverHttpAsync(robotRoot, job.Id, shelves, first.Barcode, second.Barcode, service);
             Assert.Equal(2, requests.Count);
-            await service.ExecuteAsync(requests[0], false, default);
+            await service.ExecuteAsync(requests[0], default);
         }
-        var report = await service.FinalizeAsync(job.Id, "real", scope, true, default);
+        var report = await service.FinalizeAsync(job.Id, scope, true, default);
         job.Complete(); await jobData.SetJobTaskStatusesAsync(job.Id, "Completed", default);
         db.ChangeTracker.Clear();
         var stored = await db.InventoryReports.SingleAsync(item => item.JobId == job.Id);
@@ -106,15 +106,15 @@ public sealed class InventorySqlIntegrationTests
         Assert.Equal(2, report.TotalMisplaced);
 
         var partialJob = new Job("Inventory partial", null, robot.Id, workflow.Id);
-        await jobData.CreateJobAsync(partialJob, document, "real", scope.GetRawText(), default);
+        await jobData.CreateJobAsync(partialJob, document, scope.GetRawText(), default);
         await repository.InitializeReportAsync(partialJob.Id, JsonSerializer.SerializeToElement(shelves), default);
         partialJob.Start(); await db.SaveChangesAsync();
-        await service.ExecuteAsync(new InventoryWorkflowActionRequest(partialJob.Id, "real", "VERIFY_BOOK", payloadA, "shelf-a"), false, default);
+        await service.ExecuteAsync(new InventoryWorkflowActionRequest(partialJob.Id, "VERIFY_BOOK", payloadA, "shelf-a"), default);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         partialJob = (await jobData.GetJobAsync(partialJob.Id, true, default))!;
         Assert.Contains(partialJob.Id, await jobData.GetRunningJobIdsAsync(default));
-        await service.FinalizeAsync(partialJob.Id, "real", scope, false, default);
+        await service.FinalizeAsync(partialJob.Id, scope, false, default);
         partialJob.Fail();
         await jobData.SetJobTaskStatusesAsync(partialJob.Id, "Failed", default);
         db.ChangeTracker.Clear();
@@ -126,9 +126,9 @@ public sealed class InventorySqlIntegrationTests
         Assert.False(partialData.RootElement.GetProperty("scopeComplete").GetBoolean());
 
         var emptyJob = new Job("Inventory cancelled before scanning", null, robot.Id, workflow.Id);
-        await jobData.CreateJobAsync(emptyJob, document, "real", scope.GetRawText(), default);
+        await jobData.CreateJobAsync(emptyJob, document, scope.GetRawText(), default);
         await repository.InitializeReportAsync(emptyJob.Id, JsonSerializer.SerializeToElement(shelves), default);
-        await service.FinalizeAsync(emptyJob.Id, "real", scope, false, default);
+        await service.FinalizeAsync(emptyJob.Id, scope, false, default);
         emptyJob.Cancel(); await jobData.SetJobTaskStatusesAsync(emptyJob.Id, "Cancelled", default);
         db.ChangeTracker.Clear();
         var emptyReport = await db.InventoryReports.SingleAsync(item => item.JobId == emptyJob.Id);
@@ -164,7 +164,7 @@ public sealed class InventorySqlIntegrationTests
                 var body = await reader.ReadToEndAsync(timeout.Token);
                 var request = JsonSerializer.Deserialize<InventoryWorkflowActionRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
                 requests.Add(request);
-                var response = await service.ExecuteAsync(request, false, timeout.Token);
+                var response = await service.ExecuteAsync(request, timeout.Token);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(response);
                 context.Response.StatusCode = 200;
                 context.Response.ContentType = "application/json";

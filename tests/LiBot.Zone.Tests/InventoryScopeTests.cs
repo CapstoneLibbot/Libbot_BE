@@ -15,30 +15,6 @@ public sealed class InventoryScopeTests
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Fact]
-    public async Task InventoryReportUsesOnlyScansFromCurrentJob()
-    {
-        var map = Guid.NewGuid();
-        var target = new InventoryNavigationTargetRecord(Guid.NewGuid(), "start", 1, 2, 0, map);
-        var shelf = new InventoryShelfScopeRecord(Guid.NewGuid(), "A", "A", target,
-            [new InventoryShelfLevelRecord(Guid.NewGuid(), 1), new InventoryShelfLevelRecord(Guid.NewGuid(), 2)], target, target);
-        var jobId = Guid.NewGuid();
-        var oldJobId = Guid.NewGuid();
-        InventoryWorkflowRuntimeStore.AddScan(oldJobId, new { job_id = oldJobId, shelf_id = shelf.ShelfId,
-            scanned_items = new[] { new { qr_code = "old", level_number = 1 } } });
-        InventoryWorkflowRuntimeStore.AddScan(jobId, new { job_id = jobId, shelf_id = shelf.ShelfId,
-            scanned_items = new[] { new { qr_code = "new", level_number = 1 } } });
-        var service = new InventoryWorkflowService(new InventoryRepositoryStub(shelf));
-        var request = new InventoryWorkflowActionRequest(jobId, "sim", "GENERATE_REPORT",
-            JsonSerializer.SerializeToElement(new { floor_id = Guid.NewGuid(), map_id = map,
-                target_shelves = new[] { shelf.ShelfId } }), "report");
-        var response = await service.ExecuteAsync(request, true, default);
-        var report = Assert.IsType<InventoryWorkflowReportResponse>(response.Data);
-        Assert.Equal(1, report.TotalBooksScanned);
-        InventoryWorkflowRuntimeStore.ResetSimulation(jobId);
-        InventoryWorkflowRuntimeStore.ResetSimulation(oldJobId);
-    }
-
-    [Fact]
     public async Task ResolveAndAdvancePreserveBothEndpointPosesAndLegacyAlias()
     {
         var map = Guid.NewGuid();
@@ -48,17 +24,17 @@ public sealed class InventoryScopeTests
             new[] { new InventoryShelfLevelRecord(Guid.NewGuid(), 1), new InventoryShelfLevelRecord(Guid.NewGuid(), 2) }, first, last);
         var service = new InventoryWorkflowService(new InventoryRepositoryStub(shelf));
         var mission = Guid.NewGuid();
-        var resolveRequest = new InventoryWorkflowActionRequest(mission, "sim", "RESOLVE_INVENTORY_SCOPE",
+        var resolveRequest = new InventoryWorkflowActionRequest(mission, "RESOLVE_INVENTORY_SCOPE",
             JsonSerializer.SerializeToElement(new { floor_id = Guid.NewGuid(), target_shelves = new[] { shelf.ShelfId } }), "resolve");
-        var resolve = await service.ExecuteAsync(resolveRequest, true, default);
-        var cachedResolve = await service.ExecuteAsync(resolveRequest, true, default);
+        var resolve = await service.ExecuteAsync(resolveRequest, default);
+        var cachedResolve = await service.ExecuteAsync(resolveRequest, default);
         var cachedScope = JsonSerializer.SerializeToElement(cachedResolve.Data, Json).GetProperty("shelves");
         Assert.Equal(3, cachedScope[0].GetProperty("end_endpoint").GetProperty("y").GetDouble());
         var scope = JsonSerializer.SerializeToElement(resolve.Data, Json).GetProperty("shelves");
-        var advanceRequest = new InventoryWorkflowActionRequest(mission, "sim", "ADVANCE_INVENTORY_SCOPE",
+        var advanceRequest = new InventoryWorkflowActionRequest(mission, "ADVANCE_INVENTORY_SCOPE",
             JsonSerializer.SerializeToElement(new { shelves = scope, current_shelf_index = -1 }), "advance");
-        var advance = await service.ExecuteAsync(advanceRequest, true, default);
-        var cachedAdvance = await service.ExecuteAsync(advanceRequest, true, default);
+        var advance = await service.ExecuteAsync(advanceRequest, default);
+        var cachedAdvance = await service.ExecuteAsync(advanceRequest, default);
         var cachedCurrent = JsonSerializer.SerializeToElement(cachedAdvance.Data, Json).GetProperty("current_shelf");
         Assert.Equal(2, cachedCurrent.GetProperty("start_endpoint").GetProperty("y").GetDouble());
         var current = JsonSerializer.SerializeToElement(advance.Data, Json).GetProperty("current_shelf");
@@ -112,13 +88,19 @@ public sealed class InventoryScopeTests
 
     private sealed class InventoryRepositoryStub(InventoryShelfScopeRecord shelf) : IInventoryWorkflowRepository
     {
+        private readonly List<(Guid MissionId, string EventType, string? Data)> _events = [];
         public Task<IReadOnlyList<InventoryShelfScopeRecord>> ResolveScopeAsync(Guid floorId, Guid? mapId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
             => Task.FromResult<IReadOnlyList<InventoryShelfScopeRecord>>(new[] { shelf });
         public Task<InventoryShelfScopeRecord?> GetShelfScopeAsync(Guid shelfId, CancellationToken ct) => throw new NotImplementedException();
         public Task<IReadOnlyList<InventoryBookItemRecord>> GetBookItemsAsync(IReadOnlyCollection<Guid> levels, IReadOnlyCollection<string> codes, CancellationToken ct) => Task.FromResult<IReadOnlyList<InventoryBookItemRecord>>([]);
         public Task<int> UpdateBookItemsAsync(IReadOnlyCollection<InventoryBookItemUpdate> updates, CancellationToken ct) => throw new NotImplementedException();
-        public Task<Guid> AppendJobStepDataAsync(Guid missionId, string eventType, string? data, CancellationToken ct) => throw new NotImplementedException();
-        public Task<IReadOnlyList<string?>> GetJobEventDataAsync(Guid missionId, string eventType, CancellationToken ct) => throw new NotImplementedException();
+        public Task<Guid> AppendJobStepDataAsync(Guid missionId, string eventType, string? data, CancellationToken ct)
+        {
+            _events.Add((missionId, eventType, data));
+            return Task.FromResult(Guid.NewGuid());
+        }
+        public Task<IReadOnlyList<string?>> GetJobEventDataAsync(Guid missionId, string eventType, CancellationToken ct)
+            => Task.FromResult<IReadOnlyList<string?>>(_events.Where(e => e.MissionId == missionId && e.EventType == eventType).Select(e => e.Data).ToArray());
         public Task<Guid> SaveInventoryReportAsync(Guid missionId, string scopeType, int totalShelves, int totalBooksScanned, int totalAvailable, int totalMisplaced, int totalMissing, string data, CancellationToken ct) => throw new NotImplementedException();
         public Task<InventoryReportRecord?> GetInventoryReportAsync(Guid missionId, CancellationToken ct) => throw new NotImplementedException();
     }

@@ -48,8 +48,6 @@ docker run --rm -it --user 0:0 -v "$mqtt_dir:/work" eclipse-mosquitto:2 \
     mosquitto_passwd -c /work/passwords backend
 docker run --rm -it --user 0:0 -v "$mqtt_dir:/work" eclipse-mosquitto:2 \
     mosquitto_passwd /work/passwords real
-docker run --rm -it --user 0:0 -v "$mqtt_dir:/work" eclipse-mosquitto:2 \
-    mosquitto_passwd /work/passwords sim
 
 docker run --rm --user 0:0 -v "$mqtt_dir:/work" eclipse-mosquitto:2 sh -c \
     'chown 1883:1883 /work/passwords /work/certs/server.key /work/data && chmod 640 /work/passwords /work/certs/server.key && chmod 644 /work/certs/ca.crt /work/certs/server.crt'
@@ -61,5 +59,5 @@ Broker certificate host: $broker_host
 
 Copy only certs/ca.crt to the robot. Keep private/ca.key, passwords, and server.key on the backend host.
 Configure the backend client with username 'backend', the password entered above, and the CA certificate path.
-Configure the physical robot with username 'real'; simulator uses 'sim'.
+Configure the robot with username 'real', the password entered above, and the CA certificate path.
 EOF

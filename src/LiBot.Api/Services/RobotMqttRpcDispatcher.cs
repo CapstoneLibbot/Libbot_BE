@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using LiBot.Api.Authentication;
 using LiBot.Application.Interfaces;
+using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -19,21 +20,17 @@ public sealed class RobotMqttRpcDispatcher(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task<RobotMqttRpcResult> DispatchAsync(
-        string execution_mode,
+        string runtimeId,
         string operation,
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        if (execution_mode is not ("real" or "sim"))
+        if (!string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
             return new RobotMqttRpcResult(403, null, "Unknown robot runtime.");
-        var requestedRuntime = Value(payload, "execution_mode");
-        if (requestedRuntime is not null
-            && !string.Equals(requestedRuntime, execution_mode, StringComparison.OrdinalIgnoreCase))
-            return new RobotMqttRpcResult(403, null, "RPC runtime does not match its MQTT topic.");
 
         if (operation == "media.upload-token")
         {
-            var token = CreateInternalToken(execution_mode, AuthRoles.Robot, TimeSpan.FromMinutes(5));
+            var token = CreateInternalToken(runtimeId, AuthRoles.Robot, TimeSpan.FromMinutes(5));
             return new RobotMqttRpcResult(200, JsonSerializer.SerializeToElement(new
             {
                 accessToken = token,
@@ -41,14 +38,14 @@ public sealed class RobotMqttRpcDispatcher(
             }, JsonOptions));
         }
 
-        if (!TryResolve(operation, execution_mode, payload, out var method, out var path, out var hasBody))
+        if (!TryResolve(operation, payload, out var method, out var path, out var hasBody))
             return new RobotMqttRpcResult(400, null, $"Unsupported robot RPC operation '{operation}'.");
 
         using var request = new HttpRequestMessage(method, path);
         if (hasBody)
             request.Content = new StringContent(payload.GetRawText(), Encoding.UTF8, "application/json");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
-            "Bearer", CreateInternalToken(execution_mode, AuthRoles.Admin, TimeSpan.FromMinutes(1)));
+            "Bearer", CreateInternalToken(runtimeId, AuthRoles.Admin, TimeSpan.FromMinutes(1)));
 
         using var response = await httpClientFactory.CreateClient("RobotMqttRpc")
             .SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
@@ -96,7 +93,6 @@ public sealed class RobotMqttRpcDispatcher(
 
     private static bool TryResolve(
         string operation,
-        string execution_mode,
         JsonElement payload,
         out HttpMethod method,
         out string path,
@@ -111,20 +107,16 @@ public sealed class RobotMqttRpcDispatcher(
 
         switch (operation)
         {
-            case "maps.latest": path = "/api/robot-runtimes/real/maps/latest"; return true;
+            case "maps.latest": path = $"/api/robot-runtimes/{RobotRuntimeIds.Default}/maps/latest"; return true;
             case "maps.get" when id is not null: path = $"/api/maps/{Segment(id)}"; return true;
             case "maps.zones" when id is not null: path = $"/api/maps/{Segment(id)}/zones"; return true;
             case "maps.endpoints" when id is not null: path = $"/api/maps/{Segment(id)}/endpoints"; return true;
-            case "books.search": path = $"/api/book-guidance/search?query={query}&matchMode={matchMode}"; return execution_mode == "real";
-            case "books.get" when id is not null: path = $"/api/book-guidance/books/{Segment(id)}"; return execution_mode == "real";
-            case "books.feedback": method = HttpMethod.Post; path = "/api/book-guidance/feedback"; hasBody = true; return execution_mode == "real";
-            case "facilities.search": path = $"/api/facility-guidance/search?query={query}&matchMode={matchMode}"; return execution_mode == "real";
-            case "facilities.get" when id is not null: path = $"/api/facility-guidance/facilities/{Segment(id)}"; return execution_mode == "real";
-            case "facilities.feedback": method = HttpMethod.Post; path = "/api/facility-guidance/feedback"; hasBody = true; return execution_mode == "real";
-            case "simulation.books.search": path = $"/api/workflow-data/simulation/books/search?query={query}"; return execution_mode == "sim";
-            case "simulation.books.get" when id is not null: path = $"/api/workflow-data/simulation/books/{Segment(id)}"; return execution_mode == "sim";
-            case "simulation.facilities.search": path = $"/api/workflow-data/simulation/facilities/search?query={query}"; return execution_mode == "sim";
-            case "simulation.facilities.get" when id is not null: path = $"/api/workflow-data/simulation/facilities/{Segment(id)}"; return execution_mode == "sim";
+            case "books.search": path = $"/api/book-guidance/search?query={query}&matchMode={matchMode}"; return true;
+            case "books.get" when id is not null: path = $"/api/book-guidance/books/{Segment(id)}"; return true;
+            case "books.feedback": method = HttpMethod.Post; path = "/api/book-guidance/feedback"; hasBody = true; return true;
+            case "facilities.search": path = $"/api/facility-guidance/search?query={query}&matchMode={matchMode}"; return true;
+            case "facilities.get" when id is not null: path = $"/api/facility-guidance/facilities/{Segment(id)}"; return true;
+            case "facilities.feedback": method = HttpMethod.Post; path = "/api/facility-guidance/feedback"; hasBody = true; return true;
             case "inventory.scan": method = HttpMethod.Post; path = "/api/workflow-data/inventory/scan"; hasBody = true; return true;
             case "inventory.report": method = HttpMethod.Post; path = "/api/workflow-data/inventory/reports"; hasBody = true; return true;
             case "inventory.action": method = HttpMethod.Post; path = "/api/workflow-data/inventory/actions"; hasBody = true; return true;
@@ -132,7 +124,6 @@ public sealed class RobotMqttRpcDispatcher(
             case "patrol.observation": method = HttpMethod.Post; path = "/api/workflow-data/patrol/observations"; hasBody = true; return true;
             case "patrol.report": method = HttpMethod.Post; path = "/api/workflow-data/patrol/reports"; hasBody = true; return true;
             case "patrol.action": method = HttpMethod.Post; path = "/api/workflow-data/patrol/actions"; hasBody = true; return true;
-            case "patrol.capture-simulation": method = HttpMethod.Post; path = "/api/workflow-data/patrol/captures/simulation"; hasBody = true; return execution_mode == "sim";
             case "job.execution.state" when id is not null:
                 method = HttpMethod.Post; path = $"/api/jobs/{Segment(id)}/execution/events/state"; hasBody = true; return true;
             case "job.execution.completed" when id is not null:

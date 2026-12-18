@@ -131,7 +131,6 @@ public sealed class LiBotVoiceTools(
                 string.IsNullOrWhiteSpace(query) ? book.Title : query.Trim(),
                 robotId,
                 BackendBaseUrl: backendBaseUrl,
-                ExecutionMode: execution_mode,
                 BookId: book.BookId,
                 BookItemId: selectedCopy.Id,
                 EndpointId: endpointId), backendBaseUrl, timeout.Token);
@@ -186,7 +185,6 @@ public sealed class LiBotVoiceTools(
                 string.IsNullOrWhiteSpace(query) ? location.Name : query.Trim(),
                 robotId,
                 BackendBaseUrl: backendBaseUrl,
-                ExecutionMode: execution_mode,
                 FacilityId: endpointId), backendBaseUrl, timeout.Token);
             return result.IsAccepted
                 ? VoiceLocationGuidanceResult.Started(location.Name, result.JobId, execution_mode, endpointId)

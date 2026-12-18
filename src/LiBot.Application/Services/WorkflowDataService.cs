@@ -6,12 +6,6 @@ namespace LiBot.Application.Services;
 
 public sealed class WorkflowDataService(IWorkflowDataRepository repository) : IWorkflowDataService
 {
-    public Task<SimulationEndpointRecord?> GetSimulationEndpointAsync(CancellationToken cancellationToken) =>
-        repository.GetSimulationEndpointAsync(cancellationToken);
-
-    public Task<SimulationMapRecord?> GetMapAsync(Guid mapId, CancellationToken cancellationToken) =>
-        repository.GetMapAsync(mapId, cancellationToken);
-
     public Task<WorkflowJobRecord?> GetJobAsync(Guid jobId, CancellationToken cancellationToken) =>
         repository.GetJobAsync(jobId, cancellationToken);
 

@@ -109,6 +109,6 @@ Nền tảng đã tách thành bốn project chính, nhưng các ranh giới ch�
 2. Các controller lớn như `WorkflowDataController`, `JobController` và `PatrolActionsController` còn giữ nhiều điều phối và chuyển đổi dữ liệu. Tách theo nhóm use case trước, giữ controller thành adapter HTTP mỏng.
 3. `BookGuidanceService`, `FacilityGuidanceService` và `InventoryWorkflowService` nằm trong Infrastructure nhưng có logic điều phối nghiệp vụ. Chuyển logic quy tắc sang Application; Infrastructure giữ lưu trữ, giao vận robot và runtime registry.
 4. Đăng ký các Application service đã được chuyển về `LiBot.Api.Composition`; Infrastructure vẫn đăng ký một số service điều phối workflow nằm trong chính Infrastructure. Tiếp tục chuyển đăng ký theo module khi dời use case ra khỏi Infrastructure.
-5. Các simulation store tĩnh là dữ liệu trong bộ nhớ của một process. Giữ nguyên cho chế độ mô phỏng hiện tại; khi cần chạy nhiều instance, thay bằng store có phạm vi dùng chung và TTL phù hợp.
+5. Mọi dữ liệu thực thi workflow (trạng thái step, sự kiện, báo cáo) được lưu trực tiếp vào SQL Server; không còn store tạm cho chế độ mô phỏng.
 
 Thứ tự chuyển đổi đề xuất: hoàn tất các controller còn truy cập DbContext trực tiếp; tách hosted worker và orchestration; chuyển dần các workflow service theo feature; rồi mới gom DI/configuration. Mỗi bước cần giữ nguyên route, payload, mã lỗi, trạng thái job và side effects để hạn chế rủi ro khi triển khai.

@@ -7,19 +7,14 @@ public interface IInventoryWorkflowService
 {
     Task<InventoryWorkflowActionResponse> ExecuteAsync(
         InventoryWorkflowActionRequest request,
-        bool simulation,
         CancellationToken cancellationToken);
 
     Task<InventoryWorkflowReportResponse?> GetReportAsync(
         Guid jobId,
-        string execution_mode,
         CancellationToken cancellationToken);
 
-    Task<InventoryWorkflowReportResponse> FinalizeAsync(Guid jobId, string execution_mode, JsonElement scope,
+    Task<InventoryWorkflowReportResponse> FinalizeAsync(Guid jobId, JsonElement scope,
         bool requireComplete, CancellationToken cancellationToken);
-
-    Task<InventoryWorkflowReportResponse> InitializeSimulationAsync(Guid jobId, JsonElement scope,
-        CancellationToken cancellationToken);
 
     Task<InventoryReportReviewResult> ReviewReportAsync(
         Guid jobId,

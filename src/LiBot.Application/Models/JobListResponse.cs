@@ -7,7 +7,6 @@ public record JobListItemResponse(
     string WorkflowName,
     string Status,
     string Priority,
-    [property: JsonPropertyName("execution_mode")] string? ExecutionMode,
     DateTime CreatedAt);
 
 public record JobListResponse(
