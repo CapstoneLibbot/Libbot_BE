@@ -4,6 +4,7 @@ using LiBot.Domain.Library;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
 using LiBot.Domain.Common;
+using LiBot.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using RobotEntity = LiBot.Domain.Robot.Robot;
@@ -232,7 +233,9 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("PATROL_REPORT");
             entity.HasKey(x => x.Id);
             entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
-            entity.Property(x => x.Status).HasMaxLength(16);
+            entity.Property(x => x.Status)
+                .HasConversion(status => WritePatrolReportStatus(status), value => ReadPatrolReportStatus(value))
+                .HasMaxLength(16);
         });
 
         modelBuilder.Entity<WorkflowDefinition>(entity =>
@@ -291,6 +294,24 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         ApplySnakeCaseColumnNames(modelBuilder);
         ConfigureLogicalErdColumnNames(modelBuilder);
     }
+
+    private static string WritePatrolReportStatus(PatrolReportStatus status) => status switch
+    {
+        PatrolReportStatus.Process => "IN_PROGRESS",
+        PatrolReportStatus.Complete => "COMPLETED",
+        PatrolReportStatus.Fail => "FAILED",
+        PatrolReportStatus.PartiallyCompleted => "PARTIAL",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown patrol report status.")
+    };
+
+    private static PatrolReportStatus ReadPatrolReportStatus(string value) => value.Trim().ToUpperInvariant() switch
+    {
+        "IN_PROGRESS" => PatrolReportStatus.Process,
+        "COMPLETED" => PatrolReportStatus.Complete,
+        "FAILED" => PatrolReportStatus.Fail,
+        "PARTIAL" => PatrolReportStatus.PartiallyCompleted,
+        _ => throw new InvalidOperationException($"Unknown patrol report status '{value}'.")
+    };
 
     private static void ApplySnakeCaseColumnNames(ModelBuilder modelBuilder)
     {

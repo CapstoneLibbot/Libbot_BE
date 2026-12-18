@@ -1,6 +1,7 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 using LiBot.Domain.Workflow;
 using LiBot.Application.Workflow;
@@ -280,6 +281,13 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
     {
         var reports = await db.InventoryReports.Where(item => item.JobId == jobId).ToListAsync(cancellationToken);
         foreach (var report in reports) report.UpdateJobStatus(status);
+        if (status is "Failed" or "Cancelled")
+        {
+            var patrolReports = await db.PatrolReports
+                .Where(item => item.JobId == jobId && item.Status == PatrolReportStatus.Process)
+                .ToListAsync(cancellationToken);
+            foreach (var report in patrolReports) report.Update(PatrolReportStatus.Fail, report.Data);
+        }
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
         if (job is not null) JobExecutionRuntime.GetOrAdd(job).UpdateStatus(status);
         await db.SaveChangesAsync(cancellationToken);

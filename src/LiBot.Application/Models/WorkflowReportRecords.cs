@@ -1,4 +1,5 @@
 using System.Text.Json;
+using LiBot.Domain.Enums;
 
 namespace LiBot.Application.Models;
 
@@ -53,13 +54,13 @@ public sealed record PatrolReportListItem(
     Guid ReportId,
     Guid JobId,
     string? JobName,
-    string Status,
+    PatrolReportStatus Status,
     DateTime CreatedAtUtc);
 
 public sealed record PatrolReportDetailResponse(
     Guid ReportId,
     Guid JobId,
     string? JobName,
-    string Status,
+    PatrolReportStatus Status,
     DateTime CreatedAtUtc,
     JsonElement? Data);

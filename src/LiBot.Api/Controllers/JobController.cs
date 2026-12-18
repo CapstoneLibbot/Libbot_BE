@@ -608,7 +608,7 @@ public class JobController(
             // Open the report before the workflow reaches the robot, so every endpoint
             // capture can be appended to this one report while the patrol is running.
             await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(
-                "PARTIAL",
+                PatrolReportStatus.Process,
                 JsonSerializer.Serialize(new
                 {
                     status = "IN_PROGRESS",

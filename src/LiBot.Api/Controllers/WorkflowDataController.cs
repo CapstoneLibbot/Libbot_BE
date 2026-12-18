@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using LiBot.Application.Models;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Workflow.BookGuidance;
+using LiBot.Domain.Enums;
 using LiBot.Infrastructure.Workflow;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -629,7 +630,7 @@ public sealed class WorkflowDataController(
                 size_bytes = imageSize
             });
             await dataService.AppendJobStepDataAsync(request.JobId, eventType, data, cancellationToken);
-            await UpdatePatrolReportImagesAsync(request.JobId, "PARTIAL", cancellationToken);
+            await UpdatePatrolReportImagesAsync(request.JobId, cancellationToken);
 
             if (request.NotifyLibrarian && category is not null)
                 await patrolNotifications.PublishPatrolObservationAsync(new PatrolObservationNotification(
@@ -726,7 +727,7 @@ public sealed class WorkflowDataController(
         var reportData = JsonSerializer.Serialize(new { status = "COMPLETED", job_id = request.JobId, images });
         var completedAt = DateTime.UtcNow;
         var reportId = await dataService.SavePatrolReportAsync(request.JobId, new PatrolReportWriteData(
-            "COMPLETED", reportData), cancellationToken);
+            PatrolReportStatus.Complete, reportData), cancellationToken);
         await patrolNotifications.PublishPatrolCompletedAsync(new PatrolCompletedNotification(
             request.JobId, reportId, "PATROL", images.Length, 0, 0, 0,
             completedAt), cancellationToken);
@@ -776,12 +777,13 @@ public sealed class WorkflowDataController(
             .ToArray();
     }
 
-    private async Task UpdatePatrolReportImagesAsync(Guid jobId, string status, CancellationToken cancellationToken)
+    private async Task UpdatePatrolReportImagesAsync(Guid jobId, CancellationToken cancellationToken)
     {
         var images = await GetPatrolImagesAsync(jobId, cancellationToken);
         await dataService.SavePatrolReportAsync(jobId, new PatrolReportWriteData(
-            status,
-            JsonSerializer.Serialize(new { status, job_id = jobId, images })), cancellationToken);
+            PatrolReportStatus.Process,
+            JsonSerializer.Serialize(new { status = "IN_PROGRESS", job_id = jobId, images }),
+            OnlyWhileProcessing: true), cancellationToken);
     }
 
     private static bool IsValidEvidenceObjectKey(string? data, string objectKey, Guid jobId, Guid evidenceId, bool allowLegacyPatrol)
