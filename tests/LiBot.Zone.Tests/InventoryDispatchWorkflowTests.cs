@@ -27,7 +27,7 @@ public sealed class InventoryDispatchWorkflowTests
     {
         var source = CreateSource("BOOKSHELF_INVENTORY", null);
         var service = new WorkflowDocumentService(new Repository(source));
-        var document = await service.BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
+        var document = await service.BuildRobotDocumentAsync(source.Workflow.Id, default);
         var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
         Assert.False(move.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
         Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
@@ -41,13 +41,13 @@ public sealed class InventoryDispatchWorkflowTests
     {
         var disabled = CreateSource("BOOKSHELF_INVENTORY", false);
         var disabledDocument = await new WorkflowDocumentService(new Repository(disabled))
-            .BuildRobotDocumentAsync(disabled.Workflow.Id, "sim", default);
+            .BuildRobotDocumentAsync(disabled.Workflow.Id, default);
         var disabledMove = disabledDocument!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
         Assert.False(disabledMove.GetProperty("params").GetProperty("_inventory_shelf_scan").GetBoolean());
 
         var other = CreateSource("GENERAL", null);
         var otherDocument = await new WorkflowDocumentService(new Repository(other))
-            .BuildRobotDocumentAsync(other.Workflow.Id, "sim", default);
+            .BuildRobotDocumentAsync(other.Workflow.Id, default);
         var otherMove = otherDocument!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
         Assert.False(otherMove.GetProperty("params").TryGetProperty("_inventory_shelf_scan", out _));
     }
@@ -60,7 +60,7 @@ public sealed class InventoryDispatchWorkflowTests
         var scan = source.Tasks.Single(task => task.Id == scanStep.Id);
         scan.Update(scan.SequenceNumber, "OTHER_SCAN", scan.Description);
         var document = await new WorkflowDocumentService(new Repository(source))
-            .BuildRobotDocumentAsync(source.Workflow.Id, "sim", default);
+            .BuildRobotDocumentAsync(source.Workflow.Id, default);
         var move = document!.Steps.Single(step => step.GetProperty("name").GetString() == "MOVE_TO_INVENTORY_SHELF");
         Assert.Equal("${selected_shelf.start_endpoint}", move.GetProperty("params").GetProperty("target").GetString());
     }

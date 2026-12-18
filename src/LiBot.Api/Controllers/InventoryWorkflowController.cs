@@ -23,30 +23,19 @@ public sealed class InventoryWorkflowController(
         InventoryWorkflowActionRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.ExecutionMode)
+        if (request.JobId == Guid.Empty
             || string.IsNullOrWhiteSpace(request.Action)
             || request.Payload.ValueKind != System.Text.Json.JsonValueKind.Object
             || string.IsNullOrWhiteSpace(request.IdempotencyKey))
-            return BadRequest(new { message = "jobId, execution_mode, action, object payload and idempotencyKey are required." });
-
-        var execution_mode = request.ExecutionMode.Trim().ToLowerInvariant();
-        if (execution_mode is not ("real" or "sim"))
-            return BadRequest(new { message = "execution_mode must be 'real' or 'sim'." });
+            return BadRequest(new { message = "jobId, action, object payload and idempotencyKey are required." });
 
         var job = await workflowData.GetJobAsync(request.JobId, cancellationToken);
-        var activeSimulation = execution_mode == "sim"
-            && SimulationExecutionStore.TryGetRuntime(request.JobId, out var activeRuntime)
-            && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase);
-        if (job is null && !activeSimulation) return NotFound(new { message = "Job task not found." });
-        if (job is not null && !string.Equals(job.ExecutionMode, execution_mode, StringComparison.OrdinalIgnoreCase))
-            return Conflict(new { message = "Runtime does not match the job." });
-        if (execution_mode == "sim" && !activeSimulation)
-            return Conflict(new { message = "No active in-memory simulation exists for this job execution." });
+        if (job is null) return NotFound(new { message = "Job task not found." });
 
         try
         {
-            var normalizedRequest = request with { ExecutionMode = execution_mode, Action = request.Action.Trim() };
-            return Ok(await inventoryWorkflow.ExecuteAsync(normalizedRequest, execution_mode == "sim", cancellationToken));
+            var normalizedRequest = request with { Action = request.Action.Trim() };
+            return Ok(await inventoryWorkflow.ExecuteAsync(normalizedRequest, cancellationToken));
         }
         catch (ArgumentException exception)
         {
@@ -65,21 +54,15 @@ public sealed class InventoryWorkflowController(
     [HttpGet("reports/{jobId:guid}")]
     public async Task<IActionResult> GetReport(
         Guid jobId,
-        [FromQuery(Name = "execution_mode")] string execution_mode = "real",
         CancellationToken cancellationToken = default)
     {
-        if (jobId == Guid.Empty || execution_mode is not ("real" or "sim"))
-            return BadRequest(new { message = "A valid jobId and execution_mode ('real' or 'sim') are required." });
+        if (jobId == Guid.Empty)
+            return BadRequest(new { message = "A valid jobId is required." });
 
         var job = await workflowData.GetJobAsync(jobId, cancellationToken);
-        var activeSimulation = execution_mode == "sim"
-            && SimulationExecutionStore.TryGetRuntime(jobId, out var activeRuntime)
-            && string.Equals(activeRuntime, "sim", StringComparison.OrdinalIgnoreCase);
-        if (job is null && !activeSimulation) return NotFound(new { message = "Job task not found." });
-        if (job is not null && !string.Equals(job.ExecutionMode, execution_mode, StringComparison.OrdinalIgnoreCase))
-            return Conflict(new { message = "Runtime does not match the job." });
+        if (job is null) return NotFound(new { message = "Job task not found." });
 
-        var report = await inventoryWorkflow.GetReportAsync(jobId, execution_mode, cancellationToken);
+        var report = await inventoryWorkflow.GetReportAsync(jobId, cancellationToken);
         return report is null ? NotFound(new { message = "No inventory report exists for this job." }) : Ok(report);
     }
 

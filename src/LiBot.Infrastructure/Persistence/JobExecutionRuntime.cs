@@ -9,7 +9,7 @@ internal static class JobExecutionRuntime
     private static readonly ConcurrentDictionary<Guid, JobTask> Executions = new();
 
     public static JobTask GetOrAdd(Job job) => Executions.GetOrAdd(job.Id,
-        _ => new JobTask(job.Id, job.WorkflowId, 1, job.Name, job.ExecutionMode, job.Status));
+        _ => new JobTask(job.Id, job.WorkflowId, 1, job.Name, job.Status));
 
     public static void Set(JobTask task) => Executions[task.JobId] = task;
     public static JobTask? Find(Guid jobId) => Executions.GetValueOrDefault(jobId);

@@ -26,13 +26,13 @@ public class PendingJobDispatcherTests
         var wanted = NewJob(robot, workflow, 3, DateTime.UtcNow.AddHours(-2));
         var lower = NewJob(robot, workflow, 1, DateTime.UtcNow.AddHours(-4));
         var otherRobot = NewJob(Guid.NewGuid(), workflow, 4, DateTime.UtcNow.AddHours(-5));
-        var task = new JobTask(wanted.Id, workflow, 1, "queued", "real");
+        var task = new JobTask(wanted.Id, workflow, 1, "queued");
         var configuration = JsonSerializer.SerializeToElement(new { sequence = "1", type = "END", @params = new { } });
-        var document = new RobotWorkflowDocument(1, workflow, "workflow", "GENERAL", "real",
+        var document = new RobotWorkflowDocument(1, workflow, "workflow", "GENERAL",
             [new RobotWorkflowTaskDocument(Guid.NewGuid(), 1, "workflow", null,
                 [new RobotWorkflowStepDocument(Guid.NewGuid(), 1, "END", configuration)])]);
         var data = new Mock<IJobDataService>();
-        data.Setup(x => x.GetNonTerminalJobsAsync("real", It.IsAny<CancellationToken>()))
+        data.Setup(x => x.GetNonTerminalJobsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Job[] { lower, wanted, otherRobot });
         data.Setup(x => x.GetJobAsync(wanted.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(wanted);
         data.Setup(x => x.GetTaskAsync(wanted.Id, true, It.IsAny<CancellationToken>())).ReturnsAsync(task);

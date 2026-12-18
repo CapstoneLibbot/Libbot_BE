@@ -42,12 +42,9 @@ public sealed class PendingJobDispatcher(IServiceScopeFactory scopes, IConfigura
         {
             using var scope = scopes.CreateScope();
             var data = scope.ServiceProvider.GetRequiredService<IJobDataService>();
-            var jobs = await data.GetNonTerminalJobsAsync(request.ExecutionMode, cancellationToken);
+            var jobs = await data.GetNonTerminalJobsAsync(cancellationToken);
             var matching = jobs.Where(job => job.RobotId == request.RobotId).ToArray();
             if (matching.Any(job => job.Status == "Running")) return;
-            if (request.ExecutionMode.Equals("sim", StringComparison.OrdinalIgnoreCase)
-                && matching.Any(job => SimulationExecutionStore.TryGet(job.Id, out var run)
-                    && run.Status is "ACCEPTED" or "RUNNING" or "WAITING" or "STEP_COMPLETED" or "STEP_FAILED" or "CANCEL_REQUESTED" or "REPORT_PENDING")) return;
             var next = SelectNextJob(matching, request.ExecutionMode);
             if (next is null) return;
 
@@ -63,16 +60,14 @@ public sealed class PendingJobDispatcher(IServiceScopeFactory scopes, IConfigura
             context.Request.Scheme = backendUrl.Scheme;
             context.Request.Host = HostString.FromUriComponent(backendUrl.Authority);
             controller.ControllerContext = new ControllerContext { HttpContext = context };
-            var result = await controller.StartCore(next.Id, new JobStartRequest(ExecutionMode: request.ExecutionMode), cancellationToken);
+            var result = await controller.StartCore(next.Id, new JobStartRequest(), cancellationToken);
             if (result is not AcceptedResult)
             {
                 logger.LogWarning("Automatic start for queued job {JobId} was not accepted ({Result}); queue remains waiting.",
                     next.Id, result.GetType().Name);
                 // Retry transient preflight conflicts while the selected job is still pending.
                 // A failed or already-dispatched job is never started again here.
-                if (request.Attempt < 5 && next.Status == "Pending"
-                    && (!request.ExecutionMode.Equals("sim", StringComparison.OrdinalIgnoreCase)
-                        || !SimulationExecutionStore.TryGet(next.Id, out _)))
+                if (request.Attempt < 5 && next.Status == "Pending")
                     requests.Writer.TryWrite(request with { Attempt = request.Attempt + 1 });
             }
         }
@@ -80,9 +75,7 @@ public sealed class PendingJobDispatcher(IServiceScopeFactory scopes, IConfigura
     }
 
     internal static LiBot.Domain.Job.Job? SelectNextJob(IEnumerable<LiBot.Domain.Job.Job> jobs, string executionMode) =>
-        jobs.Where(job => job.Status == "Pending"
-                && (!executionMode.Equals("sim", StringComparison.OrdinalIgnoreCase)
-                    || !SimulationExecutionStore.TryGet(job.Id, out _)))
+        jobs.Where(job => job.Status == "Pending")
             .OrderByDescending(job => job.Priority switch { 1 => 1, 3 => 3, >= 4 => 4, _ => 2 })
             .ThenBy(job => job.CreatedAtUtc).ThenBy(job => job.Id)
             .FirstOrDefault();

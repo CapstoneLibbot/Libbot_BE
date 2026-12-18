@@ -292,7 +292,7 @@ public sealed class LowBatteryChargingCoordinator(
             RobotWorkflowDocument document;
             try
             {
-                document = await documentService.BuildRobotDocumentAsync(workflow.Id, "real", cancellationToken)
+                document = await documentService.BuildRobotDocumentAsync(workflow.Id, cancellationToken)
                     ?? throw new InvalidWorkflowDefinitionException("The automatic charging workflow is unavailable.");
             }
             catch (InvalidWorkflowDefinitionException exception)
@@ -314,14 +314,12 @@ public sealed class LowBatteryChargingCoordinator(
                 ["charging_endpoint"] = new { x = charger.PositionX, y = charger.PositionY, theta = charger.Theta },
                 ["charger_endpoint_id"] = charger.Id.ToString(),
                 ["active_map_id"] = mapId.ToString(),
-                ["execution_mode"] = "real",
                 ["job_id"] = job.Id.ToString(),
                 ["backend_base_url"] = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty
             };
             await jobData.CreateJobAsync(
                 job,
                 document,
-                "real",
                 JsonSerializer.Serialize(initialContext),
                 cancellationToken);
             var storedDocument = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)

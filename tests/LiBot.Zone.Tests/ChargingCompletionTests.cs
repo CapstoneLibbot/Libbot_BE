@@ -57,11 +57,11 @@ public class ChargingCompletionTests
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
 
         var stepResult = await controller.UpdateExecutionState(job.Id,
-            new JobExecutionStateRequest("real", "STEP_COMPLETED", StepId: "1", StepRunId: "run-1"), default);
+            new JobExecutionStateRequest("STEP_COMPLETED", StepId: "1", StepRunId: "run-1"), default);
         Assert.IsType<AcceptedResult>(stepResult);
         Assert.Equal("Completed", step.Status);
         var completion = stateCallback
-            ? await controller.UpdateExecutionState(job.Id, new JobExecutionStateRequest("real", result), default)
+            ? await controller.UpdateExecutionState(job.Id, new JobExecutionStateRequest(result), default)
             : await controller.CompleteExecution(job.Id, new JobExecutionCompletionRequest(result), default);
         Assert.IsType<AcceptedResult>(completion);
         Assert.Equal(expected, job.Status);

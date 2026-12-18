@@ -101,21 +101,6 @@ public sealed class JobEventPersistenceTests
         Assert.Contains("COMPLETED", callback);
     }
 
-    [Fact]
-    public async Task SimulationEventsRemainUnpersisted()
-    {
-        await using var db = CreateDb();
-        var job = new Job("Simulation", null, Guid.NewGuid(), Guid.NewGuid());
-        job.SetExecutionParameters("sim", null);
-        var task = new JobTask(job.Id, Guid.NewGuid(), 1, "Simulation", "sim");
-        var step = new JobStep(task.JobId, Guid.NewGuid(), 1, "MOVE", "{\"id\":\"P1\"}");
-        db.Jobs.Add(job);
-        db.JobSteps.Add(step);
-        await db.SaveChangesAsync();
-        await new WorkflowDataRepository(db).AppendJobStepDataAsync(task.JobId, "PATROL_OBSERVATION", "{}", default);
-        Assert.Empty(await db.JobEvents.ToListAsync());
-    }
-
     private static LiBotDbContext CreateDb() => new(new DbContextOptionsBuilder<LiBotDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
 }

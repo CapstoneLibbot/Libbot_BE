@@ -5,7 +5,7 @@ namespace LiBot.Application.Interfaces;
 public interface IRobotCommandClient
 {
     Task<JsonDocument> SendAsync<TRequest>(
-        string execution_mode,
+        string runtimeId,
         TRequest request,
         CancellationToken cancellationToken = default,
         TimeSpan? responseTimeout = null);

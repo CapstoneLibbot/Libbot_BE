@@ -5,8 +5,6 @@ namespace LiBot.Application.Interfaces;
 
 public interface IWorkflowDataService
 {
-    Task<SimulationEndpointRecord?> GetSimulationEndpointAsync(CancellationToken cancellationToken);
-    Task<SimulationMapRecord?> GetMapAsync(Guid mapId, CancellationToken cancellationToken);
     Task<WorkflowJobRecord?> GetJobAsync(Guid jobId, CancellationToken cancellationToken);
     Task<PatrolMapRecord?> GetPatrolMapAsync(Guid mapId, CancellationToken cancellationToken);
     Task<IReadOnlyList<PatrolEndpointRecord>> GetPatrolEndpointsAsync(IReadOnlyCollection<Guid> endpointIds, CancellationToken cancellationToken);

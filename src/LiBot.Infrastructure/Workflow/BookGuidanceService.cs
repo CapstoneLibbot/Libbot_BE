@@ -14,12 +14,9 @@ public sealed class BookGuidanceService(
     IGuidanceWorkflowRepository workflowRepository,
     IRobotCommandClient robotCommands,
     BookGuidanceRuntimeRegistry runtimeRegistry,
-    IRobotTaskRepository robotTasks,
     IWorkflowDocumentService workflowDocuments,
     IJobDataService jobData) : IBookGuidanceService
 {
-    public Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken) =>
-        robotTasks.IsSimulationTaskAsync(jobId, cancellationToken);
 
     public async Task<BookSearchResponse> SearchAsync(
         string? query,
@@ -130,13 +127,11 @@ public sealed class BookGuidanceService(
         var job = new Job("Search & Guide to Book", $"Reader search: {(string.IsNullOrEmpty(queryText) ? "Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
-            ? "sim"
-            : request.ExecutionMode.Trim().ToLowerInvariant();
+        var runtimeId = RobotRuntimeIds.Default;
         RobotWorkflowDocument workflowDocument;
         try
         {
-            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, cancellationToken)
                 ?? throw new BookGuidanceWorkflowConfigurationException("The active book guidance workflow was not found.");
         }
         catch (InvalidWorkflowDefinitionException exception)
@@ -149,13 +144,12 @@ public sealed class BookGuidanceService(
         workflowDocument = GuidanceWireDocument.Prepare(workflowDocument,
             resolved.Endpoint.X, resolved.Endpoint.Y, resolved.Endpoint.Theta);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
-            loadedWorkflow.PrimaryTaskName, execution_mode);
+            loadedWorkflow.PrimaryTaskName);
         jobTask.Start();
         jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
             jobId = job.Id,
-            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
@@ -165,7 +159,6 @@ public sealed class BookGuidanceService(
             ["book_id"] = request.BookId?.ToString(),
             ["book_item_id"] = request.BookItemId?.ToString(),
             ["endpoint_id"] = request.EndpointId?.ToString(),
-            ["execution_mode"] = execution_mode,
             ["backend_base_url"] = backendBaseUrl,
             ["workflow_type"] = BookGuidanceWorkflow.Code
         };
@@ -178,7 +171,7 @@ public sealed class BookGuidanceService(
 
         try
         {
-            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -187,7 +180,6 @@ public sealed class BookGuidanceService(
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
                     jobId = job.Id,
-                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -196,7 +188,7 @@ public sealed class BookGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
+                runtimeRegistry.Register(job.Id.ToString(), runtimeId);
             }
 
             return new BookGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
@@ -207,7 +199,6 @@ public sealed class BookGuidanceService(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow

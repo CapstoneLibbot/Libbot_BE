@@ -12,10 +12,8 @@ public class Job
     public Guid WorkflowId { get; private set; }
     public int Priority { get; private set; }
     public string ScopeContext { get; private set; } = "{}";
-    public string ExecutionMode { get; private set; } = "real";
-    public void SetExecutionParameters(string execution_mode, string? scopeContext)
+    public void SetScopeContext(string? scopeContext)
     {
-        ExecutionMode = string.IsNullOrWhiteSpace(execution_mode) ? "real" : execution_mode.Trim().ToLowerInvariant();
         ScopeContext = string.IsNullOrWhiteSpace(scopeContext) ? "{}" : scopeContext;
     }
 

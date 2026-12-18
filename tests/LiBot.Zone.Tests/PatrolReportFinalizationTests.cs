@@ -26,9 +26,9 @@ public sealed class PatrolReportFinalizationTests
     public async Task RobotUnavailableAtPreflightMarksPatrolReportFailed()
     {
         var job = new Job("patrol", null, Guid.NewGuid(), Guid.NewGuid());
-        var task = new JobTask(job.Id, Guid.NewGuid(), 1, "patrol", "real");
+        var task = new JobTask(job.Id, Guid.NewGuid(), 1, "patrol");
         var config = JsonSerializer.SerializeToElement(new { sequence = "1", type = "END", @params = new { } });
-        var document = new RobotWorkflowDocument(1, job.WorkflowId, "patrol", SystemWorkflowCodes.LibraryPatrol, "real",
+        var document = new RobotWorkflowDocument(1, job.WorkflowId, "patrol", SystemWorkflowCodes.LibraryPatrol,
             [new RobotWorkflowTaskDocument(Guid.NewGuid(), 1, "patrol", null,
                 [new RobotWorkflowStepDocument(Guid.NewGuid(), 1, "END", config)])]);
         var data = new Mock<IJobDataService>();
@@ -46,7 +46,7 @@ public sealed class PatrolReportFinalizationTests
             runtime.Object, Mock.Of<IBookGuidanceRepository>(), Mock.Of<IFacilityGuidanceRepository>(),
             Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>(), workflowData: workflowData.Object)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
-        var response = await controller.Start(job.Id, new JobStartRequest(ExecutionMode: "real"), default);
+        var response = await controller.Start(job.Id, new JobStartRequest(), default);
         Assert.IsType<ConflictObjectResult>(response);
         Assert.Equal(new[] { PatrolReportStatus.Process, PatrolReportStatus.Fail }, reports);
     }
@@ -66,7 +66,7 @@ public sealed class PatrolReportFinalizationTests
         await using var db = new LiBotDbContext(options);
         var endpoints = new[] { Guid.NewGuid(), Guid.NewGuid() };
         var job = new Job("patrol", null, Guid.NewGuid(), Guid.NewGuid());
-        job.SetExecutionParameters("real", JsonSerializer.Serialize(new { target_endpoints = endpoints }));
+        job.SetScopeContext(JsonSerializer.Serialize(new { target_endpoints = endpoints }));
         var step = new JobStep(job.Id, Guid.NewGuid(), 1, "CAPTURE_IMAGE", "{}");
         var report = new PatrolReport(job.Id, PatrolReportStatus.Process, "{\"images\":[{\"object_key\":\"preserved\"}]}");
         db.Jobs.Add(job);
@@ -92,7 +92,7 @@ public sealed class PatrolReportFinalizationTests
         var options = new DbContextOptionsBuilder<LiBotDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         await using var db = new LiBotDbContext(options);
         var job = new Job("patrol", null, Guid.NewGuid(), Guid.NewGuid());
-        job.SetExecutionParameters("real", JsonSerializer.Serialize(new { target_endpoints = new[] { Guid.NewGuid() } }));
+        job.SetScopeContext(JsonSerializer.Serialize(new { target_endpoints = new[] { Guid.NewGuid() } }));
         var step = new JobStep(job.Id, Guid.NewGuid(), 1, "MOVE", "{}");
         var report = new PatrolReport(job.Id, PatrolReportStatus.Process, "{}");
         db.Jobs.Add(job); db.JobSteps.Add(step); db.PatrolReports.Add(report);
@@ -109,7 +109,7 @@ public sealed class PatrolReportFinalizationTests
         await using var db = new LiBotDbContext(options);
         var first = Guid.NewGuid();
         var job = new Job("patrol", null, Guid.NewGuid(), Guid.NewGuid());
-        job.SetExecutionParameters("real", JsonSerializer.Serialize(new { target_endpoints = new[] { new { endpoint_id = first }, new { endpoint_id = Guid.NewGuid() } } }));
+        job.SetScopeContext(JsonSerializer.Serialize(new { target_endpoints = new[] { new { endpoint_id = first }, new { endpoint_id = Guid.NewGuid() } } }));
         var step = new JobStep(job.Id, Guid.NewGuid(), 1, "CAPTURE_IMAGE", "{}");
         var report = new PatrolReport(job.Id, PatrolReportStatus.Process, "{}");
         db.Jobs.Add(job); db.JobSteps.Add(step); db.PatrolReports.Add(report);

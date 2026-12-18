@@ -14,12 +14,9 @@ public sealed class FacilityGuidanceService(
     IGuidanceWorkflowRepository workflowRepository,
     IRobotCommandClient robotCommands,
     FacilityGuidanceRuntimeRegistry runtimeRegistry,
-    IRobotTaskRepository robotTasks,
     IWorkflowDocumentService workflowDocuments,
     IJobDataService jobData) : IFacilityGuidanceService
 {
-    public Task<bool> IsSimulationTaskAsync(Guid jobId, CancellationToken cancellationToken) =>
-        robotTasks.IsSimulationTaskAsync(jobId, cancellationToken);
 
     public async Task<FacilitySearchResponse> SearchAsync(
         string? query,
@@ -120,13 +117,11 @@ public sealed class FacilityGuidanceService(
         var job = new Job("Search & Guide to Facility", $"Reader facility search: {(string.IsNullOrEmpty(queryText) ? "Facility Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var execution_mode = string.IsNullOrWhiteSpace(request.ExecutionMode)
-            ? "real"
-            : request.ExecutionMode.Trim().ToLowerInvariant();
+        var runtimeId = RobotRuntimeIds.Default;
         RobotWorkflowDocument workflowDocument;
         try
         {
-            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, execution_mode, cancellationToken)
+            workflowDocument = await workflowDocuments.BuildRobotDocumentAsync(loadedWorkflow.Id, cancellationToken)
                 ?? throw new FacilityGuidanceWorkflowConfigurationException("The active facility guidance workflow was not found.");
         }
         catch (InvalidWorkflowDefinitionException exception)
@@ -140,13 +135,12 @@ public sealed class FacilityGuidanceService(
             throw new FacilityGuidanceWorkflowConfigurationException("The selected facility has no valid navigation endpoint.");
         workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, endpoint.X, endpoint.Y, endpoint.Theta);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
-            loadedWorkflow.PrimaryTaskName, execution_mode);
+            loadedWorkflow.PrimaryTaskName);
         jobTask.Start();
         jobTask.MarkDispatched();
         jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
         {
             jobId = job.Id,
-            execution_mode,
             status = "ACCEPTED",
             updatedAt = DateTime.UtcNow
         }));
@@ -154,7 +148,6 @@ public sealed class FacilityGuidanceService(
         {
             ["query"] = queryText,
             ["facility_id"] = request.FacilityId?.ToString(),
-            ["execution_mode"] = execution_mode,
             ["backend_base_url"] = backendBaseUrl,
             ["workflow_type"] = FacilityGuidanceWorkflow.Code
         };
@@ -167,7 +160,7 @@ public sealed class FacilityGuidanceService(
 
         try
         {
-            using var response = await robotCommands.SendAsync(execution_mode, workflowRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -176,7 +169,6 @@ public sealed class FacilityGuidanceService(
                 jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
                 {
                     jobId = job.Id,
-                    execution_mode,
                     status = "FAILED",
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
@@ -185,7 +177,7 @@ public sealed class FacilityGuidanceService(
             }
             else
             {
-                runtimeRegistry.Register(job.Id.ToString(), execution_mode);
+                runtimeRegistry.Register(job.Id.ToString(), runtimeId);
             }
 
             return new FacilityGuidanceStartResult(job.Id, loadedWorkflow, body, isAccepted);
@@ -196,7 +188,6 @@ public sealed class FacilityGuidanceService(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(new
             {
                 jobId = job.Id,
-                execution_mode,
                 status = "FAILED",
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow

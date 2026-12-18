@@ -55,9 +55,6 @@ public sealed class BookGuidanceController(
     public async Task<ActionResult<FeedbackResponse>> SaveFeedback(FeedbackRequest request, CancellationToken cancellationToken)
     {
         if (request.Rating is < 1 or > 5) return BadRequest("Rating must be between 1 and 5.");
-        var isSimulationTask = await service.IsSimulationTaskAsync(request.JobId, cancellationToken);
-        if (isSimulationTask)
-            return Ok(new FeedbackResponse(Guid.Empty, request.JobId, request.Rating));
         var feedback = await service.SaveFeedbackAsync(request, cancellationToken);
         if (feedback is null)
             return NotFound("Task was not found.");
@@ -120,15 +117,10 @@ public sealed class BookGuidanceController(
     }
 
     /// <summary>Bắt đầu nhiệm vụ robot tìm và hướng dẫn đến bản sách đã chọn.</summary>
-    /// <remarks>Luồng Gazebo được khởi chạy từ job Run để trạng thái mô phỏng không ghi vào database.</remarks>
     [HttpPost("start")]
     [AllowAnonymous]
     public async Task<IActionResult> Start(StartBookGuidanceRequest request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.ExecutionMode))
-            return BadRequest("execution_mode is required.");
-        if (string.Equals(request.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
-            return Conflict(new { code = GuidanceErrorCodes.SimUseRunButton, message = "Start Gazebo runs from the job Run button so execution state stays transient." });
 
         Guid targetEndpointId;
         Guid targetMapId;
@@ -170,11 +162,12 @@ public sealed class BookGuidanceController(
             return BadRequest("Either (bookId, bookItemId) or endpointId is required.");
         }
 
-        var runtimeError = runtimes.ValidateGuidanceStart(request.ExecutionMode, request.ArmLeaseId);
+        var runtimeId = RobotRuntimeIds.Default;
+        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, request.ArmLeaseId);
         if (runtimeError is not null)
             return Conflict(new { code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError), message = runtimeError });
-        var runtime = runtimes.Get(request.ExecutionMode);
-        if (runtime is null) return BadRequest("The selected robot runtime was not found.");
+        var runtime = runtimes.Get(runtimeId);
+        if (runtime is null) return BadRequest("The robot runtime was not found.");
         if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
             return Conflict(new { code = GuidanceErrorCodes.NoActiveMap, message = "The robot has no active map. Start navigation on the map containing this destination first." });
         if (activeMapId != targetMapId)
@@ -186,7 +179,7 @@ public sealed class BookGuidanceController(
         if (robotId == Guid.Empty)
         {
             robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, request.ExecutionMode, runtime.DisplayName, cancellationToken);
+                activeMapId, runtime.DisplayName, cancellationToken);
         }
         else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
         {
@@ -218,7 +211,6 @@ public sealed class BookGuidanceController(
                 jobId = result.JobId,
 
                 workflowId = result.Workflow.Id,
-                execution_mode = request.ExecutionMode,
                 robot = result.Robot
             });
         }

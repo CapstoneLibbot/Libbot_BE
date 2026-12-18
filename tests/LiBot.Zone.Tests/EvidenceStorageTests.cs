@@ -34,7 +34,7 @@ public sealed class EvidenceStorageTests
         var job = fixture.Job;
         var id = Guid.NewGuid();
         var observed = DateTimeOffset.Parse("2026-12-03T17:00:00Z");
-        var request = new PatrolEvidenceRequest { JobId = job, EvidenceId = id, ExecutionMode = "real",
+        var request = new PatrolEvidenceRequest { JobId = job, EvidenceId = id,
             EvidenceType = "OBSERVATION", PathId = "p", Category = "OBSTACLE", ObservedAtUtc = observed,
             ImageBase64 = Convert.ToBase64String([0xff, 0xd8, 0xff, 0x00]), NotifyLibrarian = false };
         Assert.IsType<OkObjectResult>(await fixture.Controller.RecordPatrolEvidence(request, default));
@@ -63,15 +63,15 @@ public sealed class EvidenceStorageTests
         var fixture = new Fixture();
         var id = Guid.NewGuid();
         var observed = DateTimeOffset.Parse("2026-12-03T17:00:00Z");
-        var request = new PatrolEvidenceUploadUrlRequest { JobId = fixture.Job, EvidenceId = id, ExecutionMode = "real", ObservedAtUtc = observed };
+        var request = new PatrolEvidenceUploadUrlRequest { JobId = fixture.Job, EvidenceId = id, ObservedAtUtc = observed };
         var result = Assert.IsType<OkObjectResult>(await fixture.Controller.CreatePatrolEvidenceUploadUrl(request, default));
         Assert.Equal(EvidenceObjectKey.ForDate(fixture.Job, id, observed), Property(result.Value!, "objectKey"));
-        request = new PatrolEvidenceUploadUrlRequest { JobId = fixture.Job, EvidenceId = id, ExecutionMode = "real" };
+        request = new PatrolEvidenceUploadUrlRequest { JobId = fixture.Job, EvidenceId = id };
         result = Assert.IsType<OkObjectResult>(await fixture.Controller.CreatePatrolEvidenceUploadUrl(request, default));
         Assert.Equal(EvidenceObjectKey.LegacyPatrol(fixture.Job, id), Property(result.Value!, "objectKey"));
         var legacyKey = EvidenceObjectKey.LegacyPatrol(fixture.Job, id);
         fixture.Storage.Uploaded.Add(legacyKey);
-        var record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = id, ExecutionMode = "real",
+        var record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = id,
             EvidenceType = "OBSERVATION", PathId = "p", Category = "OBSTACLE", ObservedAtUtc = observed,
             ObjectKey = legacyKey, NotifyLibrarian = false };
         Assert.IsType<OkObjectResult>(await fixture.Controller.RecordPatrolEvidence(record, default));
@@ -80,14 +80,14 @@ public sealed class EvidenceStorageTests
         var datedId = Guid.NewGuid();
         var datedKey = EvidenceObjectKey.ForDate(fixture.Job, datedId, observed);
         fixture.Storage.Uploaded.Add(datedKey);
-        record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = datedId, ExecutionMode = "real",
+        record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = datedId,
             EvidenceType = "OBSERVATION", PathId = "p", Category = "OBSTACLE", ObservedAtUtc = observed,
             ObjectKey = datedKey, NotifyLibrarian = false };
         Assert.IsType<OkObjectResult>(await fixture.Controller.RecordPatrolEvidence(record, default));
         Assert.IsType<OkObjectResult>(await fixture.Controller.GetPatrolEvidenceDownloadUrl(datedId, fixture.Job, default));
 
         var otherId = Guid.NewGuid();
-        record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = otherId, ExecutionMode = "real",
+        record = new PatrolEvidenceRequest { JobId = fixture.Job, EvidenceId = otherId,
             EvidenceType = "OBSERVATION", PathId = "p", Category = "OBSTACLE", ObservedAtUtc = observed,
             ObjectKey = "evidence/2026-12-04/unrelated.jpg", NotifyLibrarian = false };
         Assert.IsType<BadRequestObjectResult>(await fixture.Controller.RecordPatrolEvidence(record, default));
@@ -100,7 +100,7 @@ public sealed class EvidenceStorageTests
         var id = Guid.NewGuid();
         var time = DateTimeOffset.Parse("2026-12-03T17:00:00Z");
         var image = Convert.ToBase64String([0xff, 0xd8, 0xff, 0x00]);
-        var request = new InventoryEvidenceRequest(fixture.Job, "real", fixture.Shelf, "A", id, 0.8, 30, time, image);
+        var request = new InventoryEvidenceRequest(fixture.Job, fixture.Shelf, "A", id, 0.8, 30, time, image);
         fixture.Storage.Fail = true;
         Assert.Equal(503, Assert.IsType<ObjectResult>(await fixture.Controller.RecordInventoryEvidence(request, default)).StatusCode);
         Assert.Empty(fixture.Events);
@@ -129,7 +129,7 @@ public sealed class EvidenceStorageTests
     {
         var fixture = new Fixture { FailAppend = true };
         var id = Guid.NewGuid();
-        var request = new InventoryEvidenceRequest(fixture.Job, "real", fixture.Shelf, "A", id, 0.8, 30,
+        var request = new InventoryEvidenceRequest(fixture.Job, fixture.Shelf, "A", id, 0.8, 30,
             DateTimeOffset.Parse("2026-12-03T17:00:00Z"), Convert.ToBase64String([0xff, 0xd8, 0xff]));
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Controller.RecordInventoryEvidence(request, default));
         Assert.Empty(fixture.Events);
@@ -156,7 +156,7 @@ public sealed class EvidenceStorageTests
         {
             var data = Proxy<IWorkflowDataService>.Make((name, args) => name switch
             {
-                "GetJobAsync" => Task.FromResult<WorkflowJobRecord?>((Guid)args[0]! == Job ? new("real", null) : null),
+                "GetJobAsync" => Task.FromResult<WorkflowJobRecord?>((Guid)args[0]! == Job ? new(null) : null),
                 "GetJobEventDataAsync" => Task.FromResult<IReadOnlyList<string?>>(Events.Where(e => e.Job == (Guid)args[0]! && e.Type == (string)args[1]!).Select(e => e.Data).ToArray()),
                 "AppendJobStepDataAsync" => Append((Guid)args[0]!, (string)args[1]!, (string?)args[2]),
                 "SavePatrolReportAsync" => SavePatrolReport((PatrolReportWriteData)args[1]!),
