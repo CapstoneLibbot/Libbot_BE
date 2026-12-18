@@ -422,7 +422,7 @@ public sealed class PatrolActionsController(
         var reportData = JsonSerializer.Serialize(new { images, observations });
 
         var reportId = await dataService.SavePatrolReportAsync(request.JobId,
-            new PatrolReportWriteData(reportStatus, reportData), cancellationToken);
+            new PatrolReportWriteData(status, reportData), cancellationToken);
         var result = new { report_id = reportId, status = reportStatus, images, observations };
         await PublishReportNotificationAsync(new PatrolCompletedNotification(
             request.JobId, reportId, "PATROL", observationData.Length,

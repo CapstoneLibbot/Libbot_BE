@@ -36,7 +36,7 @@ public sealed class RobotTelemetryController(
 
     /// <summary>Xin lease điều khiển runtime khi robot đang kết nối và telemetry còn mới.</summary>
     [HttpPost("{execution_mode}/arm")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public ActionResult<ArmRuntimeResponse> Arm(string execution_mode)
     {
         var lease = runtimes.Arm(execution_mode);
@@ -47,7 +47,7 @@ public sealed class RobotTelemetryController(
 
     /// <summary>Nhả lease điều khiển runtime.</summary>
     [HttpDelete("{execution_mode}/arm")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public IActionResult Disarm(string execution_mode) => runtimes.Disarm(execution_mode) ? NoContent() : NotFound();
 
     /// <summary>Nhận telemetry định kỳ do Pi hoặc runtime gửi lên.</summary>

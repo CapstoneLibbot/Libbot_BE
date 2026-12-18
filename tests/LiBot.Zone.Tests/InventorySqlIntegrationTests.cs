@@ -44,13 +44,17 @@ public sealed class InventorySqlIntegrationTests
         var book = new Book("ISBN-" + suffix, "Test", "Author");
         var first = new BookItem(book.Id, "A-" + suffix, a1.Id, a1.Id);
         var second = new BookItem(book.Id, "B-" + suffix, b1.Id, b1.Id);
-        var robot = new Robot("Robot " + suffix, "SERIAL-" + suffix, map.Id);
+        var model = new LiBot.Domain.Robot.RobotModel(
+            "LIBBOT-M1-" + suffix,
+            LiBot.Domain.Robot.RobotModel.DefaultCapabilitiesJson,
+            LiBot.Domain.Robot.RobotModel.DefaultParamsJson);
+        var robot = new Robot(model.Id, "Robot " + suffix, "SERIAL-" + suffix);
         var workflow = new WorkflowDefinition("Inventory " + suffix, null);
         workflow.SetCode("BOOKSHELF_INVENTORY"); workflow.SetActive(true);
         var selector = new WorkflowStep(workflow.Id, "Select", "PROCESS_DATA", "{}", 1);
         db.Floors.Add(floor); db.Maps.Add(map); db.Aisles.Add(aisle); db.Endpoints.AddRange(pointA, pointB);
         db.Shelves.AddRange(shelfA, shelfB); db.ShelfLevels.AddRange(a1, a2, b1, b2);
-        db.Books.Add(book); db.BookItems.AddRange(first, second); db.Robots.Add(robot);
+        db.Books.Add(book); db.BookItems.AddRange(first, second); db.RobotModels.Add(model); db.Robots.Add(robot);
         db.Workflows.Add(workflow); db.TaskSteps.Add(selector);
         await db.SaveChangesAsync();
 

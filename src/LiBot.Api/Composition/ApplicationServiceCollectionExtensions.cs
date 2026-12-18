@@ -42,6 +42,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IWorkflowManagementService, WorkflowManagementService>();
         services.AddScoped<IWorkflowDocumentService, WorkflowDocumentService>();
         services.AddScoped<IScheduleService, ScheduleService>();
+        services.AddScoped<IRobotModelService, RobotModelService>();
+        services.AddScoped<IRobotManagementService, RobotManagementService>();
 
         services.AddScoped<ILibraryResourceService<Aisle, AisleDto>, LibraryResourceService<Aisle, AisleDto>>();
         services.AddScoped<ILibraryResourceService<BookCategory, BookCategoryResourceDto>, LibraryResourceService<BookCategory, BookCategoryResourceDto>>();

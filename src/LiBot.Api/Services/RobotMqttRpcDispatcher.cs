@@ -25,7 +25,8 @@ public sealed class RobotMqttRpcDispatcher(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        if (!string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
+        var isGuidRobot = Guid.TryParse(runtimeId, out var robotGuid);
+        if (!isGuidRobot && !string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
             return new RobotMqttRpcResult(403, null, "Unknown robot runtime.");
 
         if (operation == "media.upload-token")
@@ -45,7 +46,7 @@ public sealed class RobotMqttRpcDispatcher(
         if (hasBody)
             request.Content = new StringContent(payload.GetRawText(), Encoding.UTF8, "application/json");
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
-            "Bearer", CreateInternalToken(runtimeId, AuthRoles.Admin, TimeSpan.FromMinutes(1)));
+            "Bearer", CreateInternalToken(runtimeId, AuthRoles.Robot, TimeSpan.FromMinutes(1)));
 
         using var response = await httpClientFactory.CreateClient("RobotMqttRpc")
             .SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken);
@@ -75,14 +76,17 @@ public sealed class RobotMqttRpcDispatcher(
         var config = jwtOptions.Value;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(config.Key));
         var now = DateTime.UtcNow;
+        var subject = Guid.TryParse(execution_mode, out var parsedId)
+            ? $"robot:{parsedId:D}"
+            : $"mqtt:{execution_mode}";
         var token = new JwtSecurityToken(
             issuer: config.Issuer,
             audience: config.Audience,
             claims:
             [
-                new Claim(JwtRegisteredClaimNames.Sub, $"mqtt:{execution_mode}"),
-                new Claim(ClaimTypes.NameIdentifier, $"mqtt:{execution_mode}"),
-                new Claim(ClaimTypes.Name, $"mqtt:{execution_mode}"),
+                new Claim(JwtRegisteredClaimNames.Sub, subject),
+                new Claim(ClaimTypes.NameIdentifier, subject),
+                new Claim(ClaimTypes.Name, subject),
                 new Claim(ClaimTypes.Role, role)
             ],
             notBefore: now,

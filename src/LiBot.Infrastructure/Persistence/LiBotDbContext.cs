@@ -8,8 +8,9 @@ using LiBot.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using RobotEntity = LiBot.Domain.Robot.Robot;
+using RobotModel = LiBot.Domain.Robot.RobotModel;
+using RobotCredential = LiBot.Domain.Robot.RobotCredential;
 using RobotLog = LiBot.Domain.Robot.RobotLog;
-using ConfigBatteryRobot = LiBot.Domain.Robot.ConfigBatteryRobot;
 
 namespace LiBot.Infrastructure.Persistence;
 
@@ -19,7 +20,9 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<RobotModel> RobotModels => Set<RobotModel>();
     public DbSet<RobotEntity> Robots => Set<RobotEntity>();
+    public DbSet<RobotCredential> RobotCredentials => Set<RobotCredential>();
     public DbSet<RobotLog> RobotLogs => Set<RobotLog>();
     public DbSet<BookCategory> BookCategories => Set<BookCategory>();
     public DbSet<Book> Books => Set<Book>();
@@ -45,7 +48,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<BookIssue> BookIssues => Set<BookIssue>();
     public DbSet<BookIssueDetail> BookIssueDetails => Set<BookIssueDetail>();
     public DbSet<InventoryReportDetail> InventoryReportDetails => Set<InventoryReportDetail>();
-    public DbSet<ConfigBatteryRobot> BatteryRobotConfigs => Set<ConfigBatteryRobot>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -86,12 +88,37 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.HasOne<User>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.NoAction);
         });
 
+        modelBuilder.Entity<RobotModel>(entity =>
+        {
+            entity.ToTable("ROBOT_MODEL");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Code).HasMaxLength(100).IsRequired();
+            entity.HasIndex(x => x.Code).IsUnique();
+            entity.Property(x => x.Capabilities).IsRequired();
+            entity.Property(x => x.DefaultParams).IsRequired();
+            entity.Property(x => x.IsActive).HasDefaultValue(true);
+        });
         modelBuilder.Entity<RobotEntity>(entity =>
         {
             entity.ToTable("ROBOT");
             entity.HasKey(x => x.Id);
-            entity.Property(x => x.SerialNumber).HasMaxLength(450);
-            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.NoAction);
+            entity.Property(x => x.SerialNumber).HasMaxLength(450).IsRequired();
+            entity.HasIndex(x => x.SerialNumber).IsUnique();
+            entity.Property(x => x.ProvisioningState).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.LocalizationState).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.ConnectionState).HasMaxLength(16).IsRequired();
+            entity.HasOne<RobotModel>().WithMany().HasForeignKey(x => x.ModelId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.DesiredActiveMapId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.ReportedActiveMapId).OnDelete(DeleteBehavior.NoAction);
+        });
+        modelBuilder.Entity<RobotCredential>(entity =>
+        {
+            entity.ToTable("ROBOT_CREDENTIAL");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Type).HasMaxLength(50).IsRequired();
+            entity.Property(x => x.SecretHash).HasMaxLength(255).IsRequired();
+            entity.HasIndex(x => x.RobotId);
+            entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<RobotLog>(entity =>
         {
@@ -185,13 +212,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.HasOne<EndpointGroup>().WithMany().HasForeignKey(x => x.EndpointGroupId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.EndpointId).OnDelete(DeleteBehavior.NoAction);
         });
-        modelBuilder.Entity<ConfigBatteryRobot>(entity =>
-        {
-            entity.ToTable("CONFIG_BATTERY_ROBOT");
-            entity.HasKey(x => x.Id);
-            entity.HasOne<User>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.NoAction);
-            entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.NoAction);
-        });
+        // CONFIG_BATTERY_ROBOT removed in P2; battery_low_pct moved to ROBOT_MODEL.default_params / ROBOT.param_overrides.
 
         modelBuilder.Entity<Job>(entity =>
         {
@@ -245,6 +266,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Ignore(x => x.IsActive);
             entity.Property(x => x.Type).HasMaxLength(50);
             entity.Property(x => x.Code).HasMaxLength(100);
+            entity.HasIndex(x => x.Code).IsUnique().HasFilter("[code] IS NOT NULL");
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
         });
         modelBuilder.Entity<WorkflowStep>(entity =>
@@ -287,7 +309,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         // Keep the EF schema limited to the columns defined in the SQL ERD.
         IgnoreAuditColumns<BookCategory, Book, BookItem, Aisle, Floor, Shelf, ShelfLevel, Endpoint,
             EndpointGroup, EndpointGroupMember, Feedback, RobotLog, JobStep, BookIssue, BookIssueDetail,
-            InventoryReportDetail, ConfigBatteryRobot>(modelBuilder);
+            InventoryReportDetail>(modelBuilder);
         IgnoreUpdatedAt<AuditLog, Notification, Zone, WorkflowStep, WorkflowStep, InventoryReport, PatrolReport>(modelBuilder);
         IgnoreAuditColumns<RobotLog>(modelBuilder);
         modelBuilder.Entity<JobEvent>().Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
@@ -371,17 +393,17 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         return result.ToString();
     }
 
-    private static void IgnoreAuditColumns<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16, T17>(ModelBuilder modelBuilder)
+    private static void IgnoreAuditColumns<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16>(ModelBuilder modelBuilder)
         where T1 : Entity where T2 : Entity where T3 : Entity where T4 : Entity where T5 : Entity where T6 : Entity
         where T7 : Entity where T8 : Entity where T9 : Entity where T10 : Entity where T11 : Entity where T12 : Entity
-        where T13 : Entity where T14 : Entity where T15 : Entity where T16 : Entity where T17 : Entity
+        where T13 : Entity where T14 : Entity where T15 : Entity where T16 : Entity
     {
         IgnoreAuditColumns<T1>(modelBuilder); IgnoreAuditColumns<T2>(modelBuilder); IgnoreAuditColumns<T3>(modelBuilder);
         IgnoreAuditColumns<T4>(modelBuilder); IgnoreAuditColumns<T5>(modelBuilder); IgnoreAuditColumns<T6>(modelBuilder);
         IgnoreAuditColumns<T7>(modelBuilder); IgnoreAuditColumns<T8>(modelBuilder); IgnoreAuditColumns<T9>(modelBuilder);
         IgnoreAuditColumns<T10>(modelBuilder); IgnoreAuditColumns<T11>(modelBuilder); IgnoreAuditColumns<T12>(modelBuilder);
         IgnoreAuditColumns<T13>(modelBuilder); IgnoreAuditColumns<T14>(modelBuilder); IgnoreAuditColumns<T15>(modelBuilder);
-        IgnoreAuditColumns<T16>(modelBuilder); IgnoreAuditColumns<T17>(modelBuilder);
+        IgnoreAuditColumns<T16>(modelBuilder);
     }
 
     private static void IgnoreAuditColumns<T>(ModelBuilder modelBuilder) where T : Entity

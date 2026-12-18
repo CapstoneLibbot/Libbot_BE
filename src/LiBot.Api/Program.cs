@@ -211,6 +211,9 @@ builder.Services.AddSwaggerGen(options =>
 });
 builder.Services.AddLiBotApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<RobotSessionRegistry>();
+builder.Services.AddSingleton<IRobotSessionRegistry>(provider => provider.GetRequiredService<RobotSessionRegistry>());
+builder.Services.AddHostedService(provider => provider.GetRequiredService<RobotSessionRegistry>());
 builder.Services.AddSingleton<LowBatteryChargingCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<LowBatteryChargingCoordinator>());
 builder.Services.AddSingleton<PendingJobDispatcher>();

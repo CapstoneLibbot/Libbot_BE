@@ -317,7 +317,7 @@ public sealed class JobTimeoutMonitor(
         };
         await jobData.SetJobTaskStatusesAsync(job.Id, taskStatus, cancellationToken);
         if (status == "COMPLETED" && !keepChargingRunning)
-            pendingJobs?.RequestDispatch(job.RobotId, task.ExecutionMode, string.Empty);
+            pendingJobs?.RequestDispatch(job.RobotId, "real", string.Empty);
 
         logger.LogInformation("Finalized job {JobId} as {Status} after execution recovery.", job.Id, status);
     }

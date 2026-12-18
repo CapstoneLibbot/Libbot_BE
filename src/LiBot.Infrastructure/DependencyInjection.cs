@@ -52,6 +52,8 @@ public static class DependencyInjection
         services.AddScoped<IInventoryWorkflowRepository, InventoryWorkflowRepository>();
         services.AddScoped<IInventoryWorkflowService, InventoryWorkflowService>();
         services.AddScoped<IWorkflowRepository, WorkflowRepository>();
+        services.AddScoped<IRobotModelRepository, RobotModelRepository>();
+        services.AddScoped<IRobotManagementRepository, RobotManagementRepository>();
         services.AddOptions<RobotMqttOptions>()
             .Bind(configuration.GetSection(RobotMqttOptions.SectionName))
             .Validate(options => !string.IsNullOrWhiteSpace(options.Host)

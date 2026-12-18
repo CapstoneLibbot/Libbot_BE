@@ -24,29 +24,34 @@ services:
       start_period: 20s
 
   mqtt-broker:
-    build:
-      context: ../mqtt
-      dockerfile: Dockerfile
-    image: libot-mqtt:latest
-    container_name: libot-mqtt
+    image: emqx/emqx:5.8
+    container_name: libot-emqx
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      EMQX_NODE_NAME: emqx@emqx.local
+      EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USER:-admin}
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:-public}
     networks:
       libot-network:
         aliases:
           - mqtt-broker
+          - emqx
     ports:
+      - "1883:1883"
       - "8883:8883"
+      - "18083:18083"
     volumes:
-      - ../mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ../.mqtt/certs:/mosquitto/certs
-      - ../.mqtt/data:/mosquitto/data
+      - ./emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ../.mqtt/certs:/opt/emqx/certs:ro
+      - emqx_data:/opt/emqx/data
     healthcheck:
-      test: ["CMD-SHELL", "test -f /mosquitto/certs/ca.crt && nc -z 127.0.0.1 8883"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
       retries: 10
+      start_period: 15s
 
   libbot-api:
     build:
@@ -138,3 +143,4 @@ networks:
 
 volumes:
   sqlserver_data:
+  emqx_data:

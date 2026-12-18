@@ -18,13 +18,38 @@ public static class LiBotDatabaseInitializer
         var db = scope.ServiceProvider.GetRequiredService<LiBotDbContext>();
 
         await db.Database.MigrateAsync(cancellationToken);
+        await EnsureDefaultRobotModelAsync(db, cancellationToken);
         await SeedLibraryReferenceDataAsync(db, cancellationToken);
+    }
+
+    private static async Task EnsureDefaultRobotModelAsync(
+        LiBotDbContext db,
+        CancellationToken cancellationToken)
+    {
+        if (await db.RobotModels.AnyAsync(cancellationToken))
+            return;
+
+        db.RobotModels.Add(new LiBot.Domain.Robot.RobotModel(
+            LiBot.Domain.Robot.RobotModel.DefaultModelCode,
+            LiBot.Domain.Robot.RobotModel.DefaultCapabilitiesJson,
+            LiBot.Domain.Robot.RobotModel.DefaultParamsJson,
+            isActive: true,
+            id: LiBot.Domain.Robot.RobotModel.DefaultModelId));
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     private static async Task SeedLibraryReferenceDataAsync(
         LiBotDbContext db,
         CancellationToken cancellationToken)
     {
+        // Guard against re-seeding sample fixtures when the database already contains library data.
+        if (await db.Floors.AnyAsync(cancellationToken)
+            || await db.Maps.AnyAsync(cancellationToken)
+            || await db.Books.AnyAsync(cancellationToken))
+        {
+            return;
+        }
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var floor = await db.Floors.FirstOrDefaultAsync(

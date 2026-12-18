@@ -33,4 +33,28 @@ public sealed class RobotCommandClient(
                 exception);
         }
     }
+
+    public async Task PublishCommandAsync<TPayload>(
+        Guid robotId,
+        string commandType,
+        TPayload payload,
+        int ttlSeconds = 30,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await mqttClient.PublishCommandAsync(robotId, commandType, payload, ttlSeconds, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            throw new RobotCommandException(
+                RobotCommandFailure.NetworkError,
+                $"Unable to publish MQTT command '{commandType}' to robot '{robotId}'.",
+                exception);
+        }
+    }
 }

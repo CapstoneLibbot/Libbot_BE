@@ -41,7 +41,9 @@ public sealed class LowBatteryChargingCoordinator(
         string execution_mode,
         RobotTelemetryRequest telemetry)
     {
-        if (!string.Equals(execution_mode, "real", StringComparison.OrdinalIgnoreCase)
+        var isRobotGuid = Guid.TryParse(execution_mode, out _);
+        if ((!isRobotGuid && !string.Equals(execution_mode, "real", StringComparison.OrdinalIgnoreCase))
+            || telemetry.IsCharging
             || telemetry.Battery is not double battery
             || !double.IsFinite(battery)
             || battery is < 0 or > 100)
@@ -76,17 +78,19 @@ public sealed class LowBatteryChargingCoordinator(
         CancellationToken cancellationToken)
     {
         var battery = telemetry.Battery!.Value;
-        var episode = _episodes.GetOrAdd("real", _ => new RuntimeEpisode());
+        var episodeKey = execution_mode;
+        var episode = _episodes.GetOrAdd(episodeKey, _ => new RuntimeEpisode());
         await episode.Gate.WaitAsync(cancellationToken);
         try
         {
-            var runtime = runtimes.Get("real");
+            var isRobotGuid = Guid.TryParse(execution_mode, out var parsedRobotId);
+            var runtime = isRobotGuid ? null : runtimes.Get("real");
             if (runtime?.Telemetry?.Battery is double latestBattery
                 && double.IsFinite(latestBattery)
                 && latestBattery is >= 0 and <= 100)
                 battery = latestBattery;
 
-            var activeMapText = runtime?.Telemetry?.ActiveMapId;
+            var activeMapText = isRobotGuid ? telemetry.ActiveMapId : runtime?.Telemetry?.ActiveMapId;
             if (!Guid.TryParse(activeMapText, out var mapId))
             {
                 await NotifyBlockedAsync(episode, battery, "Robot telemetry does not identify its active map.", cancellationToken);
@@ -97,7 +101,7 @@ public sealed class LowBatteryChargingCoordinator(
             var db = scope.ServiceProvider.GetRequiredService<LiBotDbContext>();
             var workflows = scope.ServiceProvider.GetRequiredService<IWorkflowManagementService>();
             var jobData = scope.ServiceProvider.GetRequiredService<IJobDataRepository>();
-            var robotId = await jobData.GetRobotIdByMapAsync(mapId, cancellationToken);
+            var robotId = isRobotGuid ? (Guid?)parsedRobotId : await jobData.GetRobotIdByMapAsync(mapId, cancellationToken);
             if (robotId is null)
             {
                 await NotifyBlockedAsync(episode, battery,
@@ -106,34 +110,59 @@ public sealed class LowBatteryChargingCoordinator(
                 return;
             }
 
-            var batteryThreshold = await db.BatteryRobotConfigs.AsNoTracking()
-                .Where(item => item.RobotId == robotId.Value && item.IsActive)
-                .OrderByDescending(item => item.Id)
-                .Select(item => (double?)item.BatteryThreshold)
-                .FirstOrDefaultAsync(cancellationToken);
-            if (batteryThreshold is null)
+            var robotConfig = await (
+                from r in db.Robots.AsNoTracking()
+                join m in db.RobotModels.AsNoTracking() on r.ModelId equals m.Id
+                where r.Id == robotId.Value
+                select new { m.Capabilities, m.DefaultParams, r.ParamOverrides }
+            ).FirstOrDefaultAsync(cancellationToken);
+
+            if (robotConfig is null)
             {
-                // A disabled or missing configuration must not leave a prior low-battery episode armed.
                 episode.Triggered = false;
                 episode.NextAttemptAt = DateTimeOffset.MinValue;
                 episode.LastAlertReason = null;
                 return;
             }
-            if (battery > batteryThreshold.Value)
+
+            var capabilities = LiBot.Domain.Robot.RobotModel.ParseCapabilities(robotConfig.Capabilities);
+            var effectiveParams = LiBot.Domain.Robot.RobotModel.MergeParams(robotConfig.DefaultParams, robotConfig.ParamOverrides);
+            var batteryThreshold = (double)effectiveParams.BatteryLowPct;
+
+            // Hysteresis +5%: prevent rapid re-triggering around threshold.
+            if (battery > batteryThreshold + 5.0)
             {
                 episode.Triggered = false;
                 episode.NextAttemptAt = DateTimeOffset.MinValue;
                 episode.LastAlertReason = null;
+                return;
+            }
+            if (battery > batteryThreshold)
+            {
                 return;
             }
             if (episode.Triggered)
                 return;
 
+            if (!capabilities.HasAutoDock)
+            {
+                await NotifyBlockedAsync(episode, battery,
+                    "Low battery detected, but this robot model does not support auto-docking (has_auto_dock=false).",
+                    cancellationToken);
+                return;
+            }
+
             var now = DateTimeOffset.UtcNow;
             if (now < episode.NextAttemptAt)
                 return;
 
-            var preconditionError = GetRuntimePreconditionError(runtime);
+            var preconditionError = isRobotGuid
+                ? (!string.Equals(telemetry.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase)
+                    ? "Robot must be localized before automatic charging can start."
+                    : !telemetry.NavigationReady
+                        ? "Nav2 is not ready for automatic charging."
+                        : null)
+                : GetRuntimePreconditionError(runtime);
             if (preconditionError is not null)
             {
                 await NotifyBlockedAsync(episode, battery, preconditionError, cancellationToken);
@@ -203,18 +232,42 @@ public sealed class LowBatteryChargingCoordinator(
 
             var chargers = await db.Endpoints.AsNoTracking()
                 .Where(item => item.MapId == mapId && item.IsActive && item.EndpointType == "CHARGER")
+                .OrderBy(item => item.Name)
                 .Select(item => new { item.Id, item.Name, item.PositionX, item.PositionY, item.Theta })
-                .Take(2)
+                .Take(1)
                 .ToListAsync(cancellationToken);
-            if (chargers.Count != 1)
+            if (chargers.Count == 0)
             {
-                var reason = chargers.Count == 0
-                    ? "The active map has no active CHARGER endpoint. Add one before automatic charging can move the robot."
-                    : "The active map has multiple CHARGER endpoints. Keep exactly one active charger endpoint for automatic charging.";
-                await NotifyBlockedAsync(episode, battery, reason, cancellationToken);
+                await NotifyBlockedAsync(episode, battery,
+                    "The active map has no active CHARGER endpoint. Add one before automatic charging can move the robot.",
+                    cancellationToken);
                 return;
             }
             var charger = chargers[0];
+
+            // Preempt any non-charging running job on this robot before starting auto-charge.
+            var runningNonChargingJobs = await db.Jobs
+                .Where(j => j.RobotId == robotId.Value && j.Status == "Running"
+                    && (chargingWorkflowId == null || j.WorkflowId != chargingWorkflowId.Value))
+                .ToListAsync(cancellationToken);
+            foreach (var running in runningNonChargingJobs)
+            {
+                running.Cancel();
+                try
+                {
+                    await robotCommands.SendAsync(execution_mode, new
+                    {
+                        command = "cancel_workflow",
+                        job_id = running.Id
+                    }, cancellationToken, TimeSpan.FromSeconds(5));
+                }
+                catch (Exception cancelEx)
+                {
+                    logger.LogWarning(cancelEx, "Could not cancel running job {JobId} before auto-charge.", running.Id);
+                }
+            }
+            if (runningNonChargingJobs.Count > 0)
+                await db.SaveChangesAsync(cancellationToken);
 
             var workflow = chargingWorkflowId is Guid workflowId
                 ? await workflows.GetByIdAsync(workflowId, cancellationToken)
@@ -237,10 +290,10 @@ public sealed class LowBatteryChargingCoordinator(
             JsonElement preflight;
             try
             {
-                using var response = await robotCommands.SendAsync("real", new
+                using var response = await robotCommands.SendAsync(execution_mode, new
                 {
                     command = "preflight_workflow",
-                    execution_mode = "real",
+                    execution_mode = execution_mode,
                     require_hardware = false,
                     allow_active_workflow = true
                 }, cancellationToken);
@@ -279,13 +332,16 @@ public sealed class LowBatteryChargingCoordinator(
                 await NotifyBlockedAsync(episode, battery, preconditionError, cancellationToken);
                 return;
             }
-            if (!Guid.TryParse(runtime?.Telemetry?.ActiveMapId, out var currentMapId) || currentMapId != mapId)
+            if (!isRobotGuid)
             {
-                await NotifyBlockedAsync(episode, battery, "The active map changed during preflight. Automatic charging will retry on the current map.", cancellationToken);
-                return;
+                if (!Guid.TryParse(runtime?.Telemetry?.ActiveMapId, out var currentMapId) || currentMapId != mapId)
+                {
+                    await NotifyBlockedAsync(episode, battery, "The active map changed during preflight. Automatic charging will retry on the current map.", cancellationToken);
+                    return;
+                }
+                battery = runtime!.Telemetry!.Battery!.Value;
             }
-            battery = runtime!.Telemetry!.Battery!.Value;
-            if (battery > batteryThreshold.Value)
+            if (battery > batteryThreshold)
                 return;
 
             var documentService = scope.ServiceProvider.GetRequiredService<IWorkflowDocumentService>();
@@ -303,7 +359,7 @@ public sealed class LowBatteryChargingCoordinator(
 
             var job = new Job(
                 "Automatic return to charger",
-                $"Tự động quay về điểm sạc '{charger.Name}' lúc {GetVietnamNow():dd/MM/yyyy HH:mm:ss} (giờ Việt Nam); pin hiện tại {battery:0.##}% (ngưỡng {batteryThreshold.Value:0.##}%).",
+                $"Tự động quay về điểm sạc '{charger.Name}' lúc {GetVietnamNow():dd/MM/yyyy HH:mm:ss} (giờ Việt Nam); pin hiện tại {battery:0.##}% (ngưỡng {batteryThreshold:0.##}%).",
                 robotId.Value,
                 workflow.Id,
                 priority: (int)JobPriority.High);

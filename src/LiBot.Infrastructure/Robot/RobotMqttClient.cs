@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Security.Cryptography.X509Certificates;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using MQTTnet;
 using MQTTnet.Protocol;
@@ -91,6 +90,39 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         }
     }
 
+    public async Task PublishCommandAsync<TPayload>(
+        Guid robotId,
+        string commandType,
+        TPayload payload,
+        int ttlSeconds = 30,
+        CancellationToken cancellationToken = default)
+    {
+        if (robotId == Guid.Empty)
+            throw new ArgumentException("Robot id is required.", nameof(robotId));
+
+        var timeout = TimeSpan.FromSeconds(Math.Clamp(ttlSeconds, 1, 300));
+        await WaitUntilConnectedAsync(TimeSpan.FromSeconds(Math.Min(5, _options.CommandTimeoutSeconds)), cancellationToken);
+        var correlationId = Guid.NewGuid().ToString("N");
+        var envelope = new
+        {
+            messageId = correlationId,
+            correlationId,
+            operation = commandType,
+            command = commandType,
+            ttl_seconds = ttlSeconds,
+            sentAtUtc = DateTimeOffset.UtcNow,
+            expiresAtUtc = DateTimeOffset.UtcNow.Add(timeout),
+            payload
+        };
+
+        await PublishAsync(
+            RobotMqttTopics.BackendCommand(robotId.ToString("D")),
+            JsonSerializer.Serialize(envelope, JsonOptions),
+            MqttQualityOfServiceLevel.AtLeastOnce,
+            retain: false,
+            cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var clientOptions = new MqttClientOptionsBuilder()
@@ -122,6 +154,12 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                 if (!_client.IsConnected)
                 {
                     await _client.ConnectAsync(builtOptions, stoppingToken);
+                    await _client.SubscribeAsync(
+                        new MqttTopicFilterBuilder()
+                            .WithTopic($"{RobotMqttTopics.Root}/robots/+/robot/#")
+                            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
+                            .Build(),
+                        stoppingToken);
                     await _client.SubscribeAsync(
                         new MqttTopicFilterBuilder()
                             .WithTopic($"{RobotMqttTopics.Root}/+/robot/#")
@@ -161,11 +199,26 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     private async Task HandleMessageAsync(MqttApplicationMessageReceivedEventArgs args)
     {
         var topicParts = args.ApplicationMessage.Topic.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (topicParts.Length != 5 || topicParts[0] != "libot" || topicParts[1] != "v1") return;
-        var runtimeId = topicParts[2].ToLowerInvariant();
-        if (runtimeId != RobotRuntimeIds.Default) return;
+        string runtimeId;
+        string channel;
 
-        var channel = topicParts[3] + "/" + topicParts[4];
+        if (topicParts.Length == 6 && topicParts[0] == "libot" && topicParts[1] == "v1" && topicParts[2] == "robots")
+        {
+            if (!Guid.TryParse(topicParts[3], out var parsedRobotId)) return;
+            runtimeId = parsedRobotId.ToString("D");
+            channel = topicParts[4] + "/" + topicParts[5];
+        }
+        else if (topicParts.Length == 5 && topicParts[0] == "libot" && topicParts[1] == "v1")
+        {
+            runtimeId = topicParts[2].ToLowerInvariant();
+            if (runtimeId != RobotRuntimeIds.Default) return;
+            channel = topicParts[3] + "/" + topicParts[4];
+        }
+        else
+        {
+            return;
+        }
+
         if (channel == "robot/camera")
         {
             var payloadSequence = args.ApplicationMessage.Payload;
@@ -189,7 +242,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                 ? payloadValue
                 : default;
 
-            switch (topicParts[3] + "/" + topicParts[4])
+            switch (channel)
             {
                 case "robot/command-reply":
                     CompleteCommand(root);
@@ -211,8 +264,17 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                         ? ps.GetString()
                         : root.TryGetProperty("status", out var rs) ? rs.GetString() : null;
                     _logger.LogInformation("Robot runtime {RuntimeId} status: {Status}.", runtimeId, statusText ?? payload.ToString());
-                    if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
+                    if (Guid.TryParse(runtimeId, out var statusRobotId))
+                    {
+                        using var scope = _scopeFactory.CreateScope();
+                        var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
+                        if (registry is not null)
+                            await registry.UpdateStatusAsync(statusRobotId, statusText ?? "offline", CancellationToken.None);
+                    }
+                    else if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
+                    {
                         _cameraStream.EnsureStreamingIfNeeded(runtimeId);
+                    }
                     break;
             }
         }
@@ -251,6 +313,17 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         var telemetry = payload.Deserialize<RobotTelemetryRequest>(JsonOptions);
         if (telemetry is null) return;
         using var scope = _scopeFactory.CreateScope();
+
+        if (Guid.TryParse(runtimeId, out var robotId))
+        {
+            var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
+            if (registry is not null)
+            {
+                await registry.UpdateTelemetryAsync(robotId, telemetry, CancellationToken.None);
+                return;
+            }
+        }
+
         var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
         await runtimes.UpdateTelemetryAsync(runtimeId, telemetry, CancellationToken.None);
         foreach (var handler in scope.ServiceProvider.GetServices<IRobotTelemetryUpdatedHandler>())

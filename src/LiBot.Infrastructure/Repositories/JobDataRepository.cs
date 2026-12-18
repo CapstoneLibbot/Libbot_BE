@@ -70,7 +70,8 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         db.Robots.AsNoTracking().AnyAsync(item => item.Id == id, cancellationToken);
 
     public Task<Guid?> GetRobotIdByMapAsync(Guid mapId, CancellationToken cancellationToken) =>
-        db.Robots.AsNoTracking().Where(item => item.MapId == mapId)
+        db.Robots.AsNoTracking()
+            .Where(item => item.ReportedActiveMapId == mapId || item.DesiredActiveMapId == mapId)
             .OrderBy(item => item.Id).Select(item => (Guid?)item.Id).FirstOrDefaultAsync(cancellationToken);
 
     public async Task<Guid> GetOrCreateRobotIdForMapAsync(Guid mapId, string robotName,
@@ -86,11 +87,26 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             cancellationToken);
         if (robot is not null)
         {
-            robot.AssignMap(mapId);
+            robot.SetDesiredActiveMap(mapId);
         }
         else
         {
-            robot = new RobotEntity(robotName, serialNumber, mapId);
+            var model = await db.RobotModels.FirstOrDefaultAsync(
+                item => item.Code == LiBot.Domain.Robot.RobotModel.DefaultModelCode,
+                cancellationToken);
+            if (model is null)
+            {
+                model = new LiBot.Domain.Robot.RobotModel(
+                    LiBot.Domain.Robot.RobotModel.DefaultModelCode,
+                    LiBot.Domain.Robot.RobotModel.DefaultCapabilitiesJson,
+                    LiBot.Domain.Robot.RobotModel.DefaultParamsJson,
+                    isActive: true,
+                    id: LiBot.Domain.Robot.RobotModel.DefaultModelId);
+                db.RobotModels.Add(model);
+            }
+
+            robot = new RobotEntity(model.Id, robotName, serialNumber);
+            robot.SetDesiredActiveMap(mapId);
             db.Robots.Add(robot);
         }
 
@@ -276,6 +292,12 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         await JobEventPersistence.AppendJobStepDataAsync(db, jobId, "CHARGING_WORKFLOW_COMPLETED",
             "{\"status\":\"SUCCEEDED\"}", cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> HasCompletedChargingWorkflowAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var events = await JobEventPersistence.GetEventDataAsync(db, jobId, "CHARGING_WORKFLOW_COMPLETED", cancellationToken);
+        return events.Count != 0;
     }
 
     public async Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken)

@@ -30,7 +30,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Ghi nhận một barcode đã quét trong nhiệm vụ kiểm kê.</summary>
     [HttpPost("inventory/scan")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> RecordInventoryScan(InventoryScanRequest request, CancellationToken cancellationToken)
     {
         if (request.JobId == Guid.Empty || string.IsNullOrWhiteSpace(request.Code))
@@ -275,7 +275,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tổng hợp các lượt quét và lưu/trả báo cáo kiểm kê.</summary>
     [HttpPost("inventory/reports")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> FinalizeInventory(InventoryFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
@@ -324,7 +324,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Lưu trạng thái kiểm tra hình ảnh cho một kệ trong nhiệm vụ kiểm kê.</summary>
     [HttpPost("inventory/visual-checks")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> RecordInventoryVisualCheck(
         InventoryVisualCheckRequest request,
         CancellationToken cancellationToken)
