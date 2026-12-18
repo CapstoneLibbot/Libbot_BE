@@ -31,7 +31,7 @@ public sealed record InventoryReportDetailItem(
     string? DetectedShelf,
     int? DetectedLevelNumber,
     string Status,
-    JsonElement? Result);
+    string? Result);
 
 public sealed record InventoryReportDetailResponse(
     Guid ReportId,

@@ -61,7 +61,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             && detail.Status == InventoryReportDetailStatus.Process).ToListAsync(cancellationToken);
         foreach (var detail in pending)
         {
-            var result = succeeded ? JsonSerializer.Serialize(new { status = "MISSING", qr_code = detail.QrCode }) : null;
+            InventoryReportDetailResult? result = succeeded ? InventoryReportDetailResult.Missing : null;
             detail.UpdateObservation(null, succeeded ? InventoryReportDetailStatus.Complete : InventoryReportDetailStatus.Fail, result);
         }
         await db.SaveChangesAsync(cancellationToken);
@@ -285,9 +285,13 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             var existing = await db.InventoryReportDetails.Where(item => item.ReportId == report.Id).ToListAsync(cancellationToken);
             foreach (var item in verified)
             {
-                var tilted = scans.Any(scan => scan.IsTilted && string.Equals(scan.QrCode.Trim(), item.QrCode, StringComparison.OrdinalIgnoreCase));
-                var result = JsonSerializer.Serialize(new { qr_code = item.QrCode, is_tilted = tilted,
-                    item.Status, item.ExpectedShelfLevelId, item.ActualShelfLevelId });
+                InventoryReportDetailResult? result = item.Status.ToUpperInvariant() switch
+                {
+                    "AVAILABLE" => InventoryReportDetailResult.Available,
+                    "MISPLACED" => InventoryReportDetailResult.Misplaced,
+                    "MISSING" => InventoryReportDetailResult.Missing,
+                    _ => null
+                };
                 var detail = existing.FirstOrDefault(row => string.Equals(row.QrCode, item.QrCode, StringComparison.OrdinalIgnoreCase));
                 if (detail is null)
                 {

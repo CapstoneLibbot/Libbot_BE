@@ -78,7 +78,7 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
                 detected?.Shelf,
                 detected?.LevelNumber,
                 item.Status.ToString(),
-                ReadJson(item.Result));
+                item.Result?.ToString());
         }).ToArray();
 
         return new InventoryReportDetailResponse(

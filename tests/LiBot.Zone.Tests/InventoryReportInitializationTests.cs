@@ -12,6 +12,29 @@ namespace LiBot.Tests.ZonePolicy;
 public class InventoryReportInitializationTests
 {
     [Theory]
+    [InlineData("AVAILABLE", InventoryReportDetailResult.Available)]
+    [InlineData("MISPLACED", InventoryReportDetailResult.Misplaced)]
+    [InlineData("UNKNOWN", null)]
+    public async Task ScanStoresOnlyRecognizedBookResults(string status, InventoryReportDetailResult? expected)
+    {
+        var options = new DbContextOptionsBuilder<LiBotDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        await using var db = new LiBotDbContext(options);
+        var job = new Job("Inventory", null, Guid.NewGuid(), Guid.NewGuid());
+        var report = new InventoryReport(job.Id, "{}", 1, 0, 0, 0, 0, "{}");
+        db.Jobs.Add(job);
+        db.JobSteps.Add(new JobStep(job.Id, Guid.NewGuid(), 1, "PROCESS_DATA", "{}"));
+        db.InventoryReports.Add(report);
+        await db.SaveChangesAsync();
+        var level = Guid.NewGuid();
+        var verified = new[] { new LiBot.Application.Models.VerifiedInventoryBookItem(
+            status == "UNKNOWN" ? null : Guid.NewGuid(), "QR", level, level, status, status != "UNKNOWN", false, false) };
+        await new InventoryWorkflowRepository(db).SaveShelfScanAsync(job.Id, "{}", verified, [], default);
+        var detail = await db.InventoryReportDetails.SingleAsync();
+        Assert.Equal(expected, detail.Result);
+        Assert.Equal(level, detail.DetectedShelfLevelId);
+    }
+
+    [Theory]
     [InlineData(true, InventoryReportDetailStatus.Complete)]
     [InlineData(false, InventoryReportDetailStatus.Fail)]
     public async Task FinalizationMarksOnlyUnobservedDetails(bool succeeded, InventoryReportDetailStatus expected)
@@ -21,7 +44,7 @@ public class InventoryReportInitializationTests
         var job = new Job("Inventory", null, Guid.NewGuid(), Guid.NewGuid());
         var report = new InventoryReport(job.Id, "{}", 1, 0, 0, 0, 0, "{}");
         var pending = new LiBot.Domain.Inventory.InventoryReportDetail(report.Id, Guid.NewGuid(), "PENDING", Guid.NewGuid(), null, InventoryReportDetailStatus.Process, null);
-        var observed = new LiBot.Domain.Inventory.InventoryReportDetail(report.Id, Guid.NewGuid(), "SEEN", Guid.NewGuid(), Guid.NewGuid(), InventoryReportDetailStatus.Complete, "{\"status\":\"AVAILABLE\"}");
+        var observed = new LiBot.Domain.Inventory.InventoryReportDetail(report.Id, Guid.NewGuid(), "SEEN", Guid.NewGuid(), Guid.NewGuid(), InventoryReportDetailStatus.Complete, InventoryReportDetailResult.Available);
         db.Jobs.Add(job); db.InventoryReports.Add(report); db.InventoryReportDetails.AddRange(pending, observed);
         await db.SaveChangesAsync();
         var repository = new InventoryWorkflowRepository(db);
@@ -31,8 +54,7 @@ public class InventoryReportInitializationTests
         Assert.Null(pending.DetectedShelfLevelId);
         if (succeeded)
         {
-            using var result = JsonDocument.Parse(pending.Result!);
-            Assert.Equal("MISSING", result.RootElement.GetProperty("status").GetString());
+            Assert.Equal(InventoryReportDetailResult.Missing, pending.Result);
         }
         else Assert.Null(pending.Result);
         Assert.Equal(InventoryReportDetailStatus.Complete, observed.Status);
@@ -78,8 +100,6 @@ public class InventoryReportInitializationTests
         Assert.Equal(report.Id, updated.ReportId);
         Assert.Equal(InventoryReportDetailStatus.Complete, updated.Status);
         Assert.Equal(actual, updated.DetectedShelfLevelId);
-        using var result = JsonDocument.Parse(updated.Result!);
-        Assert.True(result.RootElement.GetProperty("is_tilted").GetBoolean());
-        Assert.Equal("MISPLACED", result.RootElement.GetProperty("Status").GetString());
+        Assert.Equal(InventoryReportDetailResult.Misplaced, updated.Result);
     }
 }

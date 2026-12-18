@@ -11,7 +11,7 @@ public sealed class InventoryReportDetail : Entity
     public Guid? ExpectedShelfLevelId { get; private set; }
     public Guid? DetectedShelfLevelId { get; private set; }
     public InventoryReportDetailStatus Status { get; private set; }
-    public string? Result { get; private set; }
+    public InventoryReportDetailResult? Result { get; private set; }
 
     public InventoryReportDetail(
         Guid reportId,
@@ -20,7 +20,7 @@ public sealed class InventoryReportDetail : Entity
         Guid? expectedShelfLevelId,
         Guid? detectedShelfLevelId,
         InventoryReportDetailStatus status,
-        string? result)
+        InventoryReportDetailResult? result)
     {
         if (reportId == Guid.Empty || bookItemId == Guid.Empty || expectedShelfLevelId == Guid.Empty || detectedShelfLevelId == Guid.Empty)
             throw new ArgumentException("Identifiers must be valid when provided.");
@@ -34,10 +34,10 @@ public sealed class InventoryReportDetail : Entity
         ExpectedShelfLevelId = expectedShelfLevelId;
         DetectedShelfLevelId = detectedShelfLevelId;
         Status = status;
-        Result = string.IsNullOrWhiteSpace(result) ? null : result.Trim();
+        Result = result;
     }
 
-    public void UpdateObservation(Guid? detectedShelfLevelId, InventoryReportDetailStatus status, string? result)
+    public void UpdateObservation(Guid? detectedShelfLevelId, InventoryReportDetailStatus status, InventoryReportDetailResult? result)
     {
         DetectedShelfLevelId = detectedShelfLevelId;
         Status = status;

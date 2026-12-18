@@ -361,6 +361,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             entity.ToTable("INVENTORY_REPORT_DETAIL"); entity.HasKey(x => x.Id);
             entity.Property(x => x.Status).HasConversion<string>();
+            entity.Property(x => x.Result).HasConversion<string>().HasMaxLength(20);
             entity.HasOne<InventoryReport>().WithMany().HasForeignKey(x => x.ReportId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<BookItem>().WithMany().HasForeignKey(x => x.BookItemId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<ShelfLevel>().WithMany().HasForeignKey(x => x.ExpectedShelfLevelId).OnDelete(DeleteBehavior.NoAction);

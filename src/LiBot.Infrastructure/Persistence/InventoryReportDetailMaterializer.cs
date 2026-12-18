@@ -127,13 +127,13 @@ internal static class InventoryReportDetailMaterializer
                         : candidate.DetectedShelfLevelId == (candidate.ExpectedShelfLevelId ?? book?.ExpectedShelfLevelId)
                             ? "AVAILABLE"
                             : "MISPLACED";
-            var result = candidate.Result ?? JsonSerializer.Serialize(new
+            InventoryReportDetailResult? result = status.ToUpperInvariant() switch
             {
-                qrCode,
-                status,
-                expectedShelfLevelId = candidate.ExpectedShelfLevelId ?? book?.ExpectedShelfLevelId,
-                detectedShelfLevelId = candidate.DetectedShelfLevelId
-            });
+                "AVAILABLE" => InventoryReportDetailResult.Available,
+                "MISPLACED" => InventoryReportDetailResult.Misplaced,
+                "MISSING" => InventoryReportDetailResult.Missing,
+                _ => null
+            };
 
             db.InventoryReportDetails.Add(new InventoryReportDetail(
                 report.Id,
