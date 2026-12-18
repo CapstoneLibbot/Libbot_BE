@@ -4,6 +4,7 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using LiBot.Domain.Job;
+using LiBot.Domain.Workflow;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -14,7 +15,8 @@ public sealed class JobTimeoutMonitor(
     IServiceScopeFactory scopeFactory,
     IRobotRuntimeService runtimes,
     IRobotCommandClient robotCommands,
-    ILogger<JobTimeoutMonitor> logger) : BackgroundService
+    ILogger<JobTimeoutMonitor> logger,
+    IPendingJobDispatcher? pendingJobs = null) : BackgroundService
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ProcessDataTimeout = TimeSpan.FromMinutes(2);
@@ -81,6 +83,13 @@ public sealed class JobTimeoutMonitor(
 
         var task = await jobData.GetTaskAsync(jobId, tracking: true, cancellationToken);
         if (task is null) return;
+
+        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
+        if (string.Equals(workflow?.Code, SystemWorkflowCodes.RobotReturnAndCharging, StringComparison.OrdinalIgnoreCase))
+        {
+            var steps = await jobData.GetJobStepsWithEventsAsync(jobId, cancellationToken);
+            if (steps.Any(step => step.Events.Any(item => item.EventType == "CHARGING_WORKFLOW_COMPLETED"))) return;
+        }
 
         var state = ParseState(task.ExecutionState);
         var executionStatus = ReadString(state, "status");
@@ -279,10 +288,14 @@ public sealed class JobTimeoutMonitor(
                 status is "COMPLETED" or "SUCCEEDED", cancellationToken);
         }
 
+        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
+        var keepChargingRunning = status == "COMPLETED"
+            && string.Equals(workflow?.Code, SystemWorkflowCodes.RobotReturnAndCharging, StringComparison.OrdinalIgnoreCase);
+        if (keepChargingRunning) await jobData.RecordChargingWorkflowCompletedAsync(job.Id, cancellationToken);
         if (job.Status is not ("Completed" or "Failed" or "Cancelled")) switch (status)
         {
             case "CANCELLED": job.Cancel(); break;
-            case "COMPLETED": job.Complete(); break;
+            case "COMPLETED": if (!keepChargingRunning) job.Complete(); break;
             default: job.Fail(); status = "FAILED"; break;
         }
         else if (!string.Equals(job.Status, status == "COMPLETED" ? "Completed" : status, StringComparison.OrdinalIgnoreCase))
@@ -304,6 +317,8 @@ public sealed class JobTimeoutMonitor(
             _ => "Failed",
         };
         await jobData.SetJobTaskStatusesAsync(job.Id, taskStatus, cancellationToken);
+        if (status == "COMPLETED" && !keepChargingRunning)
+            pendingJobs?.RequestDispatch(job.RobotId, task.ExecutionMode, string.Empty);
 
         logger.LogInformation("Finalized job {JobId} as {Status} after execution recovery.", job.Id, status);
     }

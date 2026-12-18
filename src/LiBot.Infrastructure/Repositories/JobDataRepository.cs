@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Domain.Enums;
@@ -273,6 +274,15 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         return true;
     }
 
+    public async Task RecordChargingWorkflowCompletedAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var events = await JobEventPersistence.GetEventDataAsync(db, jobId, "CHARGING_WORKFLOW_COMPLETED", cancellationToken);
+        if (events.Count != 0) return;
+        await JobEventPersistence.AppendJobStepDataAsync(db, jobId, "CHARGING_WORKFLOW_COMPLETED",
+            "{\"status\":\"SUCCEEDED\"}", cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken)
     {
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
@@ -286,16 +296,82 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
     {
         var reports = await db.InventoryReports.Where(item => item.JobId == jobId).ToListAsync(cancellationToken);
         foreach (var report in reports) report.UpdateJobStatus(status);
-        if (status is "Failed" or "Cancelled")
+        if (status is "Completed" or "Failed" or "Cancelled")
         {
             var patrolReports = await db.PatrolReports
-                .Where(item => item.JobId == jobId && item.Status == PatrolReportStatus.Process)
+                .Where(item => item.JobId == jobId)
                 .ToListAsync(cancellationToken);
-            foreach (var report in patrolReports) report.Update(PatrolReportStatus.Fail, report.Data);
+            if (patrolReports.Count > 0)
+            {
+                var scope = await db.Jobs.AsNoTracking().Where(item => item.Id == jobId)
+                    .Select(item => item.ScopeContext).FirstOrDefaultAsync(cancellationToken);
+                var captures = await JobEventPersistence.GetEventDataAsync(db, jobId, "PATROL_ENDPOINT_CAPTURE", cancellationToken);
+                var observations = await JobEventPersistence.GetEventDataAsync(db, jobId, "PATROL_OBSERVATION", cancellationToken);
+                var result = GetPatrolResult(status, scope, captures, observations);
+                foreach (var report in patrolReports)
+                {
+                    JsonObject? data = null;
+                    try { data = JsonNode.Parse(report.Data ?? "{}") as JsonObject; }
+                    catch (JsonException) { }
+                    data ??= new JsonObject();
+                    data["status"] = result switch
+                    {
+                        PatrolReportStatus.Complete => "COMPLETED",
+                        PatrolReportStatus.PartiallyCompleted => "PARTIAL",
+                        _ => "FAILED"
+                    };
+                    report.Update(result, data.ToJsonString());
+                }
+            }
         }
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
         if (job is not null) JobExecutionRuntime.GetOrAdd(job).UpdateStatus(status);
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static PatrolReportStatus GetPatrolResult(string jobStatus, string? scope,
+        IReadOnlyList<string?> captures, IReadOnlyList<string?> observations)
+    {
+        var targetIds = new HashSet<Guid>();
+        try
+        {
+            using var document = JsonDocument.Parse(scope ?? "{}");
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("target_endpoints", out var targets) && targets.ValueKind == JsonValueKind.Array)
+                foreach (var target in targets.EnumerateArray())
+                {
+                    var value = target.ValueKind == JsonValueKind.Object
+                        ? target.TryGetProperty("endpoint_id", out var endpoint) ? endpoint.ToString()
+                            : target.TryGetProperty("id", out var id) ? id.ToString() : null
+                        : target.ToString();
+                    if (Guid.TryParse(value, out var parsed)) targetIds.Add(parsed);
+                }
+        }
+        catch (JsonException) { }
+
+        var capturedIds = new HashSet<Guid>();
+        var hasImage = false;
+        foreach (var (capture, isEndpoint) in captures.Select(item => (item, true)).Concat(observations.Select(item => (item, false))))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(capture ?? "{}");
+                var root = document.RootElement;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("upload_status", out var uploaded)
+                    || uploaded.ValueKind != JsonValueKind.String
+                    || !string.Equals(uploaded.GetString(), "UPLOADED", StringComparison.OrdinalIgnoreCase)
+                    || !root.TryGetProperty("object_key", out var key) || key.ValueKind != JsonValueKind.String
+                    || string.IsNullOrWhiteSpace(key.GetString())) continue;
+                hasImage = true;
+                if (isEndpoint && root.TryGetProperty("endpoint_id", out var endpoint) && Guid.TryParse(endpoint.ToString(), out var id))
+                    capturedIds.Add(id);
+            }
+            catch (JsonException) { }
+        }
+        if (!hasImage) return PatrolReportStatus.Fail;
+        return string.Equals(jobStatus, "Completed", StringComparison.OrdinalIgnoreCase)
+            && targetIds.Count > 0 && targetIds.IsSubsetOf(capturedIds)
+            ? PatrolReportStatus.Complete : PatrolReportStatus.PartiallyCompleted;
     }
 
     public async Task AddJobTaskAsync(JobTask task, CancellationToken cancellationToken)

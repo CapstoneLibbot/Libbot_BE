@@ -213,6 +213,9 @@ builder.Services.AddLiBotApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSingleton<LowBatteryChargingCoordinator>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<LowBatteryChargingCoordinator>());
+builder.Services.AddSingleton<PendingJobDispatcher>();
+builder.Services.AddSingleton<IPendingJobDispatcher>(provider => provider.GetRequiredService<PendingJobDispatcher>());
+builder.Services.AddHostedService(provider => provider.GetRequiredService<PendingJobDispatcher>());
 
 var app = builder.Build();
 

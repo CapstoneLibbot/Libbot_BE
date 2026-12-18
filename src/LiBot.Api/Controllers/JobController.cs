@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LiBot.Api.Hubs;
+using LiBot.Api.Services;
 using LiBot.Application.Models;
 using LiBot.Application.Interfaces;
 using LiBot.Domain.Job;
@@ -30,8 +31,10 @@ public class JobController(
     ILogger<JobController> logger,
     IInventoryWorkflowRepository? inventoryRepository = null,
     IInventoryWorkflowService? inventoryWorkflow = null,
-    IWorkflowDataService? workflowData = null) : ControllerBase
+    IWorkflowDataService? workflowData = null,
+    IPendingJobDispatcher? pendingJobs = null) : ControllerBase
 {
+    internal static readonly SemaphoreSlim StartGate = new(1, 1);
     /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
     public async Task<ActionResult<JobListResponse>> GetAll(
@@ -559,6 +562,14 @@ public class JobController(
     [HttpPost("{id:guid}/start")]
     public async Task<IActionResult> Start(Guid id, [FromBody] JobStartRequest? request, CancellationToken cancellationToken)
     {
+        await StartGate.WaitAsync(cancellationToken);
+        try { return await StartCore(id, request, cancellationToken); }
+        finally { StartGate.Release(); }
+    }
+
+    [NonAction]
+    internal async Task<IActionResult> StartCore(Guid id, JobStartRequest? request, CancellationToken cancellationToken)
+    {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
         if (job.WorkflowId == Guid.Empty) return Conflict("Job has no workflow.");
@@ -571,7 +582,7 @@ public class JobController(
                 ScopeContext: scopeDocument.RootElement.Clone()), cancellationToken);
             if (created.Result is not CreatedAtActionResult { Value: JobResponse newJob })
                 return created.Result ?? BadRequest();
-            return await Start(newJob.Id, request, cancellationToken);
+            return await StartCore(newJob.Id, request, cancellationToken);
         }
         var jobTask = await jobData.GetTaskAsync(id, tracking: true, cancellationToken);
         var isRetry = job.Status is "Failed" or "Cancelled";
@@ -590,12 +601,6 @@ public class JobController(
             return Conflict("Only queued, failed, or cancelled jobs can start.");
         if (!isSimulation && jobTask?.IsDispatched == true && !isRetry)
             return Conflict("Job has already been dispatched.");
-        if (runtimes.Get(execution_mode) is null)
-            return BadRequest(new { message = $"Robot runtime '{execution_mode}' is not configured." });
-
-        var preflightError = runtimes.ValidateGuidanceStart(execution_mode, request?.ArmLeaseId);
-        if (preflightError is not null) return Conflict(new { message = preflightError });
-
         if (jobTask is null)
             return Conflict(new { message = "Job has no stored task configuration." });
         var document = await jobData.GetRobotWorkflowDocumentAsync(id, cancellationToken);
@@ -641,6 +646,35 @@ public class JobController(
             return Conflict(new { message = "Job step configurations must use string sequence and must not contain id. Update the workflow and create a new job." });
         var backendBaseUrl = $"{Request.Scheme}://{Request.Host.Value}";
 
+        var isPatrol = string.Equals(document.Type, SystemWorkflowCodes.LibraryPatrol,
+            StringComparison.OrdinalIgnoreCase);
+        if (!isSimulation && isPatrol)
+        {
+            if (workflowData is null)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                    new { message = "Patrol report service is unavailable." });
+            await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(
+                PatrolReportStatus.Process,
+                JsonSerializer.Serialize(new { status = "IN_PROGRESS", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+        }
+
+        if (runtimes.Get(execution_mode) is null)
+        {
+            if (!isSimulation && isPatrol)
+                await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
+                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+            return BadRequest(new { message = $"Robot runtime '{execution_mode}' is not configured." });
+        }
+
+        var preflightError = runtimes.ValidateGuidanceStart(execution_mode, request?.ArmLeaseId);
+        if (preflightError is not null)
+        {
+            if (!isSimulation && isPatrol)
+                await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
+                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
+            return Conflict(new { message = preflightError });
+        }
+
         JsonElement preflightResponse;
         try
         {
@@ -656,10 +690,18 @@ public class JobController(
         catch (RobotCommandException exception)
         {
             logger.LogWarning(exception, "Workflow preflight failed for job {JobId} on {ExecutionMode}.", id, execution_mode);
+            if (!isSimulation && isPatrol)
+                await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
+                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return Conflict(new { message = exception.Message });
         }
         if (!HasStatus(preflightResponse, "ok"))
+        {
+            if (!isSimulation && isPatrol)
+                await workflowData!.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
+                    JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
             return Conflict(new { message = ReadMessage(preflightResponse) ?? "Robot preflight failed." });
+        }
 
         if (!isSimulation && string.Equals(document.Type, "BOOKSHELF_INVENTORY", StringComparison.OrdinalIgnoreCase))
         {
@@ -690,26 +732,6 @@ public class JobController(
             allowedValues = Array.Empty<string>(),
             updatedAt = DateTime.UtcNow
         };
-
-        var isPatrol = string.Equals(document.Type, SystemWorkflowCodes.LibraryPatrol,
-            StringComparison.OrdinalIgnoreCase);
-        if (!isSimulation && isPatrol)
-        {
-            if (workflowData is null)
-                return StatusCode(StatusCodes.Status503ServiceUnavailable,
-                    new { message = "Patrol report service is unavailable." });
-
-            // Open the report before the workflow reaches the robot, so every endpoint
-            // capture can be appended to this one report while the patrol is running.
-            await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(
-                PatrolReportStatus.Process,
-                JsonSerializer.Serialize(new
-                {
-                    status = "IN_PROGRESS",
-                    job_id = id,
-                    images = Array.Empty<object>()
-                })), cancellationToken);
-        }
 
         if (isSimulation)
         {
@@ -970,6 +992,12 @@ public class JobController(
             };
             if (!SimulationExecutionStore.TryUpdate(id, simulationState, recordEvent: true))
                 return Conflict(new { message = "The simulation has finished." });
+            if (normalizedEventStatus is "SUCCEEDED" or "COMPLETED")
+            {
+                var finished = await jobData.GetJobAsync(id, tracking: false, cancellationToken);
+                if (finished is not null && !await IsChargingWorkflowAsync(finished, cancellationToken))
+                    QueueNextJob(finished, simulation.ExecutionMode);
+            }
             await hub.Clients.All.SendAsync("JobStepChanged", simulationState, cancellationToken);
             return Accepted(simulationState);
         }
@@ -1022,10 +1050,16 @@ public class JobController(
                 ? ReadStateString(existingExecutionState, "cancelMessage") ?? request.Error
                 : request.Error;
 
+            var charging = await IsChargingWorkflowAsync(job, cancellationToken);
+            if (charging && await HasCompletedChargingWorkflowAsync(id, cancellationToken))
+                return Accepted(existingExecutionState ?? new JsonObject { ["jobId"] = id.ToString(), ["status"] = "COMPLETED" });
+            var keepRunning = charging && terminalStatus == "COMPLETED";
+            if (keepRunning) await jobData.RecordChargingWorkflowCompletedAsync(id, cancellationToken);
+
             if (job.Status is not ("Completed" or "Failed" or "Cancelled"))
             {
                 if (terminalStatus == "CANCELLED") job.Cancel();
-                else if (terminalStatus == "COMPLETED") job.Complete();
+                else if (terminalStatus == "COMPLETED") { if (!keepRunning) job.Complete(); }
                 else job.Fail();
             }
             try { task.Complete(); } catch (InvalidOperationException) { }
@@ -1054,7 +1088,8 @@ public class JobController(
                 _ => "Failed",
             };
             await jobData.SetJobTaskStatusesAsync(id, taskStatus, cancellationToken);
-            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
+            if (terminalStatus == "COMPLETED" && !keepRunning) QueueNextJob(job, task.ExecutionMode);
+            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepRunning ? "RUNNING" : terminalStatus }, cancellationToken);
             await hub.Clients.All.SendAsync("JobStepChanged", terminalState, cancellationToken);
             return Accepted(terminalState);
         }
@@ -1149,7 +1184,12 @@ public class JobController(
                 return Accepted(simulation.CurrentState);
             if (simulation.PersistJobStatus)
                 await PersistSimulationJobStatusAsync(id, simulationStatus, cancellationToken);
-            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = simulationStatus }, cancellationToken);
+            var keepSimulationRunning = simulation.PersistJobStatus && simulationJob is not null
+                && simulationStatus == "SUCCEEDED" && await IsChargingWorkflowAsync(simulationJob, cancellationToken);
+            if (simulationStatus == "SUCCEEDED" && simulationJob is not null
+                && !await IsChargingWorkflowAsync(simulationJob, cancellationToken))
+                QueueNextJob(simulationJob, simulation.ExecutionMode);
+            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepSimulationRunning ? "RUNNING" : simulationStatus }, cancellationToken);
             await hub.Clients.All.SendAsync("JobStepChanged", simulationState, cancellationToken);
             return Accepted(simulationState);
         }
@@ -1185,6 +1225,10 @@ public class JobController(
             });
         }
 
+        var isCharging = await IsChargingWorkflowAsync(job, cancellationToken);
+        if (isCharging && await HasCompletedChargingWorkflowAsync(id, cancellationToken))
+            return Accepted(ParseExecutionState(task.ExecutionState) ?? new JsonObject { ["jobId"] = id.ToString(), ["status"] = "SUCCEEDED" });
+
         var existingState = ParseExecutionState(task.ExecutionState);
         var cancelForTimeout = string.Equals(ReadStateString(existingState, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase)
             && string.Equals(ReadStateString(existingState, "cancelReason"), "timeout", StringComparison.OrdinalIgnoreCase);
@@ -1217,8 +1261,10 @@ public class JobController(
             var failure = await FinalizeInventoryAsync(job, task.ExecutionMode, terminalStatus is "SUCCEEDED" or "COMPLETED", cancellationToken);
             if (failure is not null) return failure;
         }
+        var keepJobRunning = isCharging && terminalStatus is "SUCCEEDED" or "COMPLETED";
+        if (keepJobRunning) await jobData.RecordChargingWorkflowCompletedAsync(id, cancellationToken);
         if (terminalStatus == "CANCELLED") job.Cancel();
-        else if (terminalStatus is "SUCCEEDED" or "COMPLETED") job.Complete();
+        else if (terminalStatus is "SUCCEEDED" or "COMPLETED") { if (!keepJobRunning) job.Complete(); }
         else job.Fail();
         try { task.Complete(); } catch (InvalidOperationException) { }
         var state = existingState ?? new JsonObject();
@@ -1239,7 +1285,9 @@ public class JobController(
             _ => "Failed"
         };
         await jobData.SetJobTaskStatusesAsync(id, finalTaskStatus, cancellationToken);
-        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
+        if (terminalStatus is "SUCCEEDED" or "COMPLETED" && !keepJobRunning)
+            QueueNextJob(job, task.ExecutionMode);
+        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepJobRunning ? "RUNNING" : terminalStatus }, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
     }
@@ -1272,12 +1320,31 @@ public class JobController(
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
         var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
-        if ((task is not null && string.Equals(task.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
-            || SimulationExecutionStore.TryGet(id, out _))
-            return Conflict(new { message = "Gazebo completion state is transient; use the active execution callback." });
+        var charging = await IsChargingWorkflowAsync(job, cancellationToken);
+        if (job.Status == "Completed") return NoContent();
+        var isSimulation = (task is not null && string.Equals(task.ExecutionMode, "sim", StringComparison.OrdinalIgnoreCase))
+            || SimulationExecutionStore.TryGet(id, out _);
+        if (isSimulation)
+        {
+            if (!charging || !SimulationExecutionStore.TryGet(id, out var run) || run.Status is not ("SUCCEEDED" or "COMPLETED"))
+                return Conflict(new { message = "Simulation charging workflow must finish successfully before manual completion." });
+        }
+        else if (charging && (job.Status != "Running" || !await HasCompletedChargingWorkflowAsync(id, cancellationToken)))
+            return Conflict(new { message = "Charging workflow must finish successfully before manual completion." });
         job.Complete();
+        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
+        if (string.Equals(workflow?.Code, SystemWorkflowCodes.LibraryPatrol, StringComparison.OrdinalIgnoreCase))
+            await jobData.SetJobTaskStatusesAsync(id, "Completed", cancellationToken);
         await jobData.SaveChangesAsync(cancellationToken);
+        QueueNextJob(job, task?.ExecutionMode ?? job.ExecutionMode);
+        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = "COMPLETED" }, cancellationToken);
         return NoContent();
+    }
+
+    private void QueueNextJob(Job job, string executionMode)
+    {
+        if (pendingJobs is null) return;
+        pendingJobs.RequestDispatch(job.RobotId, executionMode, $"{Request.Scheme}://{Request.Host.Value}");
     }
 
     private static JobResponse ToResponse(Job job, string? robotName, Guid? robotId, string? execution_mode = null,
@@ -1452,13 +1519,30 @@ public class JobController(
     {
         var job = await jobData.GetJobAsync(jobId, tracking: true, cancellationToken);
         if (job is null) return;
-        if (status is "SUCCEEDED" or "COMPLETED") job.Complete();
+        if (status is "SUCCEEDED" or "COMPLETED")
+        {
+            if (await IsChargingWorkflowAsync(job, cancellationToken))
+                await jobData.RecordChargingWorkflowCompletedAsync(jobId, cancellationToken);
+            else job.Complete();
+        }
         else if (status == "CANCELLED") job.Cancel();
         else job.Fail();
         await jobData.SetJobTaskStatusesAsync(jobId,
             status is "SUCCEEDED" or "COMPLETED" ? "Completed" : status == "CANCELLED" ? "Cancelled" : "Failed",
             cancellationToken);
         await jobData.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> IsChargingWorkflowAsync(Job job, CancellationToken cancellationToken)
+    {
+        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
+        return string.Equals(workflow?.Code, SystemWorkflowCodes.RobotReturnAndCharging, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task<bool> HasCompletedChargingWorkflowAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        var steps = await jobData.GetJobStepsWithEventsAsync(jobId, cancellationToken);
+        return steps.Any(step => step.Events.Any(item => item.EventType == "CHARGING_WORKFLOW_COMPLETED"));
     }
 
     private async Task<Dictionary<string, object?>> ReadInitialContextAsync(Guid jobId, CancellationToken cancellationToken)

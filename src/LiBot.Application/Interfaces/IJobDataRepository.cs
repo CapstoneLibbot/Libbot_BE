@@ -35,6 +35,7 @@ public interface IJobDataRepository
     Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,
         CancellationToken cancellationToken);
     Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken);
+    Task RecordChargingWorkflowCompletedAsync(Guid jobId, CancellationToken cancellationToken);
     Task SetJobTaskStatusesAsync(Guid jobId, string status, CancellationToken cancellationToken);
     Task AddJobTaskAsync(JobTask task, CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
