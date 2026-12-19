@@ -65,9 +65,9 @@ services:
       ASPNETCORE_URLS: http://+:8080
       Swagger__Enabled: "true"
       RobotMqtt__Host: mqtt-broker
-      RobotMqtt__Port: "8883"
-      RobotMqtt__UseTls: "true"
-      RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
+      RobotMqtt__Port: "${RobotMqtt__Port:-1883}"
+      RobotMqtt__UseTls: "${RobotMqtt__UseTls:-false}"
+      RobotMqtt__CaCertificatePath: "${RobotMqtt__CaCertificatePath:-}"
       RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
       InventoryVision__BaseUrl: http://inventory-vision:8001
       Maps__StorageRoot: /var/lib/libbot/maps
