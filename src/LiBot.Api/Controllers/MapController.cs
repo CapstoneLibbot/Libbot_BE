@@ -14,7 +14,7 @@ namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý bản đồ thư viện, file SLAM (.pgm/.yaml/preview), readiness và shelf anchors.</summary>
 [ApiController]
-[Authorize(Policy = AuthPolicies.LibraryManagement)]
+[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
 [Route("api/maps")]
 [WrapBaseResponse]
 public sealed class MapController(
@@ -25,6 +25,7 @@ public sealed class MapController(
     IRobotSessionRegistry sessions) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
         Ok(await maps.GetAllAsync(cancellationToken));
 
@@ -59,6 +60,7 @@ public sealed class MapController(
     }
 
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Create(MapWriteRequest request, CancellationToken cancellationToken)
     {
         var map = await maps.CreateAsync(request, cancellationToken);
@@ -213,6 +215,7 @@ public sealed class MapController(
     }
 
     [HttpPost("{id:guid}/archive")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Archive(Guid id, CancellationToken cancellationToken)
     {
         try
@@ -227,6 +230,7 @@ public sealed class MapController(
     }
 
     [HttpPost("{id:guid}/restore")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Restore(Guid id, CancellationToken cancellationToken)
     {
         try
@@ -241,6 +245,7 @@ public sealed class MapController(
     }
 
     [HttpGet("{id:guid}/readiness")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> GetReadiness(Guid id, CancellationToken cancellationToken)
     {
         var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
@@ -294,6 +299,7 @@ public sealed class MapController(
     }
 
     [HttpGet("{id:guid}/shelf-anchors")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> GetShelfAnchors(Guid id, CancellationToken cancellationToken)
     {
         if (!await maps.ExistsAsync(id, cancellationToken))
@@ -308,6 +314,7 @@ public sealed class MapController(
     public sealed record UpsertShelfAnchorRequest(Guid StartEndpointId, Guid EndEndpointId);
 
     [HttpPut("{id:guid}/shelf-anchors/{shelfId:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> UpsertShelfAnchor(
         Guid id,
         Guid shelfId,
@@ -350,6 +357,7 @@ public sealed class MapController(
     }
 
     [HttpDelete("{id:guid}/shelf-anchors/{shelfId:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> DeleteShelfAnchor(Guid id, Guid shelfId, CancellationToken cancellationToken)
     {
         var existing = await db.ShelfAnchors
@@ -362,6 +370,7 @@ public sealed class MapController(
     }
 
     [HttpGet("{id:guid}/operations-snapshot")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> GetOperationsSnapshot(Guid id, CancellationToken cancellationToken)
     {
         var map = await maps.GetByIdAsync(id, cancellationToken);
@@ -433,6 +442,7 @@ public sealed class MapController(
     }
 
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Update(Guid id, MapWriteRequest request, CancellationToken cancellationToken)
     {
         var map = await maps.UpdateAsync(id, request, cancellationToken);
@@ -440,6 +450,7 @@ public sealed class MapController(
     }
 
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
         try
