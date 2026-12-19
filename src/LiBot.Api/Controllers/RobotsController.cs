@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using LiBot.Api.Authentication;
 using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
@@ -205,6 +206,126 @@ public sealed class RobotsController(
 
         await commandClient.PublishCommandAsync(id, "finish_mapping", new { map_id = request.MapId }, 60, cancellationToken);
         return Accepted(new { robotId = id, mapId = request.MapId });
+    }
+
+    public sealed record RobotInitialPoseRequest(
+        [Range(-1000, 1000)] double X,
+        [Range(-1000, 1000)] double Y,
+        [Range(-100, 100)] double Yaw);
+
+    public sealed record RobotNavigationGoalRequest(
+        [Range(-1000, 1000)] double X,
+        [Range(-1000, 1000)] double Y,
+        [Range(-100, 100)] double Yaw,
+        string SpeedMode = "NORMAL",
+        string ObstaclePolicy = "REROUTE",
+        [Range(1, 600)] int TimeoutSec = 180);
+
+    [HttpPost("{id:guid}/initial-pose")]
+    public async Task<IActionResult> SetInitialPose(
+        Guid id,
+        [FromBody] RobotInitialPoseRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (_, error) = await RequireOnlineRobotAsync(id, requireActive: true, cancellationToken);
+        if (error is not null) return error;
+
+        await commandClient.PublishCommandAsync(
+            id,
+            "set_initial_pose",
+            new { pose = new { x = request.X, y = request.Y, yaw = request.Yaw } },
+            15,
+            cancellationToken);
+
+        return Accepted(new { robotId = id, x = request.X, y = request.Y, yaw = request.Yaw });
+    }
+
+    [HttpPost("{id:guid}/manual-stop")]
+    public async Task<IActionResult> ManualStop(
+        Guid id,
+        CancellationToken cancellationToken,
+        [FromQuery] bool resumeNavigation = false)
+    {
+        var (_, error) = await RequireOnlineRobotAsync(id, requireActive: false, cancellationToken);
+        if (error is not null) return error;
+
+        await commandClient.PublishCommandAsync(
+            id,
+            "manual_stop",
+            new { resume_navigation = resumeNavigation },
+            5,
+            cancellationToken);
+
+        return Accepted(new { robotId = id, resumeNavigation });
+    }
+
+    [HttpPost("{id:guid}/navigation-goals")]
+    public async Task<IActionResult> Navigate(
+        Guid id,
+        [FromBody] RobotNavigationGoalRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (session, error) = await RequireOnlineRobotAsync(id, requireActive: true, cancellationToken);
+        if (error is not null) return error;
+
+        if (!string.Equals(session!.LocalizationState, RobotLocalizationStates.Localized, StringComparison.OrdinalIgnoreCase)
+            || !session.NavigationReady)
+        {
+            return Conflict(new { message = "Robot must be LOCALIZED and navigation-ready before starting navigation." });
+        }
+
+        var commandId = Guid.NewGuid().ToString("N");
+        await commandClient.PublishCommandAsync(
+            id,
+            "start_navigation",
+            new
+            {
+                command_id = commandId,
+                target = new { x = request.X, y = request.Y, theta = request.Yaw },
+                speed_mode = request.SpeedMode,
+                obstacle_policy = request.ObstaclePolicy,
+                timeout_sec = request.TimeoutSec,
+            },
+            15,
+            cancellationToken);
+
+        return Accepted(new NavigationGoalResponse(commandId, "ACCEPTED"));
+    }
+
+    [HttpDelete("{id:guid}/navigation-goals/{commandId}")]
+    public async Task<IActionResult> CancelNavigation(
+        Guid id,
+        string commandId,
+        CancellationToken cancellationToken)
+    {
+        var (_, error) = await RequireOnlineRobotAsync(id, requireActive: false, cancellationToken);
+        if (error is not null) return error;
+
+        await commandClient.PublishCommandAsync(
+            id,
+            "cancel_navigation",
+            new { command_id = commandId },
+            10,
+            cancellationToken);
+
+        return Accepted(new { robotId = id, commandId });
+    }
+
+    private async Task<(RobotLiveSession? Session, IActionResult? Error)> RequireOnlineRobotAsync(
+        Guid id,
+        bool requireActive,
+        CancellationToken cancellationToken)
+    {
+        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        if (robot is null) return (null, NotFound(new { message = "Robot not found." }));
+        if (requireActive && robot.ProvisioningState != RobotProvisioningStates.Active)
+            return (null, Conflict(new { message = "Robot must be ACTIVE." }));
+
+        var session = sessions.Get(id);
+        if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+            return (null, Conflict(new { message = "Robot must be ONLINE." }));
+
+        return (session, null);
     }
 
     [HttpPost("{id:guid}/stream-token")]
