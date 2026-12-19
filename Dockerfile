@@ -22,6 +22,7 @@ WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:8080 \
     ASPNETCORE_ENVIRONMENT=Production
 EXPOSE 8080
+RUN mkdir -p /var/lib/libbot/maps && chown -R $APP_UID:$APP_UID /var/lib/libbot
 USER $APP_UID
 COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "LiBot.Api.dll"]
