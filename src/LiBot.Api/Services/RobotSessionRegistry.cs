@@ -205,6 +205,10 @@ public sealed class RobotSessionRegistry(
         await PublishSessionSignalRAsync(robotId, session, cancellationToken);
     }
 
+    public Task UpdateMapAsync(Guid robotId, OccupancyGridDto map, CancellationToken cancellationToken = default) =>
+        hub.Clients.Group(RobotHub.RobotGroup(robotId))
+            .SendAsync("RobotMapUpdated", map, cancellationToken);
+
     private async Task PersistStateAsync(
         Guid robotId,
         SessionState session,

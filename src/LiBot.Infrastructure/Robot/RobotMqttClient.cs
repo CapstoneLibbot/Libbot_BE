@@ -320,6 +320,17 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         var map = payload.Deserialize<OccupancyGridDto>(JsonOptions);
         if (map is null) return;
         using var scope = _scopeFactory.CreateScope();
+
+        if (Guid.TryParse(runtimeId, out var robotId))
+        {
+            var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
+            if (registry is not null)
+            {
+                await registry.UpdateMapAsync(robotId, map, CancellationToken.None);
+                return;
+            }
+        }
+
         var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
         await runtimes.UpdateMapAsync(runtimeId, map, CancellationToken.None);
     }
