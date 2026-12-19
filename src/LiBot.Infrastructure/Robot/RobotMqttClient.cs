@@ -470,7 +470,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
 
     private static void ValidateRuntimeId(string runtimeId)
     {
-        if (!string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
-            throw new ArgumentException($"Runtime id must be '{RobotRuntimeIds.Default}'.", nameof(runtimeId));
+        if (!Guid.TryParse(runtimeId, out _)
+            && !string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
+            throw new ArgumentException($"Runtime id must be a valid robot GUID or '{RobotRuntimeIds.Default}'.", nameof(runtimeId));
     }
 }
