@@ -311,7 +311,7 @@ public sealed class RobotsController(
         return Accepted(new { robotId = id, commandId });
     }
 
-    private async Task<(RobotLiveSession? Session, IActionResult? Error)> RequireOnlineRobotAsync(
+    private async Task<(RobotSessionSnapshot? Session, IActionResult? Error)> RequireOnlineRobotAsync(
         Guid id,
         bool requireActive,
         CancellationToken cancellationToken)
