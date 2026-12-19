@@ -171,6 +171,7 @@ public sealed class RobotSessionRegistry(
         }
 
         await PublishSessionSignalRAsync(robotId, session, cancellationToken);
+        await PublishTelemetrySignalRAsync(robotId, session, telemetry, cancellationToken);
 
         foreach (var handler in telemetryHandlers)
         {
@@ -262,6 +263,34 @@ public sealed class RobotSessionRegistry(
         await hub.Clients.Group(RobotHub.LibrarianGroup).SendAsync("RobotSessionUpdated", snapshot, cancellationToken);
         if (session.ReportedActiveMapId is Guid mapId)
             await hub.Clients.Group(RobotHub.MapGroup(mapId)).SendAsync("RobotSessionUpdated", snapshot, cancellationToken);
+    }
+
+    private async Task PublishTelemetrySignalRAsync(
+        Guid robotId,
+        SessionState session,
+        RobotTelemetryRequest telemetry,
+        CancellationToken cancellationToken)
+    {
+        var payload = new
+        {
+            robotId,
+            telemetry.Pose,
+            telemetry.Twist,
+            telemetry.Battery,
+            localizationState = session.LocalizationState,
+            telemetry.NavigationState,
+            telemetry.ActiveGoalId,
+            telemetry.PlannedPath,
+            telemetry.MappingActive,
+            telemetry.NavigationActive,
+            telemetry.NavigationReady,
+            activeMapId = session.ReportedActiveMapId,
+            telemetry.IsCharging
+        };
+
+        await hub.Clients.Group(RobotHub.RobotGroup(robotId)).SendAsync("RobotTelemetryUpdated", payload, cancellationToken);
+        if (session.ReportedActiveMapId is Guid mapId)
+            await hub.Clients.Group(RobotHub.MapGroup(mapId)).SendAsync("RobotTelemetryUpdated", payload, cancellationToken);
     }
 
     private static string NormalizeLocalizationState(string? state)
