@@ -47,11 +47,11 @@ services:
       - ../.mqtt/certs:/opt/emqx/certs:ro
       - emqx_data:/opt/emqx/data
     healthcheck:
-      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/1883'"]
       interval: 10s
-      timeout: 15s
+      timeout: 5s
       retries: 10
-      start_period: 30s
+      start_period: 15s
 
   libbot-api:
     build:
