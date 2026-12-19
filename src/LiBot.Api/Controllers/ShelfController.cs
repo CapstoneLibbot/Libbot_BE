@@ -3,6 +3,7 @@ using LiBot.Application.Models;
 using LiBot.Domain.Library;
 using Microsoft.AspNetCore.Mvc;
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
@@ -11,6 +12,7 @@ using ShelfDeleteResult = LiBot.Application.Models.Shelf.ShelfDeleteResult;
 namespace LiBot.Api.Controllers;
 
 [ApiController]
+[WrapBaseResponse]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/shelves")]
 public sealed class ShelfController(
