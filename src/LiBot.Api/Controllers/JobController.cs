@@ -19,7 +19,7 @@ namespace LiBot.Api.Controllers;
 /// <summary>Tạo và quản lý job; khởi chạy workflow robot và cung cấp trạng thái thực thi.</summary>
 /// <remarks>Job trên runtime SIM giữ trạng thái thực thi tạm thời; job trên runtime REAL được lưu bền vững.</remarks>
 [ApiController]
-[Authorize(Policy = AuthPolicies.LibraryManagement)]
+[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
 [Route("api/jobs")]
 [WrapBaseResponse]
 public class JobController(
@@ -96,6 +96,7 @@ public class JobController(
 
     /// <summary>Tạo job gắn với workflow được chọn.</summary>
     [HttpPost]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)
     {
         var robotId = request.RobotId is { } rid && rid != Guid.Empty ? rid : DefaultRobotId;
@@ -320,6 +321,7 @@ public class JobController(
 
     /// <summary>Xem trước task/step của workflow trước khi tạo hoặc chạy job.</summary>
     [HttpPost("preview")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<ActionResult<JobPreviewResponse>> Preview(JobPreviewRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(request.WorkflowId, out var workflowId)) return BadRequest("A valid workflowId is required.");
@@ -336,6 +338,7 @@ public class JobController(
 
     /// <summary>Cập nhật mô tả, ưu tiên, điểm bắt đầu hoặc điểm đến của job.</summary>
     [HttpPut("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<ActionResult<JobResponse>> Update(Guid id, JobUpdateRequest request, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
@@ -357,6 +360,7 @@ public class JobController(
 
     /// <summary>Xóa job theo ID.</summary>
     [HttpDelete("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
@@ -367,6 +371,7 @@ public class JobController(
 
     /// <summary>Hủy job đang chạy và gửi lệnh hủy đến runtime robot.</summary>
     [HttpPost("{id:guid}/cancel")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
@@ -423,6 +428,7 @@ public class JobController(
 
     /// <summary>Làm sạch toàn bộ job đang kẹt (Running/Pending), nhả lease runtime và gửi lệnh dừng robot.</summary>
     [HttpPost("reset")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> ResetStuckJobs(CancellationToken cancellationToken = default)
     {
         var stuckJobs = await jobData.GetNonTerminalJobsAsync(cancellationToken);
@@ -492,6 +498,7 @@ public class JobController(
 
     /// <summary>Chạy workflow của job trên robot.</summary>
     [HttpPost("{id:guid}/start")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> Start(Guid id, [FromBody] JobStartRequest? request, CancellationToken cancellationToken)
     {
         await StartGate.WaitAsync(cancellationToken);
@@ -781,6 +788,7 @@ public class JobController(
 
     /// <summary>Gửi sự kiện hoặc câu trả lời của người dùng đến workflow robot đang chạy.</summary>
     [HttpPost("{id:guid}/execution/events")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     [SkipBaseResponse]
     public async Task<IActionResult> SubmitExecutionEvent(
         Guid id,
@@ -1098,6 +1106,7 @@ public class JobController(
 
     /// <summary>Đánh dấu job hoàn thành thủ công.</summary>
     [HttpPost("{id:guid}/complete")]
+    [Authorize(Policy = AuthPolicies.LibraryManagement)]
     [SkipBaseResponse]
     public async Task<IActionResult> Complete(Guid id, CancellationToken cancellationToken)
     {
