@@ -14,6 +14,7 @@ using LiBot.Infrastructure;
 using LiBot.Infrastructure.Persistence;
 using LiBot.Infrastructure.Robot;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -100,6 +101,9 @@ authentication.AddJwtBearer(options =>
         }
     };
 });
+authentication.AddScheme<AuthenticationSchemeOptions, RobotHeaderAuthenticationHandler>(
+    RobotHeaderAuthenticationHandler.SchemeName,
+    _ => { });
 builder.Services.AddAuthorization(options =>
 {
     options.FallbackPolicy = new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
@@ -110,10 +114,12 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(AuthPolicies.AdminOnly, policy => policy.RequireRole(AuthRoles.Admin));
     options.AddPolicy(AuthPolicies.LibraryManagement, policy => policy.RequireRole(
         AuthRoles.Librarian, AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.Robot, policy => policy.RequireRole(
-        AuthRoles.Robot, AuthRoles.Admin));
-    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy.RequireRole(
-        AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.Robot, policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, RobotHeaderAuthenticationHandler.SchemeName)
+        .RequireRole(AuthRoles.Robot, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, RobotHeaderAuthenticationHandler.SchemeName)
+        .RequireRole(AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
 });
 
 builder.Services.AddControllers(options =>
