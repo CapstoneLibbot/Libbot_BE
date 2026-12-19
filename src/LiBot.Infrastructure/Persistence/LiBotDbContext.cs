@@ -32,6 +32,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<Zone> Zones => Set<Zone>();
     public DbSet<Aisle> Aisles => Set<Aisle>();
     public DbSet<Shelf> Shelves => Set<Shelf>();
+    public DbSet<ShelfAnchor> ShelfAnchors => Set<ShelfAnchor>();
     public DbSet<ShelfLevel> ShelfLevels => Set<ShelfLevel>();
     public DbSet<Endpoint> Endpoints => Set<Endpoint>();
     public DbSet<EndpointGroup> EndpointGroups => Set<EndpointGroup>();
@@ -156,8 +157,15 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("MAP");
             entity.HasKey(x => x.Id);
             entity.HasOne<Floor>().WithMany().HasForeignKey(x => x.FloorId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.SourceRobotId).OnDelete(DeleteBehavior.NoAction);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
-            entity.Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
+            entity.Property(x => x.CreatedAtUtc).HasColumnName("created_at");
+            entity.Property(x => x.StoragePathPgm).HasColumnName("storage_path_pgm").HasMaxLength(500);
+            entity.Property(x => x.StoragePathYaml).HasColumnName("storage_path_yaml").HasMaxLength(500);
+            entity.Property(x => x.StoragePathPreview).HasColumnName("storage_path_preview").HasMaxLength(500);
+            entity.Property(x => x.ChecksumSha256).HasColumnName("checksum_sha256").HasMaxLength(64);
+            entity.Property(x => x.ZonesChecksum).HasColumnName("zones_checksum").HasMaxLength(64);
+            entity.Ignore(x => x.UpdatedAtUtc);
         });
         modelBuilder.Entity<Floor>(entity =>
         {
@@ -183,9 +191,18 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("SHELF");
             entity.HasKey(x => x.Id);
             entity.HasOne<Aisle>().WithMany().HasForeignKey(x => x.AisleId).OnDelete(DeleteBehavior.NoAction);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+        });
+        modelBuilder.Entity<ShelfAnchor>(entity =>
+        {
+            entity.ToTable("SHELF_ANCHOR");
+            entity.HasKey(x => x.Id);
+            entity.HasOne<Shelf>().WithMany().HasForeignKey(x => x.ShelfId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.StartEndpointId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.EndEndpointId).OnDelete(DeleteBehavior.NoAction);
-            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            entity.HasIndex(x => new { x.ShelfId, x.MapId }).IsUnique();
+            entity.Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
         });
         modelBuilder.Entity<ShelfLevel>(entity =>
         {
@@ -221,6 +238,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.Ignore(x => x.CreatedBy);
             entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.NoAction);
+            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.NoAction);
         });
         modelBuilder.Entity<JobStep>(entity =>
         {
@@ -365,7 +383,6 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         modelBuilder.Entity<Schedule>().Property(x => x.UpdatedAtUtc).HasColumnName("updated_at");
         modelBuilder.Entity<Schedule>().Property(x => x.LastRunAtUtc).HasColumnName("last_run_at");
         modelBuilder.Entity<Schedule>().Property(x => x.NextRunAtUtc).HasColumnName("next_run_at");
-        modelBuilder.Entity<LibraryMap>().Property(x => x.MapData).HasColumnName("map_data");
         modelBuilder.Entity<Book>().Property(x => x.Image).HasColumnName("image_url");
         modelBuilder.Entity<BookItem>().Property(x => x.LastInventoryAtUtc).HasColumnName("last_inventory_at");
         modelBuilder.Entity<Job>().Property(x => x.CreatedAtUtc).HasColumnName("create_at");

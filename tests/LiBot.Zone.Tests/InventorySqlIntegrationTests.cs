@@ -33,12 +33,15 @@ public sealed class InventorySqlIntegrationTests
         await using var db = new LiBotDbContext(options);
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var floor = new Floor("Test " + suffix, 7000 + Random.Shared.Next(1000));
-        var map = new LibraryMap("Map " + suffix, "1", 10, 10, "{}", floor.Id);
+        var map = new LibraryMap("Map " + suffix, floor.Id);
         var aisle = new Aisle(floor.Id, "Aisle " + suffix);
         var pointA = new Endpoint(map.Id, "A " + suffix, 0, 0);
         var pointB = new Endpoint(map.Id, "B " + suffix, 1, 0);
-        var shelfA = new Shelf(aisle.Id, pointA.Id, pointA.Id, "A " + suffix);
-        var shelfB = new Shelf(aisle.Id, pointB.Id, pointB.Id, "B " + suffix);
+        var shelfA = new Shelf(aisle.Id, "A " + suffix);
+        var shelfB = new Shelf(aisle.Id, "B " + suffix);
+        db.AddRange(
+            new ShelfAnchor(shelfA.Id, map.Id, pointA.Id, pointA.Id),
+            new ShelfAnchor(shelfB.Id, map.Id, pointB.Id, pointB.Id));
         var a1 = new ShelfLevel(shelfA.Id, 1); var a2 = new ShelfLevel(shelfA.Id, 2);
         var b1 = new ShelfLevel(shelfB.Id, 1); var b2 = new ShelfLevel(shelfB.Id, 2);
         var book = new Book("ISBN-" + suffix, "Test", "Author");

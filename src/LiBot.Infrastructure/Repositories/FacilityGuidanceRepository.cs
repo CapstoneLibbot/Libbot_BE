@@ -138,8 +138,8 @@ public sealed class FacilityGuidanceRepository(LiBotDbContext db) : IFacilityGui
             new FacilityLocation(
                 map.Id,
                 map.Name,
-                map.Width,
-                map.Height,
+                map.Width ?? 0,
+                map.Height ?? 0,
                 new FacilityGuidanceEndpoint(
                     endpoint.Id,
                     endpoint.Name,

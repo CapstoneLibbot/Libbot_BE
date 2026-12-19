@@ -22,12 +22,10 @@ public sealed class RobotTelemetryController(
 {
     /// <summary>Lấy danh sách runtime robot đã cấu hình cùng trạng thái kết nối.</summary>
     [HttpGet]
-    [AllowAnonymous]
     public ActionResult<IReadOnlyList<RobotRuntimeResponse>> GetAll() => Ok(runtimes.GetAll());
 
     /// <summary>Lấy trạng thái và telemetry mới nhất của một runtime.</summary>
     [HttpGet("{execution_mode}")]
-    [AllowAnonymous]
     public ActionResult<RobotRuntimeResponse> Get(string execution_mode)
     {
         var runtime = runtimes.Get(execution_mode);

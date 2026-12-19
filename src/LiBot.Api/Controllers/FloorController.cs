@@ -13,7 +13,12 @@ namespace LiBot.Api.Controllers;
 public class FloorController : ControllerBase
 {
     private readonly IFloorService _service;
-    public FloorController(IFloorService service) => _service = service ?? throw new ArgumentNullException(nameof(service));
+    private readonly ILibraryMapService _maps;
+    public FloorController(IFloorService service, ILibraryMapService maps)
+    {
+        _service = service ?? throw new ArgumentNullException(nameof(service));
+        _maps = maps ?? throw new ArgumentNullException(nameof(maps));
+    }
 
     [HttpGet]
     public async Task<ActionResult<BaseResponse<FloorListResponse>>> GetAll(
@@ -72,6 +77,43 @@ public class FloorController : ControllerBase
     {
         if (!await _service.DeleteAsync(id, cancellationToken)) return NotFound(Error("Floor was not found."));
         return Ok(BaseResponse<object>.SuccessMessage("Floor deleted successfully."));
+    }
+
+    [HttpGet("{floorId:guid}/maps")]
+    public async Task<IActionResult> GetMaps(
+        Guid floorId,
+        [FromQuery] string? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (await _service.GetByIdAsync(floorId, null, cancellationToken) is null)
+            return NotFound(Error("Floor was not found."));
+
+        LiBot.Domain.Enums.MapStatus? parsedStatus = null;
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            if (!Enum.TryParse<LiBot.Domain.Enums.MapStatus>(status.Trim(), true, out var s))
+                return BadRequest(Error("status must be DRAFT, READY or ARCHIVED."));
+            parsedStatus = s;
+        }
+
+        return Ok(await _maps.GetByFloorAsync(floorId, parsedStatus, cancellationToken));
+    }
+
+    public sealed record CreateFloorMapRequest(string Name, Guid? SourceRobotId = null);
+
+    [HttpPost("{floorId:guid}/maps")]
+    public async Task<IActionResult> CreateMap(
+        Guid floorId,
+        [FromBody] CreateFloorMapRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (await _service.GetByIdAsync(floorId, null, cancellationToken) is null)
+            return NotFound(Error("Floor was not found."));
+        if (string.IsNullOrWhiteSpace(request.Name))
+            return BadRequest(Error("Map name is required."));
+
+        var created = await _maps.CreateDraftAsync(floorId, request.Name, request.SourceRobotId, cancellationToken);
+        return Created($"/api/maps/{created.Id}", created);
     }
 
     private static bool ValidPaging(int page, int pageSize) => page >= 1 && pageSize is >= 1 and <= 100 && (long)(page - 1) * pageSize <= int.MaxValue;

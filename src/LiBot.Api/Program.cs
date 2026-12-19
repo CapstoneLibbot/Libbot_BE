@@ -211,6 +211,9 @@ builder.Services.AddSwaggerGen(options =>
 });
 builder.Services.AddLiBotApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSingleton<MapFileStorage>();
+builder.Services.AddSingleton<MediaMtxTokenService>();
+builder.Services.AddSingleton<IdleReturnCoordinator>();
 builder.Services.AddSingleton<RobotSessionRegistry>();
 builder.Services.AddSingleton<IRobotSessionRegistry>(provider => provider.GetRequiredService<RobotSessionRegistry>());
 builder.Services.AddHostedService(provider => provider.GetRequiredService<RobotSessionRegistry>());

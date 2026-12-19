@@ -41,7 +41,7 @@ public class ShelfRepository(LiBotDbContext db) : IShelfRepository
 
     public async Task<ShelfResponse> CreateAsync(ShelfWriteRequest request, string? expand, CancellationToken cancellationToken)
     {
-        var entity = new Shelf(request.AisleId, request.StartEndpointId, request.EndEndpointId,
+        var entity = new Shelf(request.AisleId,
             request.Name, request.Description,
             Enum.TryParse<ShelfStatus>(request.Status, true, out var status) ? status : ShelfStatus.Active);
         db.Shelves.Add(entity);
@@ -53,7 +53,7 @@ public class ShelfRepository(LiBotDbContext db) : IShelfRepository
     {
         var entity = await db.Shelves.FirstOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (entity is null) return null;
-        entity.Update(request.AisleId, request.StartEndpointId, request.EndEndpointId,
+        entity.Update(request.AisleId,
             request.Name, request.Description,
             Enum.TryParse<ShelfStatus>(request.Status, true, out var status) ? status : ShelfStatus.Active);
         await db.SaveChangesAsync(cancellationToken);
@@ -153,7 +153,7 @@ public class ShelfRepository(LiBotDbContext db) : IShelfRepository
         var levels = expansions.Contains("levels")
             ? await db.ShelfLevels.AsNoTracking().Where(item => shelfIds.Contains(item.ShelfId)).ToListAsync(cancellationToken)
             : [];
-        return entities.Select(item => new ShelfResponse(item.Id, item.AisleId, item.StartEndpointId, item.EndEndpointId,
+        return entities.Select(item => new ShelfResponse(item.Id, item.AisleId,
             item.Name, item.Description, item.Status.ToString(),
             aisles.TryGetValue(item.AisleId, out var aisle) ? new ShelfAisleResponse(aisle.Id, aisle.Name, aisle.FloorId) : null,
             expansions.Contains("levels") ? levels.Where(level => level.ShelfId == item.Id).OrderBy(level => level.LevelNumber)

@@ -80,6 +80,6 @@ public class ZoneRepository(LiBotDbContext db) : IZoneRepository
             : [];
         return entities.Select(item => new ZoneResponse(item.Id, item.MapId, item.Name, item.Description, item.ZoneType, item.MaxSpeed,
             item.MinX, item.MinY, item.MaxX, item.MaxY, item.IsActive, item.CreatedAtUtc,
-            maps.TryGetValue(item.MapId, out var map) ? new ZoneMapResponse(map.Id, map.Name, map.Version, map.Width, map.Height) : null)).ToList();
+            maps.TryGetValue(item.MapId, out var map) ? new ZoneMapResponse(map.Id, map.Name, map.Status.ToString(), map.Width, map.Height) : null)).ToList();
     }
 }

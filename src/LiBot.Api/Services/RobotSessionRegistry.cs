@@ -230,6 +230,9 @@ public sealed class RobotSessionRegistry(
         }
 
         session.DesiredActiveMapId = robot.DesiredActiveMapId;
+        var model = await db.RobotModels.AsNoTracking().FirstOrDefaultAsync(m => m.Id == robot.ModelId, cancellationToken);
+        if (model is not null)
+            session.EffectiveParams = model.GetEffectiveParams(robot.ParamOverrides);
 
         robot.UpdateRuntimeState(
             session.ConnectionState,
@@ -253,6 +256,8 @@ public sealed class RobotSessionRegistry(
         var group = RobotHub.RobotGroup(robotId);
         await hub.Clients.Group(group).SendAsync("RobotSessionUpdated", snapshot, cancellationToken);
         await hub.Clients.Group(RobotHub.LibrarianGroup).SendAsync("RobotSessionUpdated", snapshot, cancellationToken);
+        if (session.ReportedActiveMapId is Guid mapId)
+            await hub.Clients.Group(RobotHub.MapGroup(mapId)).SendAsync("RobotSessionUpdated", snapshot, cancellationToken);
     }
 
     private static string NormalizeLocalizationState(string? state)
@@ -278,6 +283,7 @@ public sealed class RobotSessionRegistry(
         public double? BatteryPct { get; set; }
         public DateTime? LastSeenAtUtc { get; set; }
         public RobotTelemetryRequest? LatestTelemetry { get; set; }
+        public RobotEffectiveParams? EffectiveParams { get; set; }
 
         public string? LastPersistedConnectionState { get; set; }
         public string? LastPersistedLocalizationState { get; set; }
@@ -298,6 +304,7 @@ public sealed class RobotSessionRegistry(
             IsCharging,
             BatteryPct,
             LastSeenAtUtc,
-            LatestTelemetry);
+            LatestTelemetry,
+            EffectiveParams);
     }
 }

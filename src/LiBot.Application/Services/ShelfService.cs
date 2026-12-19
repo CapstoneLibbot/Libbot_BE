@@ -62,10 +62,9 @@ public class ShelfService(IShelfRepository repository) : IShelfService
 
     private async Task ValidateShelfAsync(ShelfWriteRequest request, CancellationToken cancellationToken)
     {
-        if (request.AisleId == Guid.Empty || request.StartEndpointId == Guid.Empty
-            || request.EndEndpointId == Guid.Empty || string.IsNullOrWhiteSpace(request.Name)
+        if (request.AisleId == Guid.Empty || string.IsNullOrWhiteSpace(request.Name)
             || !Enum.TryParse<ShelfStatus>(request.Status, true, out _))
-            throw new ArgumentException("aisleId, startEndpointId, endEndpointId, name and status are required.");
+            throw new ArgumentException("aisleId, name and status are required.");
         if (!await repository.AisleExistsAsync(request.AisleId, cancellationToken)) throw new KeyNotFoundException("Aisle was not found.");
     }
 

@@ -7,8 +7,13 @@ internal static class MapBoundsValidator
 {
     public static bool Contains(MapResponse map, double x, double y)
     {
+        var width = map.Width ?? 0;
+        var height = map.Height ?? 0;
+        if (width <= 0 || height <= 0)
+            return false;
+
         if (!TryGetGrid(map, out var resolution, out var originX, out var originY, out var originYaw))
-            return x >= 0 && y >= 0 && x <= map.Width && y <= map.Height;
+            return x >= 0 && y >= 0 && x <= width && y <= height;
 
         var cosine = Math.Cos(originYaw);
         var sine = Math.Sin(originYaw);
@@ -17,21 +22,26 @@ internal static class MapBoundsValidator
         var localX = cosine * dx + sine * dy;
         var localY = -sine * dx + cosine * dy;
         return localX >= 0 && localY >= 0
-            && localX <= map.Width * resolution
-            && localY <= map.Height * resolution;
+            && localX <= width * resolution
+            && localY <= height * resolution;
     }
 
     public static bool Contains(MapResponse map, double minX, double minY, double maxX, double maxY)
     {
+        var width = map.Width ?? 0;
+        var height = map.Height ?? 0;
+        if (width <= 0 || height <= 0)
+            return false;
+
         if (!TryGetGrid(map, out var resolution, out var originX, out var originY, out var originYaw))
-            return minX >= 0 && minY >= 0 && maxX <= map.Width && maxY <= map.Height;
+            return minX >= 0 && minY >= 0 && maxX <= width && maxY <= height;
 
         var cosine = Math.Cos(originYaw);
         var sine = Math.Sin(originYaw);
         var corners = new[]
         {
-            (0d, 0d), (map.Width * resolution, 0d),
-            (0d, map.Height * resolution), (map.Width * resolution, map.Height * resolution)
+            (0d, 0d), (width * resolution, 0d),
+            (0d, height * resolution), (width * resolution, height * resolution)
         }.Select(point => (
             X: originX + cosine * point.Item1 - sine * point.Item2,
             Y: originY + sine * point.Item1 + cosine * point.Item2)).ToArray();
@@ -78,8 +88,13 @@ internal static class MapBoundsValidator
         out double originY,
         out double originYaw)
     {
-        resolution = 0;
-        originX = originY = originYaw = 0;
+        resolution = map.Resolution ?? 0;
+        originX = map.OriginX ?? 0;
+        originY = map.OriginY ?? 0;
+        originYaw = map.OriginYaw ?? 0;
+        if (map.Resolution is > 0 && map.OriginX is not null && map.OriginY is not null)
+            return double.IsFinite(resolution) && double.IsFinite(originX) && double.IsFinite(originY) && double.IsFinite(originYaw);
+
         if (map.Data is not { } data || data.ValueKind != JsonValueKind.Object
             || !data.TryGetProperty("resolution", out var resolutionValue)
             || !resolutionValue.TryGetDouble(out resolution)

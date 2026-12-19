@@ -81,6 +81,8 @@ public sealed class RobotManagementRepository(LiBotDbContext db) : IRobotManagem
         return new DeviceMapConfig(
             map.Id,
             map.FloorId,
+            map.ChecksumSha256,
+            map.ZonesChecksum,
             $"/api/maps/{map.Id:D}/files",
             zones,
             endpoints);

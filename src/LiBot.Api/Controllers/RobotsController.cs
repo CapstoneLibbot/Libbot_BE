@@ -1,8 +1,13 @@
 using LiBot.Api.Authentication;
+using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Domain.Enums;
+using LiBot.Domain.Robot;
+using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -11,6 +16,12 @@ namespace LiBot.Api.Controllers;
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 public sealed class RobotsController(
     IRobotManagementService service,
+    IRobotManagementRepository robotRepository,
+    ILibraryMapRepository mapRepository,
+    IRobotSessionRegistry sessions,
+    IRobotCommandClient commandClient,
+    MediaMtxTokenService streamTokens,
+    LiBotDbContext db,
     IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
@@ -68,6 +79,150 @@ public sealed class RobotsController(
         Guid id,
         CancellationToken cancellationToken) =>
         ToActionResult(await service.DecommissionAsync(id, cancellationToken));
+
+    public sealed record ActivateMapRequest(Guid MapId);
+
+    [HttpPut("{id:guid}/active-map")]
+    public async Task<IActionResult> SetActiveMap(
+        Guid id,
+        [FromBody] ActivateMapRequest request,
+        CancellationToken cancellationToken)
+    {
+        var robot = await db.Robots.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        if (robot is null)
+            return NotFound(new { message = "Robot not found." });
+        if (robot.ProvisioningState != RobotProvisioningStates.Active)
+            return Conflict(new { message = "Robot must be ACTIVE before activating a map." });
+
+        var session = sessions.Get(id);
+        if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+            return Conflict(new { message = "Robot must be ONLINE to activate a map." });
+
+        var hasRunningJob = await db.Jobs.AsNoTracking()
+            .AnyAsync(j => j.RobotId == id && j.Status == "Running", cancellationToken);
+        if (hasRunningJob)
+            return Conflict(new { message = "Cannot switch active map while a job is Running." });
+
+        var map = await mapRepository.GetByIdAsync(request.MapId, tracking: false, cancellationToken);
+        if (map is null)
+            return NotFound(new { message = "Map not found." });
+        if (map.Status != MapStatus.READY)
+            return Conflict(new { message = "Only READY maps can be activated." });
+
+        var endpoints = await db.Endpoints.AsNoTracking()
+            .Where(e => e.MapId == map.Id && e.IsActive)
+            .ToListAsync(cancellationToken);
+        var chargerCount = endpoints.Count(e => string.Equals(e.EndpointType, "CHARGER", StringComparison.OrdinalIgnoreCase));
+        var parkCount = endpoints.Count(e => string.Equals(e.EndpointType, "PARK", StringComparison.OrdinalIgnoreCase));
+        if (chargerCount == 0 || parkCount == 0)
+        {
+            return Conflict(new
+            {
+                message = "Map must have at least 1 active CHARGER endpoint and 1 active PARK endpoint before activation.",
+                chargerCount,
+                parkCount
+            });
+        }
+
+        robot.SetDesiredActiveMap(map.Id);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var assignedCount = await db.Robots.AsNoTracking()
+            .CountAsync(r => r.DesiredActiveMapId == map.Id && r.ProvisioningState != RobotProvisioningStates.Decommissioned, cancellationToken);
+        var totalFloorShelves = await (
+            from shelf in db.Shelves.AsNoTracking()
+            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
+            where aisle.FloorId == map.FloorId && shelf.Status == ShelfStatus.Active
+            select shelf.Id
+        ).CountAsync(cancellationToken);
+        var anchoredCount = await db.ShelfAnchors.AsNoTracking()
+            .CountAsync(a => a.MapId == map.Id, cancellationToken);
+
+        var desiredMapConfig = await robotRepository.GetDesiredMapConfigAsync(map.Id, cancellationToken);
+        await commandClient.PublishCommandAsync(
+            robot.Id,
+            "activate_map",
+            desiredMapConfig,
+            60,
+            cancellationToken);
+
+        var warnings = new List<string>();
+        if (assignedCount > parkCount)
+            warnings.Add($"Assigned robots ({assignedCount}) exceed PARK endpoints ({parkCount}).");
+        if (anchoredCount < totalFloorShelves)
+            warnings.Add($"{totalFloorShelves - anchoredCount} shelf(s) on this floor do not have SHELF_ANCHOR on this map.");
+
+        return Ok(new
+        {
+            robotId = robot.Id,
+            desiredActiveMapId = map.Id,
+            warnings
+        });
+    }
+
+    public sealed record MappingControlRequest(Guid MapId);
+
+    [HttpPost("{id:guid}/mapping/start")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public async Task<IActionResult> StartMapping(
+        Guid id,
+        [FromBody] MappingControlRequest request,
+        CancellationToken cancellationToken)
+    {
+        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        if (robot is null) return NotFound(new { message = "Robot not found." });
+        if (robot.ProvisioningState != RobotProvisioningStates.Active)
+            return Conflict(new { message = "Robot must be ACTIVE to start mapping." });
+
+        var session = sessions.Get(id);
+        if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+            return Conflict(new { message = "Robot must be ONLINE to start mapping." });
+
+        var hasRunningJob = await db.Jobs.AsNoTracking()
+            .AnyAsync(j => j.RobotId == id && j.Status == "Running", cancellationToken);
+        if (hasRunningJob)
+            return Conflict(new { message = "Cannot start mapping while a job is Running." });
+
+        var map = await mapRepository.GetByIdAsync(request.MapId, tracking: false, cancellationToken);
+        if (map is null) return NotFound(new { message = "Draft map not found." });
+        if (map.Status != MapStatus.DRAFT)
+            return Conflict(new { message = "Only DRAFT maps can be scanned with SLAM." });
+
+        await commandClient.PublishCommandAsync(id, "start_mapping", new { map_id = map.Id }, 30, cancellationToken);
+        return Accepted(new { robotId = id, mapId = map.Id });
+    }
+
+    [HttpPost("{id:guid}/mapping/finish")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public async Task<IActionResult> FinishMapping(
+        Guid id,
+        [FromBody] MappingControlRequest request,
+        CancellationToken cancellationToken)
+    {
+        var session = sessions.Get(id);
+        if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+            return Conflict(new { message = "Robot must be ONLINE to finish mapping." });
+
+        await commandClient.PublishCommandAsync(id, "finish_mapping", new { map_id = request.MapId }, 60, cancellationToken);
+        return Accepted(new { robotId = id, mapId = request.MapId });
+    }
+
+    [HttpPost("{id:guid}/stream-token")]
+    public async Task<IActionResult> IssueStreamToken(Guid id, CancellationToken cancellationToken)
+    {
+        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        if (robot is null) return NotFound(new { message = "Robot not found." });
+
+        var (token, expiresAtUtc) = streamTokens.IssueToken(id);
+        var whepBaseUrl = configuration["MediaMtx:PublicWhepBaseUrl"] ?? "/mediamtx";
+        return Ok(new
+        {
+            robotId = id,
+            streamToken = token,
+            expiresAtUtc,
+            whepUrl = $"{whepBaseUrl.TrimEnd('/')}/robots/{id:D}/whep?token={token}"
+        });
+    }
 
     private DeviceJsonEndpointOptions BuildEndpointOptions()
     {

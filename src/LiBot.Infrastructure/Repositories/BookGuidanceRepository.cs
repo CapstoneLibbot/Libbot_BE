@@ -125,8 +125,10 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
             join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
             join floor in db.Floors.AsNoTracking() on aisle.FloorId equals floor.Id
+            join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId into anchors
+            from anchor in anchors.DefaultIfEmpty()
             join endpoint in db.Endpoints.AsNoTracking().Where(item => item.IsActive)
-                on shelf.StartEndpointId equals endpoint.Id into endpoints
+                on anchor.StartEndpointId equals endpoint.Id into endpoints
             from endpoint in endpoints.DefaultIfEmpty()
             where copy.BookId == bookId
             select new
@@ -171,8 +173,10 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
             from level in levels.DefaultIfEmpty()
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
             from shelf in shelves.DefaultIfEmpty()
+            join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId into anchors
+            from anchor in anchors.DefaultIfEmpty()
             join endpoint in db.Endpoints.AsNoTracking().Where(e => e.IsActive)
-                on shelf.StartEndpointId equals endpoint.Id into endpoints
+                on anchor.StartEndpointId equals endpoint.Id into endpoints
             from endpoint in endpoints.DefaultIfEmpty()
             where item.Id == bookItemId && item.BookId == bookId
             select new

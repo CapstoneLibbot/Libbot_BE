@@ -1,23 +1,27 @@
+using LiBot.Api.Authentication;
+using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using LiBot.Domain.Library;
-using LiBot.Application.Models;
-using LiBot.Application.Services.Robot;
-using Microsoft.AspNetCore.Mvc;
-using LiBot.Api.Authentication;
+using LiBot.Domain.Robot;
+using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
-/// <summary>CRUD zones and keep the active robot navigation filters in sync.</summary>
+/// <summary>CRUD zones, recompute MAP.zones_checksum, and push updates to all ONLINE robots on the map.</summary>
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/zones")]
 public sealed class ZoneController(
     ILibraryResourceService<Zone, ZoneDto> service,
     ILibraryMapService maps,
-    IRobotRuntimeService runtimes,
+    LiBotDbContext db,
+    IRobotSessionRegistry sessions,
+    IRobotCommandClient commandClient,
     ILogger<ZoneController> logger) : LibraryResourceController<Zone, ZoneDto>(service)
 {
     [HttpPost]
@@ -88,23 +92,54 @@ public sealed class ZoneController(
 
     private async Task RefreshActiveRuntimeZones(Guid mapId, CancellationToken cancellationToken)
     {
-        var policies = (await ResourceService.GetAllAsync(cancellationToken))
+        var zonesChecksum = await maps.RecomputeZonesChecksumAsync(mapId, cancellationToken);
+        var activeZones = (await ResourceService.GetAllAsync(cancellationToken))
             .Where(zone => zone.MapId == mapId && zone.IsActive)
-            .Select(zone => new NavigationZonePolicy(
-                zone.ZoneType, zone.MinX, zone.MinY, zone.MaxX, zone.MaxY, zone.MaxSpeed))
+            .Select(zone => new
+            {
+                zone.Id,
+                zone.Name,
+                zone.ZoneType,
+                zone.MaxSpeed,
+                zone.MinX,
+                zone.MinY,
+                zone.MaxX,
+                zone.MaxY
+            })
             .ToList();
 
-        foreach (var runtime in runtimes.GetAll().Where(runtime =>
-                     runtime.NavigationActive
-                     && Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId)
-                     && activeMapId == mapId))
+        var onlineRobotsOnMap = await db.Robots.AsNoTracking()
+            .Where(r => r.ProvisioningState == RobotProvisioningStates.Active
+                        && r.ReportedActiveMapId == mapId)
+            .Select(r => r.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var robotId in onlineRobotsOnMap)
         {
-            var result = await runtimes.UpdateNavigationZonesAsync(
-                runtime.Id, mapId, policies, cancellationToken);
-            if (!result.Success)
-                logger.LogWarning(
-                    "Zone changes for map {MapId} were saved but not applied to active runtime {ExecutionMode}: {Error}",
-                    mapId, runtime.Id, result.Error);
+            var session = sessions.Get(robotId);
+            if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+                continue;
+
+            try
+            {
+                await commandClient.PublishCommandAsync(
+                    robotId,
+                    "update_navigation_zones",
+                    new
+                    {
+                        map_id = mapId,
+                        zones_checksum = zonesChecksum,
+                        zones = activeZones
+                    },
+                    30,
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex,
+                    "Zone changes for map {MapId} were saved but not pushed to robot {RobotId}.",
+                    mapId, robotId);
+            }
         }
     }
 }

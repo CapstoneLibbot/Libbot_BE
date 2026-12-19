@@ -15,29 +15,16 @@ namespace LiBot.Api.Controllers;
 [Route("api/shelves")]
 public sealed class ShelfController(
     ILibraryResourceService<Shelf, ShelfDto> service,
-    ILibraryResourceService<LibraryEndpoint, EndpointDto> endpoints,
     IShelfService shelfOperations)
     : LibraryResourceController<Shelf, ShelfDto>(service)
 {
     [HttpPost]
-    public override async Task<IActionResult> Create(ShelfDto dto, CancellationToken cancellationToken)
-    {
-        if (await endpoints.GetByIdAsync(dto.StartEndpointId, cancellationToken) is null
-            || await endpoints.GetByIdAsync(dto.EndEndpointId, cancellationToken) is null)
-            return BadRequest(new { message = "Endpoint was not found." });
-
-        return await base.Create(dto, cancellationToken);
-    }
+    public override Task<IActionResult> Create(ShelfDto dto, CancellationToken cancellationToken) =>
+        base.Create(dto, cancellationToken);
 
     [HttpPut("{id:guid}")]
-    public override async Task<IActionResult> Update(Guid id, ShelfDto dto, CancellationToken cancellationToken)
-    {
-        if (await endpoints.GetByIdAsync(dto.StartEndpointId, cancellationToken) is null
-            || await endpoints.GetByIdAsync(dto.EndEndpointId, cancellationToken) is null)
-            return BadRequest(new { message = "Endpoint was not found." });
-
-        return await base.Update(id, dto, cancellationToken);
-    }
+    public override Task<IActionResult> Update(Guid id, ShelfDto dto, CancellationToken cancellationToken) =>
+        base.Update(id, dto, cancellationToken);
 
     [HttpDelete("{id:guid}")]
     public override async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)

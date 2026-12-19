@@ -90,6 +90,8 @@ public sealed record DeviceEndpointConfig(
 public sealed record DeviceMapConfig(
     [property: JsonPropertyName("map_id")] Guid MapId,
     [property: JsonPropertyName("floor_id")] Guid FloorId,
+    [property: JsonPropertyName("checksum_sha256")] string? ChecksumSha256,
+    [property: JsonPropertyName("zones_checksum")] string? ZonesChecksum,
     [property: JsonPropertyName("download_url")] string DownloadUrl,
     IReadOnlyList<DeviceZoneConfig> Zones,
     IReadOnlyList<DeviceEndpointConfig> Endpoints);

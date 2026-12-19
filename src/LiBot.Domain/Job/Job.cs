@@ -10,6 +10,7 @@ public class Job
     public Guid? CreatedBy { get; private set; }
     public Guid RobotId { get; private set; }
     public Guid WorkflowId { get; private set; }
+    public Guid? MapId { get; private set; }
     public int Priority { get; private set; }
     public string ScopeContext { get; private set; } = "{}";
     public void SetScopeContext(string? scopeContext)
@@ -35,7 +36,7 @@ public class Job
 
     private Job() => Name = string.Empty;
 
-    public Job(string name, string? description, Guid robotId, Guid workflowId, Guid? createdBy = null, int priority = 0)
+    public Job(string name, string? description, Guid robotId, Guid workflowId, Guid? createdBy = null, int priority = 0, Guid? mapId = null)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Job name is required.", nameof(name));
@@ -50,7 +51,10 @@ public class Job
         RobotId = robotId;
         WorkflowId = workflowId;
         Priority = priority;
+        MapId = mapId;
     }
+
+    public void SetMapId(Guid? mapId) => MapId = mapId;
 
     public void Start()
     {

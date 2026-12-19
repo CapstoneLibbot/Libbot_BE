@@ -701,7 +701,7 @@ public sealed class WorkflowDataController(
     }
 
     [HttpPost("patrol/observations")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> RecordPatrolObservation(PatrolObservationRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);
@@ -717,7 +717,7 @@ public sealed class WorkflowDataController(
 
     /// <summary>Tổng hợp quan sát và lưu/trả báo cáo tuần tra.</summary>
     [HttpPost("patrol/reports")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> FinalizePatrol(PatrolFinalizeRequest request, CancellationToken cancellationToken)
     {
         var task = await dataService.GetJobAsync(request.JobId, cancellationToken);

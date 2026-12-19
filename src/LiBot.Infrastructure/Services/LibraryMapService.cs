@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
@@ -10,8 +12,17 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
 {
     public async Task<IReadOnlyList<MapResponse>> GetAllAsync(CancellationToken cancellationToken)
     {
-        var maps = await repository.GetAllAsync(occupancyMaps: false, cancellationToken);
-        return maps.OrderBy(map => map.Name).Select(ToResponse).ToList();
+        var maps = await repository.GetAllAsync(cancellationToken);
+        return maps.Select(ToResponse).ToList();
+    }
+
+    public async Task<IReadOnlyList<MapResponse>> GetByFloorAsync(
+        Guid floorId,
+        MapStatus? status,
+        CancellationToken cancellationToken)
+    {
+        var maps = await repository.GetByFloorAsync(floorId, status, cancellationToken);
+        return maps.Select(ToResponse).ToList();
     }
 
     public async Task<IReadOnlyList<EndpointDto>> GetEndpointsByMapIdAsync(Guid mapId, CancellationToken cancellationToken)
@@ -41,60 +52,113 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
         return map is null ? null : ToResponse(map);
     }
 
-    public async Task<MapResponse> CreateAsync(MapWriteRequest request, CancellationToken cancellationToken)
-    {
-        if (request.FloorId == Guid.Empty)
-            throw new ArgumentException("floorId is required.", nameof(request));
-        var status = ParseStatus(request.Status);
-        var map = new LibraryMap(request.Name, request.Version ?? string.Empty, request.Width, request.Height,
-            request.Data?.GetRawText() ?? "{}", request.FloorId, status);
-        await repository.AddAsync(map, cancellationToken);
-        return ToResponse(map);
-    }
+    public Task<MapResponse> CreateAsync(MapWriteRequest request, CancellationToken cancellationToken) =>
+        CreateDraftAsync(request.FloorId, request.Name, null, cancellationToken);
 
-    public async Task<MapResponse> SaveRobotSnapshotAsync(string name, OccupancyGridDto grid, string robotPath,
+    public async Task<MapResponse> CreateDraftAsync(
+        Guid floorId,
+        string name,
+        Guid? sourceRobotId,
         CancellationToken cancellationToken)
     {
-        var mapName = name.Trim();
-        var version = (await repository.CountByNameAsync(mapName, cancellationToken) + 1).ToString();
-        var data = JsonSerializer.Serialize(new
-        {
-            format = "occupancy-grid-v1",
-            resolution = grid.Resolution,
-            origin = new[] { grid.OriginX, grid.OriginY, grid.OriginYaw },
-            timestamp = grid.Timestamp,
-            cells = grid.Data,
-            robotPath
-        });
-        var floorId = await repository.GetFirstFloorIdAsync(cancellationToken)
-            ?? throw new InvalidOperationException("Create a floor before saving a robot map.");
-        var map = new LibraryMap(mapName, version, checked((int)grid.Width), checked((int)grid.Height), data, floorId);
+        if (floorId == Guid.Empty)
+            throw new ArgumentException("floorId is required.", nameof(floorId));
+
+        var map = new LibraryMap(name, floorId, sourceRobotId, MapStatus.DRAFT);
         await repository.AddAsync(map, cancellationToken);
         return ToResponse(map);
     }
 
-    public async Task<string?> GetRobotMapPathAsync(Guid id, CancellationToken cancellationToken)
+    public async Task<MapResponse?> MarkReadyAsync(
+        Guid mapId,
+        int width,
+        int height,
+        double resolution,
+        double originX,
+        double originY,
+        double originYaw,
+        string storagePathPgm,
+        string storagePathYaml,
+        string storagePathPreview,
+        string checksumSha256,
+        CancellationToken cancellationToken)
     {
-        var map = await repository.GetByIdAsync(id, tracking: false, cancellationToken);
+        var map = await repository.GetByIdAsync(mapId, tracking: true, cancellationToken);
         if (map is null) return null;
-        try
+
+        map.MarkReady(
+            width,
+            height,
+            resolution,
+            originX,
+            originY,
+            originYaw,
+            storagePathPgm,
+            storagePathYaml,
+            storagePathPreview,
+            checksumSha256);
+
+        await repository.SaveChangesAsync(cancellationToken);
+        return ToResponse(map);
+    }
+
+    public async Task<MapResponse?> ArchiveAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var map = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
+        if (map is null) return null;
+        if (await repository.HasRobotReferencesAsync(id, cancellationToken))
+            throw new InvalidOperationException("Cannot archive a map that is currently assigned to a robot.");
+
+        map.Archive();
+        await repository.SaveChangesAsync(cancellationToken);
+        return ToResponse(map);
+    }
+
+    public async Task<MapResponse?> RestoreAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var map = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
+        if (map is null) return null;
+        if (string.IsNullOrWhiteSpace(map.StoragePathPgm) || !File.Exists(map.StoragePathPgm) ||
+            string.IsNullOrWhiteSpace(map.StoragePathYaml) || !File.Exists(map.StoragePathYaml))
         {
-            using var json = JsonDocument.Parse(map.MapData);
-            return json.RootElement.TryGetProperty("robotPath", out var path) && path.ValueKind == JsonValueKind.String
-                ? path.GetString()
-                : string.Empty;
+            throw new InvalidOperationException("Map files on disk are missing; cannot restore archived map.");
         }
-        catch (JsonException) { return string.Empty; }
+
+        map.Restore();
+        await repository.SaveChangesAsync(cancellationToken);
+        return ToResponse(map);
+    }
+
+    public async Task<string?> RecomputeZonesChecksumAsync(Guid mapId, CancellationToken cancellationToken)
+    {
+        var map = await repository.GetByIdAsync(mapId, tracking: true, cancellationToken);
+        if (map is null) return null;
+
+        var zones = await repository.GetZonesByMapIdAsync(mapId, cancellationToken);
+        var payload = JsonSerializer.Serialize(
+            zones.Where(z => z.IsActive)
+                .OrderBy(z => z.Id)
+                .Select(z => new
+                {
+                    z.Id,
+                    z.ZoneType,
+                    z.MaxSpeed,
+                    z.MinX,
+                    z.MinY,
+                    z.MaxX,
+                    z.MaxY
+                }));
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        map.SetZonesChecksum(hash);
+        await repository.SaveChangesAsync(cancellationToken);
+        return hash;
     }
 
     public async Task<MapResponse?> UpdateAsync(Guid id, MapWriteRequest request, CancellationToken cancellationToken)
     {
         var map = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
         if (map is null) return null;
-        map.Update(request.Name, request.Version ?? map.Version, request.Width, request.Height,
-            request.Data?.GetRawText() ?? map.MapData,
-            request.FloorId == Guid.Empty ? map.FloorId : request.FloorId,
-            request.Status is null ? map.Status : ParseStatus(request.Status));
+        map.UpdateMetadata(request.Name, request.FloorId == Guid.Empty ? map.FloorId : request.FloorId);
         await repository.SaveChangesAsync(cancellationToken);
         return ToResponse(map);
     }
@@ -103,14 +167,33 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
     {
         var map = await repository.GetByIdAsync(id, tracking: true, cancellationToken);
         if (map is null) return false;
+        if (map.Status != MapStatus.DRAFT)
+            throw new InvalidOperationException("Only DRAFT maps can be permanently deleted. Archive READY maps instead.");
+        if (await repository.HasRobotReferencesAsync(id, cancellationToken))
+            throw new InvalidOperationException("Cannot delete a map referenced by a robot.");
+
         repository.Remove(map);
         await repository.SaveChangesAsync(cancellationToken);
         return true;
     }
 
     private static MapResponse ToResponse(LibraryMap map) =>
-        new(map.Id, map.Name, map.Width, map.Height, ParseData(map.MapData), map.Version, map.FloorId,
-            map.Status.ToString());
+        new(
+            map.Id,
+            map.Name,
+            map.Width,
+            map.Height,
+            map.Resolution,
+            map.OriginX,
+            map.OriginY,
+            map.OriginYaw,
+            map.ChecksumSha256,
+            map.ZonesChecksum,
+            map.FloorId,
+            map.SourceRobotId,
+            map.Status.ToString(),
+            map.CreatedAtUtc,
+            map.Status == MapStatus.READY ? $"/api/maps/{map.Id}/preview" : null);
 
     private static TDto ToResourceResponse<TEntity, TDto>(TEntity entity)
         where TEntity : class
@@ -119,18 +202,5 @@ public sealed class LibraryMapService(ILibraryMapRepository repository) : ILibra
         var dto = new TDto();
         dto.LoadFrom(entity);
         return dto;
-    }
-
-    private static JsonElement? ParseData(string value)
-    {
-        try { return JsonDocument.Parse(value).RootElement.Clone(); }
-        catch (JsonException) { return null; }
-    }
-
-    private static MapStatus ParseStatus(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return MapStatus.Active;
-        if (Enum.TryParse<MapStatus>(value, true, out var status) && Enum.IsDefined(status)) return status;
-        throw new ArgumentException("status must be Active or Archived.", nameof(value));
     }
 }

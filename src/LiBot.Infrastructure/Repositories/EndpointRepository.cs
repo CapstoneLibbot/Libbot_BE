@@ -100,7 +100,7 @@ public class EndpointRepository(LiBotDbContext db) : IEndpointRepository
             endpoint.Theta,
             endpoint.IsActive,
             maps.TryGetValue(endpoint.MapId, out var map)
-                ? new EndpointMapResponse(map.Id, map.Name, map.Version, map.Width, map.Height, map.MapData)
+                ? new EndpointMapResponse(map.Id, map.Name, map.Status.ToString(), map.Width, map.Height)
                 : null)).ToList();
     }
 }

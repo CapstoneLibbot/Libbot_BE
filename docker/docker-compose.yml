@@ -70,6 +70,8 @@ services:
       RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
       RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
       InventoryVision__BaseUrl: http://inventory-vision:8001
+      Maps__StorageRoot: /var/lib/libbot/maps
+      MediaMtx__PublicWhepBaseUrl: ${MEDIAMTX_PUBLIC_WHEP_URL:-http://127.0.0.1:8889}
     depends_on:
       mqtt-broker:
         condition: service_healthy
@@ -83,6 +85,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ../.mqtt/certs:/mqtt-certs:ro
+      - libbot_maps:/var/lib/libbot/maps
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
       interval: 5s
@@ -137,6 +140,26 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: libot-mediamtx
+    restart: unless-stopped
+    environment:
+      MTX_AUTHMETHOD: http
+      MTX_AUTHHTTPADDRESS: http://libbot-api:8080/api/internal/mediamtx/auth
+      MTX_WEBRTC: "yes"
+      MTX_WEBRTCADDRESS: ":8889"
+      MTX_RTSPADDRESS: ":8554"
+    depends_on:
+      libbot-api:
+        condition: service_healthy
+    networks:
+      - libot-network
+    ports:
+      - "${MEDIAMTX_RTSP_PORT:-8554}:8554"
+      - "${MEDIAMTX_WEBRTC_PORT:-8889}:8889"
+      - "${MEDIAMTX_UDP_PORT:-8189}:8189/udp"
+
 networks:
   libot-network:
     name: libot-network
@@ -144,3 +167,4 @@ networks:
 volumes:
   sqlserver_data:
   emqx_data:
+  libbot_maps:

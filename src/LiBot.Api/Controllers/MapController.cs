@@ -1,48 +1,45 @@
-using System.Text.Json;
+using LiBot.Api.Authentication;
+using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Domain.Enums;
 using LiBot.Domain.Library;
-using Microsoft.AspNetCore.Mvc;
-using LiBot.Api.Authentication;
+using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
-using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
-/// <summary>Quản lý bản đồ thư viện và bản đồ occupancy do robot lưu lại.</summary>
-/// <remarks>Dùng <c>/api/robot-runtimes/real/maps</c> để liệt kê và lưu snapshot occupancy của robot.</remarks>
+/// <summary>Quản lý bản đồ thư viện, file SLAM (.pgm/.yaml/preview), readiness và shelf anchors.</summary>
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/maps")]
-public class MapController(
+public sealed class MapController(
     ILibraryMapService maps,
-    ILibraryResourceService<Zone, ZoneDto> zones,
-    IRobotRuntimeService runtimes,
-    ILogger<MapController> logger) : ControllerBase
+    ILibraryMapRepository mapRepository,
+    MapFileStorage storage,
+    LiBotDbContext db,
+    IRobotSessionRegistry sessions) : ControllerBase
 {
-    /// <summary>Lấy các bản đồ occupancy robot thật đã lưu.</summary>
+    [HttpGet]
+    public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
+        Ok(await maps.GetAllAsync(cancellationToken));
+
     [HttpGet("/api/robot-runtimes/real/maps")]
     public async Task<IActionResult> GetRobotMaps(CancellationToken cancellationToken) =>
         Ok(await maps.GetRobotMapsAsync(cancellationToken));
 
-    /// <summary>Lấy snapshot occupancy mới nhất của robot thật.</summary>
-    [HttpGet("/api/robot-runtimes/real/maps/latest")]
-    [AllowAnonymous]
-    public async Task<IActionResult> GetLatestRobotMap(CancellationToken cancellationToken) =>
-        Ok(await maps.GetLatestRobotMapAsync(cancellationToken));
-
-    /// <summary>Lấy chi tiết bản đồ theo ID.</summary>
     [HttpGet("{id:guid}")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var map = await maps.GetByIdAsync(id, cancellationToken);
         return map is null ? NotFound() : Ok(map);
     }
 
-    /// <summary>Gets the endpoints assigned to a library map.</summary>
     [HttpGet("{id:guid}/endpoints")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetEndpoints(Guid id, CancellationToken cancellationToken)
     {
         if (!await maps.ExistsAsync(id, cancellationToken))
@@ -50,9 +47,8 @@ public class MapController(
         return Ok(await maps.GetEndpointsByMapIdAsync(id, cancellationToken));
     }
 
-    /// <summary>Gets the zones assigned to a library map.</summary>
     [HttpGet("{id:guid}/zones")]
-    [AllowAnonymous]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetZones(Guid id, CancellationToken cancellationToken)
     {
         if (!await maps.ExistsAsync(id, cancellationToken))
@@ -60,7 +56,6 @@ public class MapController(
         return Ok(await maps.GetZonesByMapIdAsync(id, cancellationToken));
     }
 
-    /// <summary>Tạo bản đồ thư viện mới.</summary>
     [HttpPost]
     public async Task<IActionResult> Create(MapWriteRequest request, CancellationToken cancellationToken)
     {
@@ -68,93 +63,370 @@ public class MapController(
         return CreatedAtAction(nameof(GetById), new { id = map.Id }, map);
     }
 
-    /// <summary>Lưu snapshot occupancy và đường dẫn file map trên robot.</summary>
-    [HttpPost("/api/robot-runtimes/real/maps")]
-    public async Task<IActionResult> SaveRobotSnapshot(
-        SaveRobotMapRequest request,
-        [FromQuery] string? armLeaseId,
+    public sealed record UploadMapFilesJsonRequest(string PgmBase64, string YamlText);
+
+    [HttpPost("/api/robots/{robotId:guid}/maps/{mapId:guid}/upload")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [RequestSizeLimit(64 * 1024 * 1024)]
+    public async Task<IActionResult> UploadMapFiles(
+        Guid robotId,
+        Guid mapId,
         CancellationToken cancellationToken)
     {
-        if (runtimes.GetLatestMap("real") is null)
-            return Conflict(new { message = "No live map is available yet." });
-        if (string.IsNullOrWhiteSpace(request.Name))
-            return BadRequest(new { message = "Map name is required." });
+        var mapEntity = await mapRepository.GetByIdAsync(mapId, tracking: false, cancellationToken);
+        if (mapEntity is null)
+            return NotFound(new { message = "Map was not found." });
 
-        var mapId = Guid.NewGuid();
-        var fileStem = $"/ros2_ws/maps/{mapId:N}";
-        var saved = await runtimes.SaveMapOnRobotAsync("real", fileStem, armLeaseId, cancellationToken);
-        if (!saved.Success) return Conflict(new { message = saved.Error });
+        byte[] pgmBytes;
+        byte[] yamlBytes;
 
-        var savedGrid = saved.Payload is { } payload && payload.TryGetProperty("map", out var mapPayload)
-            ? mapPayload.Deserialize<OccupancyGridDto>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
-            : null;
-        if (savedGrid is null)
-            return Conflict(new { message = "Robot wrote its map files but did not return the saved grid snapshot." });
+        if (Request.HasFormContentType)
+        {
+            var form = await Request.ReadFormAsync(cancellationToken);
+            var pgmFile = form.Files.GetFile("pgm") ?? form.Files.GetFile("map_pgm");
+            var yamlFile = form.Files.GetFile("yaml") ?? form.Files.GetFile("map_yaml");
+            if (pgmFile is null || yamlFile is null)
+                return BadRequest(new { message = "Both 'pgm' and 'yaml' files are required." });
+
+            await using var pgmStream = new MemoryStream();
+            await pgmFile.CopyToAsync(pgmStream, cancellationToken);
+            pgmBytes = pgmStream.ToArray();
+
+            await using var yamlStream = new MemoryStream();
+            await yamlFile.CopyToAsync(yamlStream, cancellationToken);
+            yamlBytes = yamlStream.ToArray();
+        }
+        else
+        {
+            var body = await Request.ReadFromJsonAsync<UploadMapFilesJsonRequest>(cancellationToken);
+            if (body is null || string.IsNullOrWhiteSpace(body.PgmBase64) || string.IsNullOrWhiteSpace(body.YamlText))
+                return BadRequest(new { message = "Both pgmBase64 and yamlText are required." });
+
+            pgmBytes = Convert.FromBase64String(body.PgmBase64);
+            yamlBytes = System.Text.Encoding.UTF8.GetBytes(body.YamlText);
+        }
 
         try
         {
-            var map = await maps.SaveRobotSnapshotAsync(request.Name, savedGrid, $"{fileStem}.yaml", cancellationToken);
-            return Ok(new { map.Id, map.Name, map.Width, map.Height, map.Version, data = new { format = "occupancy-grid-v1" } });
+            var stored = await storage.SaveUploadedMapAsync(
+                mapEntity.FloorId,
+                mapId,
+                pgmBytes,
+                yamlBytes,
+                cancellationToken);
+
+            var ready = await maps.MarkReadyAsync(
+                mapId,
+                stored.Width,
+                stored.Height,
+                stored.Resolution,
+                stored.OriginX,
+                stored.OriginY,
+                stored.OriginYaw,
+                stored.StoragePathPgm,
+                stored.StoragePathYaml,
+                stored.StoragePathPreview,
+                stored.ChecksumSha256,
+                cancellationToken);
+
+            return Ok(ready);
         }
-        catch (Exception exception)
+        catch (Exception ex)
         {
-            logger.LogError(exception,
-                "Robot map files were saved, but map {MapId} ({MapName}) could not be persisted to the database.",
-                mapId, request.Name.Trim());
-            return Problem(
-                statusCode: StatusCodes.Status500InternalServerError,
-                title: "Robot files were saved, but saving the map to the database failed.",
-                detail: exception.GetBaseException().Message);
+            return BadRequest(new { message = $"Failed to process map files: {ex.Message}" });
         }
     }
 
-    /// <summary>Nạp map đã lưu lên robot để bắt đầu chế độ điều hướng.</summary>
-    [HttpPost("{id:guid}/start-navigation")]
-    public async Task<IActionResult> StartNavigation(
+    [HttpGet("{id:guid}/files")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    public async Task<IActionResult> GetMapFiles(
         Guid id,
-        [FromQuery] string? armLeaseId,
+        [FromQuery] bool includeContent = false,
+        CancellationToken cancellationToken = default)
+    {
+        var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
+        if (map is null)
+            return NotFound(new { message = "Map was not found." });
+        if (map.Status == MapStatus.DRAFT || string.IsNullOrWhiteSpace(map.StoragePathPgm) || string.IsNullOrWhiteSpace(map.StoragePathYaml))
+            return Conflict(new { message = "Map files are not available yet." });
+        if (!System.IO.File.Exists(map.StoragePathPgm) || !System.IO.File.Exists(map.StoragePathYaml))
+            return NotFound(new { message = "Map files are missing on disk." });
+
+        string? pgmBase64 = null;
+        string? yamlText = null;
+        if (includeContent)
+        {
+            pgmBase64 = Convert.ToBase64String(await System.IO.File.ReadAllBytesAsync(map.StoragePathPgm, cancellationToken));
+            yamlText = await System.IO.File.ReadAllTextAsync(map.StoragePathYaml, cancellationToken);
+        }
+
+        return Ok(new
+        {
+            mapId = map.Id,
+            floorId = map.FloorId,
+            checksumSha256 = map.ChecksumSha256,
+            zonesChecksum = map.ZonesChecksum,
+            pgmUrl = $"/api/maps/{map.Id}/file/pgm",
+            yamlUrl = $"/api/maps/{map.Id}/file/yaml",
+            previewUrl = $"/api/maps/{map.Id}/preview",
+            pgmBase64,
+            yamlText
+        });
+    }
+
+    [HttpGet("{id:guid}/file/{kind}")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    public async Task<IActionResult> DownloadMapFile(Guid id, string kind, CancellationToken cancellationToken)
+    {
+        var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
+        if (map is null) return NotFound();
+
+        var path = kind.Trim().ToLowerInvariant() switch
+        {
+            "pgm" => map.StoragePathPgm,
+            "yaml" => map.StoragePathYaml,
+            _ => null
+        };
+        if (string.IsNullOrWhiteSpace(path) || !System.IO.File.Exists(path))
+            return NotFound(new { message = "Requested map file not found." });
+
+        var contentType = kind.Equals("yaml", StringComparison.OrdinalIgnoreCase)
+            ? "text/yaml"
+            : "application/octet-stream";
+        return PhysicalFile(path, contentType, Path.GetFileName(path));
+    }
+
+    [HttpGet("{id:guid}/preview")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    public async Task<IActionResult> GetPreview(Guid id, CancellationToken cancellationToken)
+    {
+        var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
+        if (map is null || string.IsNullOrWhiteSpace(map.StoragePathPreview) || !System.IO.File.Exists(map.StoragePathPreview))
+            return NotFound();
+
+        return PhysicalFile(map.StoragePathPreview, "image/png");
+    }
+
+    [HttpPost("{id:guid}/archive")]
+    public async Task<IActionResult> Archive(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var map = await maps.ArchiveAsync(id, cancellationToken);
+            return map is null ? NotFound() : Ok(map);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{id:guid}/restore")]
+    public async Task<IActionResult> Restore(Guid id, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var map = await maps.RestoreAsync(id, cancellationToken);
+            return map is null ? NotFound() : Ok(map);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
+    [HttpGet("{id:guid}/readiness")]
+    public async Task<IActionResult> GetReadiness(Guid id, CancellationToken cancellationToken)
+    {
+        var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
+        if (map is null) return NotFound(new { message = "Map was not found." });
+
+        var endpoints = await db.Endpoints.AsNoTracking()
+            .Where(e => e.MapId == id && e.IsActive)
+            .ToListAsync(cancellationToken);
+
+        var chargerCount = endpoints.Count(e => string.Equals(e.EndpointType, "CHARGER", StringComparison.OrdinalIgnoreCase));
+        var parkCount = endpoints.Count(e => string.Equals(e.EndpointType, "PARK", StringComparison.OrdinalIgnoreCase));
+
+        var floorShelves = await (
+            from shelf in db.Shelves.AsNoTracking()
+            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
+            where aisle.FloorId == map.FloorId && shelf.Status == ShelfStatus.Active
+            orderby aisle.Name, shelf.Name
+            select new { shelf.Id, shelf.Name, AisleName = aisle.Name }
+        ).ToListAsync(cancellationToken);
+
+        var anchoredShelfIds = (await db.ShelfAnchors.AsNoTracking()
+            .Where(a => a.MapId == id)
+            .Select(a => a.ShelfId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        var assignedRobotsCount = await db.Robots.AsNoTracking()
+            .CountAsync(r => r.DesiredActiveMapId == id && r.ProvisioningState != "DECOMMISSIONED", cancellationToken);
+
+        var shelfChecklist = floorShelves.Select(s => new
+        {
+            shelfId = s.Id,
+            shelfName = s.Name,
+            aisleName = s.AisleName,
+            anchored = anchoredShelfIds.Contains(s.Id)
+        }).ToList();
+
+        return Ok(new
+        {
+            mapId = id,
+            status = map.Status.ToString(),
+            canActivate = map.Status == MapStatus.READY && chargerCount >= 1 && parkCount >= 1,
+            chargerCount,
+            parkCount,
+            assignedRobotsCount,
+            parkWarning = assignedRobotsCount > parkCount
+                ? $"Assigned robots ({assignedRobotsCount}) exceed PARK endpoints ({parkCount})."
+                : null,
+            shelves = shelfChecklist,
+            unanchoredShelvesCount = shelfChecklist.Count(s => !s.anchored)
+        });
+    }
+
+    [HttpGet("{id:guid}/shelf-anchors")]
+    public async Task<IActionResult> GetShelfAnchors(Guid id, CancellationToken cancellationToken)
+    {
+        if (!await maps.ExistsAsync(id, cancellationToken))
+            return NotFound(new { message = "Map was not found." });
+
+        var anchors = await db.ShelfAnchors.AsNoTracking()
+            .Where(a => a.MapId == id)
+            .ToListAsync(cancellationToken);
+        return Ok(anchors);
+    }
+
+    public sealed record UpsertShelfAnchorRequest(Guid StartEndpointId, Guid EndEndpointId);
+
+    [HttpPut("{id:guid}/shelf-anchors/{shelfId:guid}")]
+    public async Task<IActionResult> UpsertShelfAnchor(
+        Guid id,
+        Guid shelfId,
+        [FromBody] UpsertShelfAnchorRequest request,
         CancellationToken cancellationToken)
     {
-        var runtimeId = RobotRuntimeIds.Default;
-        if (runtimes.Get(runtimeId) is null)
-            return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
+        var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
+        if (map is null) return NotFound(new { message = "Map was not found." });
+        if (map.Status != MapStatus.READY)
+            return Conflict(new { message = "Shelf anchors can only be configured on a READY map." });
 
-        var path = await maps.GetRobotMapPathAsync(id, cancellationToken);
-        if (path is null) return NotFound();
-        if (string.IsNullOrWhiteSpace(path))
-            return Conflict(new { message = "Map has no robot-side PGM/YAML files or is not a saved occupancy map." });
+        var shelfExists = await (
+            from shelf in db.Shelves.AsNoTracking()
+            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
+            where shelf.Id == shelfId && aisle.FloorId == map.FloorId
+            select shelf.Id
+        ).AnyAsync(cancellationToken);
+        if (!shelfExists)
+            return NotFound(new { message = "Shelf was not found on this map's floor." });
 
-        var activeZones = (await zones.GetAllAsync(cancellationToken))
-            .Where(zone => zone.MapId == id && zone.IsActive)
-            .Select(zone => new NavigationZonePolicy(
-                zone.ZoneType, zone.MinX, zone.MinY, zone.MaxX, zone.MaxY, zone.MaxSpeed))
-            .ToList();
-        var expectedZoneCounts = activeZones
-            .GroupBy(zone => zone.ZoneType.Trim(), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                group => group.Key.ToUpperInvariant(),
-                group => group.Count(),
-                StringComparer.OrdinalIgnoreCase);
+        var endpointsValid = await db.Endpoints.AsNoTracking()
+            .CountAsync(e => e.MapId == id && (e.Id == request.StartEndpointId || e.Id == request.EndEndpointId), cancellationToken);
+        if (endpointsValid < (request.StartEndpointId == request.EndEndpointId ? 1 : 2))
+            return BadRequest(new { message = "Start and end endpoints must belong to this map." });
 
-        var result = await runtimes.StartNavigationModeAsync(
-            runtimeId, id, path, activeZones, armLeaseId, cancellationToken);
-        if (!result.Success)
-            return Conflict(new { message = result.Error });
-
-        if (!RuntimeConfirmedZonePolicies(result.Payload, expectedZoneCounts))
+        var existing = await db.ShelfAnchors
+            .FirstOrDefaultAsync(a => a.MapId == id && a.ShelfId == shelfId, cancellationToken);
+        if (existing is null)
         {
-            await runtimes.StopNavigationModeAsync(runtimeId, cancellationToken);
-            return Conflict(new
-            {
-                message = "The robot runtime did not confirm applying every active navigation zone policy. Nav2 was stopped to avoid navigating with incomplete zone configuration.",
-                expectedZoneCounts,
-            });
+            existing = new ShelfAnchor(shelfId, id, request.StartEndpointId, request.EndEndpointId);
+            db.ShelfAnchors.Add(existing);
+        }
+        else
+        {
+            existing.UpdateEndpoints(request.StartEndpointId, request.EndEndpointId);
         }
 
-        return Accepted(result.Payload);
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(existing);
     }
 
-    /// <summary>Cập nhật thông tin và dữ liệu bản đồ.</summary>
+    [HttpDelete("{id:guid}/shelf-anchors/{shelfId:guid}")]
+    public async Task<IActionResult> DeleteShelfAnchor(Guid id, Guid shelfId, CancellationToken cancellationToken)
+    {
+        var existing = await db.ShelfAnchors
+            .FirstOrDefaultAsync(a => a.MapId == id && a.ShelfId == shelfId, cancellationToken);
+        if (existing is null) return NotFound();
+
+        db.ShelfAnchors.Remove(existing);
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    [HttpGet("{id:guid}/operations-snapshot")]
+    public async Task<IActionResult> GetOperationsSnapshot(Guid id, CancellationToken cancellationToken)
+    {
+        var map = await maps.GetByIdAsync(id, cancellationToken);
+        if (map is null) return NotFound(new { message = "Map was not found." });
+
+        var endpoints = await maps.GetEndpointsByMapIdAsync(id, cancellationToken);
+        var zones = await maps.GetZonesByMapIdAsync(id, cancellationToken);
+        var anchors = await db.ShelfAnchors.AsNoTracking().Where(a => a.MapId == id).ToListAsync(cancellationToken);
+
+        var robots = await db.Robots.AsNoTracking()
+            .Where(r => r.ProvisioningState == "ACTIVE" &&
+                        (r.ReportedActiveMapId == id || r.DesiredActiveMapId == id))
+            .Select(r => new
+            {
+                r.Id,
+                r.Name,
+                r.SerialNumber,
+                r.ProvisioningState,
+                r.ConnectionState,
+                r.LocalizationState,
+                r.DesiredActiveMapId,
+                r.ReportedActiveMapId
+            })
+            .ToListAsync(cancellationToken);
+
+        var robotList = robots.Select(r =>
+        {
+            var session = sessions.Get(r.Id);
+            return new
+            {
+                r.Id,
+                r.Name,
+                r.SerialNumber,
+                r.ProvisioningState,
+                r.ConnectionState,
+                r.LocalizationState,
+                r.DesiredActiveMapId,
+                r.ReportedActiveMapId,
+                session = session is null ? null : new
+                {
+                    pose = session.LatestTelemetry?.Pose,
+                    twist = session.LatestTelemetry?.Twist,
+                    battery = session.BatteryPct ?? session.LatestTelemetry?.Battery,
+                    navigationState = session.LatestTelemetry?.NavigationState,
+                    session.NavigationReady,
+                    session.MappingActive,
+                    session.NavigationActive,
+                    activeGoalId = session.LatestTelemetry?.ActiveGoalId,
+                    plannedPath = session.LatestTelemetry?.PlannedPath,
+                    error = session.LatestTelemetry?.Error
+                }
+            };
+        }).ToList();
+
+        var activeJobs = await db.Jobs.AsNoTracking()
+            .Where(j => j.MapId == id && (j.Status == "Pending" || j.Status == "Running"))
+            .OrderByDescending(j => j.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        return Ok(new
+        {
+            map,
+            endpoints,
+            zones,
+            shelfAnchors = anchors,
+            robots = robotList,
+            activeJobs
+        });
+    }
+
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, MapWriteRequest request, CancellationToken cancellationToken)
     {
@@ -162,50 +434,16 @@ public class MapController(
         return map is null ? NotFound() : Ok(map);
     }
 
-    [HttpPatch("{id:guid}/status")]
-    public async Task<IActionResult> UpdateStatus(
-        Guid id, StatusUpdateRequest request, CancellationToken cancellationToken)
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
-        var current = await maps.GetByIdAsync(id, cancellationToken);
-        if (current is null) return NotFound(new { message = "Map was not found." });
         try
         {
-            var updated = await maps.UpdateAsync(id,
-                new MapWriteRequest(current.Name, current.Width, current.Height, current.Data,
-                    current.Version, current.FloorId, request.Status), cancellationToken);
-            return Ok(updated);
+            return await maps.DeleteAsync(id, cancellationToken) ? NoContent() : NotFound();
         }
-        catch (ArgumentException exception) { return BadRequest(new { message = exception.Message }); }
-    }
-
-    /// <summary>Xóa bản đồ theo ID.</summary>
-    [HttpDelete("{id:guid}")]
-    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken) =>
-        await maps.DeleteAsync(id, cancellationToken) ? NoContent() : NotFound();
-
-    private static bool RuntimeConfirmedZonePolicies(
-        System.Text.Json.JsonElement? payload,
-        IReadOnlyDictionary<string, int> expectedZoneCounts)
-    {
-        if (payload is not { ValueKind: System.Text.Json.JsonValueKind.Object } response
-            || !response.TryGetProperty("zone_count", out var totalElement)
-            || !totalElement.TryGetInt32(out var reportedTotal)
-            || reportedTotal != expectedZoneCounts.Values.Sum()
-            || !response.TryGetProperty("zone_counts_by_type", out var typeCountsElement)
-            || typeCountsElement.ValueKind != System.Text.Json.JsonValueKind.Object)
-            return false;
-
-        var reportedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var property in typeCountsElement.EnumerateObject())
+        catch (InvalidOperationException ex)
         {
-            if (!property.Value.TryGetInt32(out var count) || count < 0
-                || !reportedCounts.TryAdd(property.Name, count))
-                return false;
+            return Conflict(new { message = ex.Message });
         }
-
-        return reportedCounts.Count == expectedZoneCounts.Count
-            && expectedZoneCounts.All(expected =>
-                reportedCounts.TryGetValue(expected.Key, out var actual)
-                && actual == expected.Value);
     }
 }

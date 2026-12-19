@@ -32,7 +32,9 @@ public class JobController(
     IInventoryWorkflowRepository? inventoryRepository = null,
     IInventoryWorkflowService? inventoryWorkflow = null,
     IWorkflowDataService? workflowData = null,
-    IPendingJobDispatcher? pendingJobs = null) : ControllerBase
+    IPendingJobDispatcher? pendingJobs = null,
+    IdleReturnCoordinator? idleReturn = null,
+    IRobotSessionRegistry? sessions = null) : ControllerBase
 {
     internal static readonly SemaphoreSlim StartGate = new(1, 1);
 
@@ -151,7 +153,9 @@ public class JobController(
             }
             var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, documents);
             var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
-                robotId, workflowId, priority: ParsePriority(request.Priority));
+                robotId, workflowId, priority: ParsePriority(request.Priority),
+                mapId: sessions?.Get(robotId)?.ReportedActiveMapId);
+            idleReturn?.CancelIdleReturn(robotId);
             await jobData.CreateJobAsync(job, document, contextNode.ToJsonString(), cancellationToken);
             var robotName = await jobData.GetRobotNameAsync(robotId, cancellationToken);
             return CreatedAtAction(nameof(GetById), new { id = job.Id }, ToResponse(job, robotName, robotId));
@@ -858,6 +862,16 @@ public class JobController(
                 else job.Fail();
             }
             try { task.Complete(); } catch (InvalidOperationException) { }
+            if (!charging && terminalStatus == "COMPLETED")
+            {
+                var session = sessions?.Get(job.RobotId);
+                var mapIdForReturn = job.MapId ?? session?.ReportedActiveMapId;
+                if (mapIdForReturn is Guid returnMapId && returnMapId != Guid.Empty)
+                {
+                    var idleSec = session?.EffectiveParams?.IdleReturnParkSec ?? 20;
+                    idleReturn?.ScheduleIdleReturn(job.RobotId, returnMapId, idleSec);
+                }
+            }
 
             var terminalState = new
             {

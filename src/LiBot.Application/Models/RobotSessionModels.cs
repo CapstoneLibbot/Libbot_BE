@@ -1,4 +1,5 @@
 using LiBot.Application.Models;
+using LiBot.Domain.Robot;
 
 namespace LiBot.Application.Models;
 
@@ -16,4 +17,5 @@ public sealed record RobotSessionSnapshot(
     bool IsCharging,
     double? BatteryPct,
     DateTime? LastSeenAtUtc,
-    RobotTelemetryRequest? LatestTelemetry);
+    RobotTelemetryRequest? LatestTelemetry,
+    RobotEffectiveParams? EffectiveParams = null);

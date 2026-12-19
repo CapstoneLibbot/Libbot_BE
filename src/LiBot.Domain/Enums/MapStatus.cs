@@ -2,6 +2,7 @@ namespace LiBot.Domain.Enums;
 
 public enum MapStatus
 {
-    Active = 1,
-    Archived = 2
+    DRAFT = 1,
+    READY = 2,
+    ARCHIVED = 3
 }

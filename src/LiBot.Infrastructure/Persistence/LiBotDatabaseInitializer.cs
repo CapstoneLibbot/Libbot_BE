@@ -66,13 +66,7 @@ public static class LiBotDatabaseInitializer
             cancellationToken);
         if (map is null)
         {
-            map = new LibraryMap(
-                "Thư viện chính - Tầng 1",
-                "1.0",
-                30,
-                20,
-                "{\"unit\":\"meter\",\"origin\":[0,0],\"resolution\":0.05}",
-                floor.Id);
+            map = new LibraryMap("Thư viện chính - Tầng 1", floor.Id);
             db.Maps.Add(map);
         }
         else
@@ -117,8 +111,12 @@ public static class LiBotDatabaseInitializer
             cancellationToken);
         if (shelf is null)
         {
-            shelf = new Shelf(aisle.Id, endpoint.Id, endpoint.Id, "Kệ Công nghệ A3");
+            shelf = new Shelf(aisle.Id, "Kệ Công nghệ A3");
             db.Shelves.Add(shelf);
+        }
+        if (!await db.ShelfAnchors.AnyAsync(a => a.ShelfId == shelf.Id && a.MapId == map.Id, cancellationToken))
+        {
+            db.ShelfAnchors.Add(new ShelfAnchor(shelf.Id, map.Id, endpoint.Id, endpoint.Id));
         }
 
         var shelfLevel = await db.ShelfLevels.FirstOrDefaultAsync(

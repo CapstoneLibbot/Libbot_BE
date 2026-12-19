@@ -1,28 +1,31 @@
 services:
   mqtt-broker:
-    build:
-      context: ./mqtt
-      dockerfile: Dockerfile
-    image: libot-mqtt:local
-    container_name: libot-mqtt-local
+    image: emqx/emqx:5.8
+    container_name: libot-emqx-local
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      EMQX_NODE_NAME: emqx@emqx.local
     networks:
       libot-network:
         aliases:
           - mqtt-broker
+          - emqx
     ports:
+      - "1883:1883"
       - "8883:8883"
+      - "18083:18083"
     volumes:
-      - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./.mqtt/certs:/mosquitto/certs
-      - ./.mqtt/data:/mosquitto/data
+      - ./docker/emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ./.mqtt/certs:/opt/emqx/certs:ro
+      - emqx_data:/opt/emqx/data
     healthcheck:
-      test: ["CMD-SHELL", "test -f /mosquitto/certs/ca.crt && nc -z 127.0.0.1 8883"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
       retries: 10
+      start_period: 15s
 
   libbot-api:
     build:
@@ -40,6 +43,7 @@ services:
       RobotMqtt__UseTls: "true"
       RobotMqtt__CaCertificatePath: /mqtt-certs/ca.crt
       RobotMqtt__InternalApiBaseUrl: http://127.0.0.1:8080
+      Maps__StorageRoot: /var/lib/libbot/maps
     depends_on:
       mqtt-broker:
         condition: service_healthy
@@ -51,8 +55,13 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./.mqtt/certs:/mqtt-certs:ro
+      - libbot_maps:/var/lib/libbot/maps
     restart: unless-stopped
 
 networks:
   libot-network:
     name: libot-network
+
+volumes:
+  emqx_data:
+  libbot_maps:

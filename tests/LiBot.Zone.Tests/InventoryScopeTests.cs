@@ -66,12 +66,13 @@ public sealed class InventoryScopeTests
         var options = new DbContextOptionsBuilder<LiBotDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         await using var db = new LiBotDbContext(options);
         var floor = new Floor("Floor", 1);
-        var map = new LibraryMap("Map", "1", 100, 100, "", floor.Id);
+        var map = new LibraryMap("Map", floor.Id);
         var aisle = new Aisle(floor.Id, "Aisle");
         var start = new Endpoint(map.Id, "Start", 1, 2, 0);
         var end = new Endpoint(map.Id, "End", 1, 3, 0);
-        var shelf = new Shelf(aisle.Id, start.Id, end.Id, "Shelf");
-        db.AddRange(floor, map, aisle, start, end, shelf,
+        var shelf = new Shelf(aisle.Id, "Shelf");
+        var anchor = new ShelfAnchor(shelf.Id, map.Id, start.Id, end.Id);
+        db.AddRange(floor, map, aisle, start, end, shelf, anchor,
             new ShelfLevel(shelf.Id, 1), new ShelfLevel(shelf.Id, 2));
         await db.SaveChangesAsync();
         var repository = new InventoryWorkflowRepository(db);

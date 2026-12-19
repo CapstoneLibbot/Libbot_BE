@@ -79,17 +79,19 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
 
         var shelves = await (from shelf in db.Shelves.AsNoTracking()
                              join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
-                             join endpoint in db.Endpoints.AsNoTracking() on shelf.StartEndpointId equals endpoint.Id
-                             join endEndpoint in db.Endpoints.AsNoTracking() on shelf.EndEndpointId equals endEndpoint.Id
-                             join map in db.Maps.AsNoTracking() on endpoint.MapId equals map.Id
+                             join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
+                             join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
+                             join endEndpoint in db.Endpoints.AsNoTracking() on anchor.EndEndpointId equals endEndpoint.Id
+                             join map in db.Maps.AsNoTracking() on anchor.MapId equals map.Id
                              where requestedIds.Contains(shelf.Id)
                                  && aisle.FloorId == floorId
                                  && aisle.Status == AisleStatus.Active
                                  && shelf.Status == ShelfStatus.Active
                                  && endpoint.IsActive
                                  && endEndpoint.IsActive
-                                 && endEndpoint.MapId == endpoint.MapId
-                                 && (!mapId.HasValue || endpoint.MapId == mapId.Value)
+                                 && endEndpoint.MapId == anchor.MapId
+                                 && endpoint.MapId == anchor.MapId
+                                 && (!mapId.HasValue || anchor.MapId == mapId.Value)
                              orderby aisle.Name, shelf.Name
                              select new { Shelf = shelf, Aisle = aisle, Endpoint = endpoint, EndEndpoint = endEndpoint, Map = map })
             .ToListAsync(cancellationToken);
@@ -119,13 +121,15 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
     public async Task<InventoryShelfScopeRecord?> GetShelfScopeAsync(Guid shelfId, CancellationToken cancellationToken)
     {
         var item = await (from shelf in db.Shelves.AsNoTracking()
-                          join endpoint in db.Endpoints.AsNoTracking() on shelf.StartEndpointId equals endpoint.Id
-                          join endEndpoint in db.Endpoints.AsNoTracking() on shelf.EndEndpointId equals endEndpoint.Id
+                          join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
+                          join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
+                          join endEndpoint in db.Endpoints.AsNoTracking() on anchor.EndEndpointId equals endEndpoint.Id
                           where shelf.Id == shelfId
                               && shelf.Status == ShelfStatus.Active
                               && endpoint.IsActive
                               && endEndpoint.IsActive
-                              && endEndpoint.MapId == endpoint.MapId
+                              && endEndpoint.MapId == anchor.MapId
+                              && endpoint.MapId == anchor.MapId
                           select new
                           {
                               shelf.Id,
