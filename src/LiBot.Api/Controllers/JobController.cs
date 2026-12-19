@@ -98,8 +98,8 @@ public class JobController(
     [HttpPost]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)
     {
-        var robotId = DefaultRobotId;
-        var mapId = DefaultMapId;
+        var robotId = request.RobotId is { } rid && rid != Guid.Empty ? rid : DefaultRobotId;
+        var mapId = request.MapId is { } mid && mid != Guid.Empty ? mid : DefaultMapId;
         if (request.ScopeContext is { } context && context.ValueKind != JsonValueKind.Object)
             return BadRequest(new { message = "scopeContext must be a JSON object." });
         if (!Guid.TryParse(request.WorkflowId, out var workflowId) || workflowId == Guid.Empty)
