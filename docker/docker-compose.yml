@@ -49,9 +49,9 @@ services:
     healthcheck:
       test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
       retries: 10
-      start_period: 15s
+      start_period: 30s
 
   libbot-api:
     build:

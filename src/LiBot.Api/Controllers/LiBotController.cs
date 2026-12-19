@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using LiBot.Application.Models;
 using LiBot.Application.Interfaces;
@@ -40,9 +41,13 @@ public sealed class LiBotController(IRobotCommandClient robotCommands) : Control
                 request.ObstaclePolicy,
                 request.TimeoutSec));
 
+        var robotId = ResolveRobotId();
+        if (robotId is null)
+            return BadRequest(new { message = "Robot identity claim (sub=robot:{id}) is required." });
+
         try
         {
-            using var response = await robotCommands.SendAsync("real", workflowRequest, cancellationToken);
+            using var response = await robotCommands.SendAsync(robotId.Value.ToString("D"), workflowRequest, cancellationToken);
             var responseBody = response.RootElement.Clone();
 
             if (IsMoveCompleted(responseBody))
@@ -68,6 +73,17 @@ public sealed class LiBotController(IRobotCommandClient robotCommands) : Control
                 title: title,
                 detail: exception.Message);
         }
+    }
+
+    private Guid? ResolveRobotId()
+    {
+        var sub = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (sub is not null && sub.StartsWith("robot:", StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParse(sub["robot:".Length..], out var robotId))
+        {
+            return robotId;
+        }
+        return null;
     }
 
     private static bool IsMoveCompleted(JsonElement response) =>

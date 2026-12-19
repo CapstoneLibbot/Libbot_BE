@@ -160,12 +160,6 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                             .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
                             .Build(),
                         stoppingToken);
-                    await _client.SubscribeAsync(
-                        new MqttTopicFilterBuilder()
-                            .WithTopic($"{RobotMqttTopics.Root}/+/robot/#")
-                            .WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
-                            .Build(),
-                        stoppingToken);
                     _logger.LogInformation("Connected to MQTT broker {Host}:{Port}.", _options.Host, _options.Port);
                 }
 
@@ -220,16 +214,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         }
 
         if (channel == "robot/camera")
-        {
-            var payloadSequence = args.ApplicationMessage.Payload;
-            if (!payloadSequence.IsEmpty)
-            {
-                var buffer = new byte[payloadSequence.Length];
-                System.Buffers.BuffersExtensions.CopyTo(payloadSequence, buffer);
-                _cameraStream.PublishFrame(runtimeId, buffer);
-            }
             return;
-        }
 
         try
         {
