@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
@@ -15,6 +16,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Route("api/robots")]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
+[WrapBaseResponse]
 public sealed class RobotsController(
     IRobotManagementService service,
     IRobotManagementRepository robotRepository,
@@ -29,8 +31,35 @@ public sealed class RobotsController(
     public async Task<ActionResult<IReadOnlyList<RobotSummaryResponse>>> GetAll(
         [FromQuery] string? provisioningState = null,
         [FromQuery] string? connectionState = null,
-        CancellationToken cancellationToken = default) =>
-        Ok(await service.GetAllAsync(provisioningState, connectionState, cancellationToken));
+        [FromQuery] string? search = null,
+        [FromQuery] Guid? activeMapId = null,
+        [FromQuery] Guid? floorId = null,
+        [FromQuery] string? localizationState = null,
+        CancellationToken cancellationToken = default)
+    {
+        var items = await service.GetAllAsync(
+            provisioningState,
+            connectionState,
+            cancellationToken,
+            search,
+            activeMapId,
+            localizationState);
+
+        if (floorId.HasValue && floorId.Value != Guid.Empty)
+        {
+            var floorMaps = await mapRepository.GetByFloorAsync(floorId.Value, null, cancellationToken);
+            var mapIds = floorMaps.Select(m => m.Id).ToHashSet();
+            items = items
+                .Where(r =>
+                {
+                    var mapId = r.ReportedActiveMapId ?? r.DesiredActiveMapId;
+                    return mapId.HasValue && mapIds.Contains(mapId.Value);
+                })
+                .ToArray();
+        }
+
+        return Ok(items);
+    }
 
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<RobotSummaryResponse>> GetById(Guid id, CancellationToken cancellationToken)

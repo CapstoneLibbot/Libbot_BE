@@ -1,4 +1,5 @@
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Infrastructure.Persistence;
@@ -13,6 +14,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/endpoints")]
+[WrapBaseResponse]
 public sealed class EndpointController(
     ILibraryResourceService<LibraryEndpoint, EndpointDto> service,
     ILibraryMapService maps,

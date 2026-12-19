@@ -9,9 +9,27 @@ namespace LiBot.Infrastructure.Repositories;
 public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowReportsRepository
 {
     public async Task<ReportPage<InventoryReportListItem>> GetInventoryReportsAsync(
-        int page, int pageSize, CancellationToken cancellationToken)
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken,
+        Guid? robotId = null,
+        Guid? mapId = null,
+        Guid? floorId = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null)
     {
         var source = db.InventoryReports.AsNoTracking();
+        if (fromUtc.HasValue)
+            source = source.Where(item => item.CreatedAtUtc >= fromUtc.Value);
+        if (toUtc.HasValue)
+            source = source.Where(item => item.CreatedAtUtc <= toUtc.Value);
+
+        if (robotId.HasValue || mapId.HasValue || floorId.HasValue)
+        {
+            var jobIds = BuildFilteredJobIds(robotId, mapId, floorId);
+            source = source.Where(item => jobIds.Contains(item.JobId));
+        }
+
         var total = await source.CountAsync(cancellationToken);
         var reports = await source.OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -100,9 +118,27 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
     }
 
     public async Task<ReportPage<PatrolReportListItem>> GetPatrolReportsAsync(
-        int page, int pageSize, CancellationToken cancellationToken)
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken,
+        Guid? robotId = null,
+        Guid? mapId = null,
+        Guid? floorId = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null)
     {
         var source = db.PatrolReports.AsNoTracking();
+        if (fromUtc.HasValue)
+            source = source.Where(item => item.CreatedAtUtc >= fromUtc.Value);
+        if (toUtc.HasValue)
+            source = source.Where(item => item.CreatedAtUtc <= toUtc.Value);
+
+        if (robotId.HasValue || mapId.HasValue || floorId.HasValue)
+        {
+            var jobIds = BuildFilteredJobIds(robotId, mapId, floorId);
+            source = source.Where(item => jobIds.Contains(item.JobId));
+        }
+
         var total = await source.CountAsync(cancellationToken);
         var reports = await source.OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)
@@ -160,6 +196,23 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             return string.Empty;
         }
         return scopeContext;
+    }
+
+    private IQueryable<Guid> BuildFilteredJobIds(Guid? robotId, Guid? mapId, Guid? floorId)
+    {
+        var matchingJobs = db.Jobs.AsNoTracking();
+        if (robotId.HasValue && robotId.Value != Guid.Empty)
+            matchingJobs = matchingJobs.Where(j => j.RobotId == robotId.Value);
+        if (mapId.HasValue && mapId.Value != Guid.Empty)
+            matchingJobs = matchingJobs.Where(j => j.MapId == mapId.Value);
+        if (floorId.HasValue && floorId.Value != Guid.Empty)
+        {
+            var floorMapIds = db.Maps.AsNoTracking()
+                .Where(m => m.FloorId == floorId.Value)
+                .Select(m => m.Id);
+            matchingJobs = matchingJobs.Where(j => j.MapId.HasValue && floorMapIds.Contains(j.MapId.Value));
+        }
+        return matchingJobs.Select(j => j.Id);
     }
 
     private async Task<Dictionary<Guid, string>> GetJobNamesAsync(

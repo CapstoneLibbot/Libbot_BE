@@ -7,7 +7,10 @@ public interface IRobotManagementService
     Task<IReadOnlyList<RobotSummaryResponse>> GetAllAsync(
         string? provisioningState,
         string? connectionState,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? search = null,
+        Guid? activeMapId = null,
+        string? localizationState = null);
 
     Task<RobotSummaryResponse?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
 

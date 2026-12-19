@@ -7,8 +7,17 @@ namespace LiBot.Application.Services;
 
 public sealed class JobDataService(IJobDataRepository repository) : IJobDataService
 {
-    public Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
-        CancellationToken cancellationToken) => repository.GetJobsPageAsync(page, pageSize, cancellationToken);
+    public Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken,
+        string? status = null,
+        Guid? robotId = null,
+        Guid? mapId = null,
+        string? search = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null) =>
+        repository.GetJobsPageAsync(page, pageSize, cancellationToken, status, robotId, mapId, search, fromUtc, toUtc);
     public Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken) =>
         repository.GetRunningJobIdsAsync(cancellationToken);
     public Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(CancellationToken cancellationToken) =>

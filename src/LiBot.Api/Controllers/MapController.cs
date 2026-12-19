@@ -1,4 +1,5 @@
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
@@ -15,6 +16,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/maps")]
+[WrapBaseResponse]
 public sealed class MapController(
     ILibraryMapService maps,
     ILibraryMapRepository mapRepository,
@@ -67,6 +69,7 @@ public sealed class MapController(
 
     [HttpPost("/api/robots/{robotId:guid}/maps/{mapId:guid}/upload")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [SkipBaseResponse]
     [RequestSizeLimit(64 * 1024 * 1024)]
     public async Task<IActionResult> UploadMapFiles(
         Guid robotId,
@@ -139,6 +142,7 @@ public sealed class MapController(
 
     [HttpGet("{id:guid}/files")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [SkipBaseResponse]
     public async Task<IActionResult> GetMapFiles(
         Guid id,
         [FromQuery] bool includeContent = false,
@@ -176,6 +180,7 @@ public sealed class MapController(
 
     [HttpGet("{id:guid}/file/{kind}")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [SkipBaseResponse]
     public async Task<IActionResult> DownloadMapFile(Guid id, string kind, CancellationToken cancellationToken)
     {
         var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);

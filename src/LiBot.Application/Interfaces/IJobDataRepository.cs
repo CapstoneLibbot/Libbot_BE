@@ -6,8 +6,16 @@ namespace LiBot.Application.Interfaces;
 
 public interface IJobDataRepository
 {
-    Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
-        CancellationToken cancellationToken);
+    Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken,
+        string? status = null,
+        Guid? robotId = null,
+        Guid? mapId = null,
+        string? search = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null);
     Task<IReadOnlyList<Guid>> GetRunningJobIdsAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<Job>> GetNonTerminalJobsAsync(CancellationToken cancellationToken);
     Task<Job?> GetJobAsync(Guid id, bool tracking, CancellationToken cancellationToken);

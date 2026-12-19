@@ -1,4 +1,5 @@
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
@@ -16,6 +17,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/zones")]
+[WrapBaseResponse]
 public sealed class ZoneController(
     ILibraryResourceService<Zone, ZoneDto> service,
     ILibraryMapService maps,

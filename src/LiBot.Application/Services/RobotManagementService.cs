@@ -14,10 +14,14 @@ public sealed class RobotManagementService(
     public async Task<IReadOnlyList<RobotSummaryResponse>> GetAllAsync(
         string? provisioningState,
         string? connectionState,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? search = null,
+        Guid? activeMapId = null,
+        string? localizationState = null)
     {
         var rows = await repository.GetAllWithModelsAsync(provisioningState, cancellationToken);
         var result = new List<RobotSummaryResponse>(rows.Count);
+        var searchTerm = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
 
         foreach (var (robot, model) in rows)
         {
@@ -25,6 +29,26 @@ public sealed class RobotManagementService(
             var effectiveConn = live?.ConnectionState ?? robot.ConnectionState;
             if (!string.IsNullOrWhiteSpace(connectionState)
                 && !string.Equals(effectiveConn, connectionState.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (searchTerm is not null
+                && !robot.Name.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                && !robot.SerialNumber.Contains(searchTerm, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var effectiveMapId = live?.ReportedActiveMapId ?? live?.DesiredActiveMapId ?? robot.DesiredActiveMapId;
+            if (activeMapId.HasValue && activeMapId.Value != Guid.Empty && effectiveMapId != activeMapId.Value)
+            {
+                continue;
+            }
+
+            var effectiveLoc = live?.LocalizationState ?? robot.LocalizationState;
+            if (!string.IsNullOrWhiteSpace(localizationState)
+                && !string.Equals(effectiveLoc, localizationState.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

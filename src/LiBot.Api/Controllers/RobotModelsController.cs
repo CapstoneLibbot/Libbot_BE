@@ -1,4 +1,5 @@
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using Microsoft.AspNetCore.Authorization;
@@ -9,6 +10,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Route("api/robot-models")]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
+[WrapBaseResponse]
 public sealed class RobotModelsController(IRobotModelService service) : ControllerBase
 {
     [HttpGet]

@@ -9,6 +9,7 @@ using LiBot.Domain.Workflow;
 using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,6 +21,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/jobs")]
+[WrapBaseResponse]
 public class JobController(
     IJobDataService jobData,
     IWorkflowDocumentService workflowDocuments,
@@ -47,12 +49,19 @@ public class JobController(
     public async Task<ActionResult<JobListResponse>> GetAll(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
+        [FromQuery] string? status = null,
+        [FromQuery] Guid? robotId = null,
+        [FromQuery] Guid? mapId = null,
+        [FromQuery] string? search = null,
+        [FromQuery] DateTime? fromUtc = null,
+        [FromQuery] DateTime? toUtc = null,
         CancellationToken cancellationToken = default)
     {
         if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue)
             return BadRequest(new { message = "page must be at least 1 and pageSize must be between 1 and 100." });
 
-        var (jobs, totalCount) = await jobData.GetJobsPageAsync(page, pageSize, cancellationToken);
+        var (jobs, totalCount) = await jobData.GetJobsPageAsync(
+            page, pageSize, cancellationToken, status, robotId, mapId, search, fromUtc, toUtc);
         var items = new List<JobListItemResponse>(jobs.Count);
         foreach (var job in jobs)
         {
@@ -757,6 +766,7 @@ public class JobController(
 
     /// <summary>Gửi sự kiện hoặc câu trả lời của người dùng đến workflow robot đang chạy.</summary>
     [HttpPost("{id:guid}/execution/events")]
+    [SkipBaseResponse]
     public async Task<IActionResult> SubmitExecutionEvent(
         Guid id,
         JobExecutionEventRequest request,
@@ -787,6 +797,7 @@ public class JobController(
     /// <summary>Nhận callback trạng thái step từ Pi và phát cập nhật realtime qua SignalR.</summary>
     [HttpPost("{id:guid}/execution/events/state")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [SkipBaseResponse]
     public async Task<IActionResult> UpdateExecutionState(
         Guid id,
         JobExecutionStateRequest request,
@@ -946,6 +957,7 @@ public class JobController(
     /// <summary>Nhận callback kết thúc workflow và cập nhật trạng thái job.</summary>
     [HttpPost("{id:guid}/execution/completed")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [SkipBaseResponse]
     public async Task<IActionResult> CompleteExecution(
         Guid id,
         JobExecutionCompletionRequest request,
@@ -1070,6 +1082,7 @@ public class JobController(
 
     /// <summary>Đánh dấu job hoàn thành thủ công.</summary>
     [HttpPost("{id:guid}/complete")]
+    [SkipBaseResponse]
     public async Task<IActionResult> Complete(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);

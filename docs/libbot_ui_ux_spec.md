@@ -97,7 +97,7 @@ Mọi màn hình, badge trạng thái, nút bấm và thông báo phải dùng t
 #### D. Trang Chi tiết Robot (3 Tab + Accordion Kỹ thuật)
 1. **Tab Tổng quan & Bản đồ:**
    - Chọn **Tầng** → chọn **Bản đồ (Sẵn sàng)** để gán cho robot (`PUT /api/robots/{id}/active-map`).
-   - Hệ thống kiểm tra trước: nếu bản đồ thiếu *Trạm sạc* hoặc *Điểm đỗ*, khóa nút **Áp dụng bản đồ** và báo rõ: *"Bản đồ này cần có ít nhất 1 Trạm sạc và 1 Điểm đỗ trước khi gán."*
+   - Hệ thống kiểm tra trước: nếu bản đồ thiếu *Trạm sạc* hoặc *Điểm đỗ*, khóa nút **Áp dụng bản đồ** và báo rõ: *"Bản đồ này cần có ít nhất 1 Trạm sạc và 1 Điểm đỗ trước khi gán."* Nếu số robot dùng chung bản đồ nhiều hơn số *Điểm đỗ*, hiện **cảnh báo vàng** (không chặn) kèm nút mở nhanh sang `/maps` để bổ sung Điểm đỗ.
    - Sau khi bấm **Áp dụng bản đồ**, hiển thị tiến trình đồng bộ: *Đang gửi bản đồ xuống robot → Robot đang tự định vị → Sẵn sàng*. Nếu tự định vị thất bại, hiện nút **"Chỉ định vị trí thủ công"** dẫn sang màn hình chấm vị trí.
 2. **Tab Thông số vận hành (Ghi đè cấu hình):** Cho phép chỉnh tốc độ tối đa, ngưỡng pin yếu, thời gian tự về điểm đỗ khi rảnh (mặc định kế thừa từ Dòng xe).
 3. **Tab Cài đặt nâng cao (Vùng nguy hiểm):**
@@ -112,7 +112,7 @@ Mọi màn hình, badge trạng thái, nút bấm và thông báo phải dùng t
 
 #### A. Danh sách Tầng & Bản đồ
 - Bên trái chọn **Tầng** (hoặc **+ Thêm tầng**).
-- Bên phải là danh sách các bản đồ thuộc tầng đó, gắn nhãn rõ ràng: **Bản nháp (Chưa quét)**, **Sẵn sàng**, **Đã lưu trữ** + số điểm đã gắn (*1 Trạm sạc • 2 Điểm đỗ • 4/5 Kệ*).
+- Bên phải là danh sách các bản đồ thuộc tầng đó, gắn nhãn rõ ràng: **Bản nháp (Chưa quét)**, **Sẵn sàng**, **Đã lưu trữ** + số điểm đã gắn (*1 Trạm sạc • 2 Điểm đỗ • 4/5 Kệ*). Nếu bấm *Lưu trữ* hoặc *Xóa* bản đồ đang có robot sử dụng, hệ thống chặn lại và hiển thị **danh sách các robot đang gắn bản đồ đó** kèm liên kết chuyển sang đổi bản đồ trước.
 
 #### B. Luồng Quét Bản đồ (Khi tạo mới hoặc mở *Bản nháp*)
 1. Bấm **+ Tạo bản đồ mới** → nhập tên (vd: *Tầng 1 - Khu đọc chính*) → chọn 1 robot đang **Trực tuyến & Rảnh** → bấm **Bắt đầu quét**.
@@ -179,7 +179,8 @@ Mọi màn hình, badge trạng thái, nút bấm và thông báo phải dùng t
 3. **Bước 3 — Công cụ trực tiếp (Dạng cửa sổ nổi, chỉ mở khi bấm):**
    - **Xem Camera:** Mở khung Video nhỏ nổi (PiP) xem luồng trực tiếp, có thể phóng to hoặc đóng gọn.
    - **Lái thủ công:** Mở bảng Joystick/WASD + nút **Dừng khẩn cấp** nổi bật màu đỏ.
-   - Nếu robot đang **Chưa xác định vị trí**: hiện hộp cảnh báo ở đầu panel phải kèm nút **"Chỉ định vị trí trên bản đồ"** (bấm rồi click lên bản đồ + kéo hướng là xong).
+   - **Badge trạng thái vận hành thực tế:** Thẻ robot hiển thị rõ các trạng thái tự động của hệ thống nếu có: **Đang tự về điểm đỗ** (khi hết thời gian chờ rảnh), **Đang chờ trạm sạc (tại Điểm đỗ)**, **Đang sạc**, hoặc **Pin yếu (< 20%)**.
+   - Nếu robot mới bật hoặc vừa chuyển bản đồ, hiển thị trạng thái trung gian **"Đang tự động định vị..."**; chỉ hiện hộp cảnh báo cam + nút **"Chỉ định vị trí trên bản đồ"** nếu vẫn **Chưa xác định vị trí** sau thời gian chờ (bấm rồi click lên bản đồ + kéo hướng là xong).
 4. **Bước 4 — Giao nhiệm vụ bằng ngôn ngữ tự nhiên:**
    - Chọn 1 trong 5 loại nhiệm vụ (*Kiểm kê sách*, *Tuần tra thư viện*, *Dẫn đến sách*, *Dẫn đến khu vực*, *Về trạm sạc*) hoặc *Quy trình tùy chỉnh*.
    - Điền tham số đơn giản (chọn Kệ / Điểm đến). Nếu kệ chưa được gắn lên bản đồ này, hoặc robot thiếu phần cứng tương ứng (ví dụ thiếu loa/camera), hoặc đang *Chưa xác định vị trí*, khóa nút **Bắt đầu** kèm dòng giải thích cụ thể.
@@ -206,13 +207,19 @@ Mọi màn hình, badge trạng thái, nút bấm và thông báo phải dùng t
 
 ## 5. Hợp đồng Tích hợp API, SignalR & WebRTC chuẩn (Tuyệt đối không dùng API cũ)
 
-> **Quy tắc cho Agent/Dev khi triển khai FE:** Chỉ tích hợp đúng các đầu API mới theo `robot_id` / `map_id` / `floor_id` dưới đây. **Nghiêm cấm** gọi lại nhóm API legacy `/api/robot-runtimes/{execution_mode}/...` (`arm`, `disarm`, `leaseId`, `occupancyGrid`, `camera/stream` MJPEG) hay `/api/robot-runtimes/real/maps`.
+> **Quy tắc cho Agent/Dev khi triển khai FE:**
+> - Chỉ tích hợp đúng các đầu API mới theo `robot_id` / `map_id` / `floor_id` dưới đây. **Nghiêm cấm** gọi lại nhóm API legacy `/api/robot-runtimes/{execution_mode}/...` (`arm`, `disarm`, `leaseId`, `occupancyGrid`, `camera/stream` MJPEG) hay `/api/robot-runtimes/real/maps`.
+> - **Chuẩn Envelope đồng nhất:** Toàn bộ API JSON phục vụ FE đều trả về định dạng chuẩn `BaseResponse<T>`:
+>   ```json
+>   { "success": true, "message": null, "data": { ... } }
+>   ```
+>   Khi lỗi (`4xx`), hệ thống trả `{ "success": false, "message": "Lý do...", "data": null }` *(ngoại trừ API tải ảnh nhị phân `GET /api/maps/{id}/preview`)*.
 
 ### 5.1 Nhóm Đội xe Robot & Dòng xe (`/robots`)
 - **Dòng xe (`ROBOT_MODEL`):**
-  - `GET /api/robot-models` | `GET /api/robot-models/{id}` | `POST /api/robot-models` | `PUT /api/robot-models/{id}`
+  - `GET /api/robot-models?includeInactive=false` | `GET /api/robot-models/{id}` | `POST /api/robot-models` | `PUT /api/robot-models/{id}`
 - **Quản lý Robot & Onboarding:**
-  - `GET /api/robots` | `GET /api/robots/{id}`
+  - `GET /api/robots` *(hỗ trợ query: `provisioningState`, `connectionState`, `localizationState`, `floorId`, `activeMapId`, `search`)* | `GET /api/robots/{id}`
   - `POST /api/robots` → Tạo hồ sơ (`REGISTERED`), trả về payload tệp cấu hình kết nối (chỉ 1 lần).
   - `PUT /api/robots/{id}` → Cập nhật tên / thông số ghi đè (`param_overrides`).
   - `POST /api/robots/{id}/reissue-credentials` → **Tạo lại khóa kết nối** (chỉ khi `REGISTERED`).
@@ -247,14 +254,14 @@ Mọi màn hình, badge trạng thái, nút bấm và thông báo phải dùng t
 - **Camera trực tiếp WebRTC (MediaMTX):**
   - `POST /api/robots/{id}/stream-token` → Lấy token + WHEP URL để phát video trực tiếp độ trễ thấp (không dùng MJPEG).
 - **Điều phối Nhiệm vụ:**
-  - `GET /api/workflows` *(lấy 5 luồng chuẩn & quy trình tùy chỉnh)*
-  - `GET /api/jobs` | `GET /api/jobs/{id}` | `GET /api/jobs/{id}/steps` | `GET /api/jobs/{id}/execution`
+  - `GET /api/workflows` *(hoặc `GET /api/workflows/dispatch` lấy các quy trình đang hoạt động)*
+  - `GET /api/jobs` *(hỗ trợ query: `page`, `pageSize`, `status`, `robotId`, `mapId`, `search`, `fromUtc`, `toUtc`)* | `GET /api/jobs/{id}` | `GET /api/jobs/{id}/steps` | `GET /api/jobs/{id}/execution`
   - `POST /api/jobs` → Tạo & khởi chạy nhiệm vụ (`POST /api/jobs/{id}/start`).
   - `POST /api/jobs/{id}/cancel` → **Hủy nhiệm vụ**.
 
 ### 5.4 Nhóm Báo cáo (`/reports`)
-- `GET /api/reports/inventory` | `GET /api/reports/inventory/{reportId}` → Báo cáo Kiểm kê (Kệ → Tầng).
-- `GET /api/reports/patrol` | `GET /api/reports/patrol/{reportId}` → Báo cáo Tuần tra (ảnh theo điểm dừng).
+- `GET /api/reports/inventory` *(hỗ trợ query: `page`, `pageSize`, `robotId`, `mapId`, `floorId`, `fromUtc`, `toUtc`)* | `GET /api/reports/inventory/{reportId}` → Báo cáo Kiểm kê (Kệ → Tầng).
+- `GET /api/reports/patrol` *(hỗ trợ query: `page`, `pageSize`, `robotId`, `mapId`, `floorId`, `fromUtc`, `toUtc`)* | `GET /api/reports/patrol/{reportId}` → Báo cáo Tuần tra (ảnh theo điểm dừng).
 
 ---
 

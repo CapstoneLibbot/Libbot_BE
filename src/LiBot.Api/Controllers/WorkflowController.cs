@@ -3,6 +3,7 @@ using LiBot.Application.Models;
 using LiBot.Application.Services.Workflow;
 using LiBot.Application.Workflow;
 using LiBot.Api.Authentication;
+using LiBot.Api.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,6 +13,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [Authorize(Policy = AuthPolicies.LibraryManagement)]
 [Route("api/workflows")]
+[WrapBaseResponse]
 public class WorkflowController(
     IWorkflowManagementService workflows,
     IWorkflowDocumentService documents) : ControllerBase
@@ -37,6 +39,7 @@ public class WorkflowController(
 
     /// <summary>Xuất workflow thành JSON theo cấu trúc runtime robot có thể chạy.</summary>
     [HttpGet("{id:guid}/robot-json")]
+    [SkipBaseResponse]
     public async Task<IActionResult> GetRobotJson(Guid id, CancellationToken cancellationToken = default)
     {
         try

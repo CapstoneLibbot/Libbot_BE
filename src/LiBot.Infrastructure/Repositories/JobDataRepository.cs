@@ -14,10 +14,37 @@ namespace LiBot.Infrastructure.Repositories;
 
 public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
 {
-    public async Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(int page, int pageSize,
-        CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<Job> Items, int TotalCount)> GetJobsPageAsync(
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken,
+        string? status = null,
+        Guid? robotId = null,
+        Guid? mapId = null,
+        string? search = null,
+        DateTime? fromUtc = null,
+        DateTime? toUtc = null)
     {
         var query = db.Jobs.AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(status))
+        {
+            var normalizedStatus = status.Trim();
+            query = query.Where(item => item.Status == normalizedStatus);
+        }
+        if (robotId.HasValue && robotId.Value != Guid.Empty)
+            query = query.Where(item => item.RobotId == robotId.Value);
+        if (mapId.HasValue && mapId.Value != Guid.Empty)
+            query = query.Where(item => item.MapId == mapId.Value);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(item => item.Name.Contains(term));
+        }
+        if (fromUtc.HasValue)
+            query = query.Where(item => item.CreatedAtUtc >= fromUtc.Value);
+        if (toUtc.HasValue)
+            query = query.Where(item => item.CreatedAtUtc <= toUtc.Value);
+
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await query.OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id)

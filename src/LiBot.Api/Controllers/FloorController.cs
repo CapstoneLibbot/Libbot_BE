@@ -96,7 +96,7 @@ public class FloorController : ControllerBase
             parsedStatus = s;
         }
 
-        return Ok(await _maps.GetByFloorAsync(floorId, parsedStatus, cancellationToken));
+        return Ok(new BaseResponse<object>(await _maps.GetByFloorAsync(floorId, parsedStatus, cancellationToken)));
     }
 
     public sealed record CreateFloorMapRequest(string Name, Guid? SourceRobotId = null);
@@ -113,7 +113,7 @@ public class FloorController : ControllerBase
             return BadRequest(Error("Map name is required."));
 
         var created = await _maps.CreateDraftAsync(floorId, request.Name, request.SourceRobotId, cancellationToken);
-        return Created($"/api/maps/{created.Id}", created);
+        return Created($"/api/maps/{created.Id}", new BaseResponse<object>(created));
     }
 
     private static bool ValidPaging(int page, int pageSize) => page >= 1 && pageSize is >= 1 and <= 100 && (long)(page - 1) * pageSize <= int.MaxValue;
