@@ -516,17 +516,30 @@ public class JobController(
         }
         var jobTask = await jobData.GetTaskAsync(id, tracking: true, cancellationToken);
         var isRetry = job.Status is "Failed" or "Cancelled";
-        var runtimeId = RobotRuntimeIds.Default;
+        var runtimeId = ResolveExecutionRuntimeId(job);
+        var isDynamicSessionRobot = job.RobotId != Guid.Empty && job.RobotId != DefaultRobotId && sessions is not null;
+        var dynamicSession = isDynamicSessionRobot ? sessions!.Get(job.RobotId) : null;
 
         if (job.Status == "Running" || job.Status == "Completed")
             return Conflict("Only queued, failed, or cancelled jobs can start.");
         if (jobTask?.IsDispatched == true && !isRetry)
             return Conflict("Job has already been dispatched.");
-        if (runtimes.Get(runtimeId) is null)
-            return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
 
-        var preflightError = runtimes.ValidateGuidanceStart(runtimeId, request?.ArmLeaseId);
-        if (preflightError is not null) return Conflict(new { message = preflightError });
+        if (isDynamicSessionRobot)
+        {
+            if (dynamicSession is null || !string.Equals(dynamicSession.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { message = "Robot is offline or has not sent live telemetry yet." });
+            if (!string.Equals(dynamicSession.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
+                return Conflict(new { message = "Robot must be LOCALIZED on the active map before starting a job." });
+        }
+        else
+        {
+            if (runtimes.Get(runtimeId) is null)
+                return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
+
+            var preflightError = runtimes.ValidateGuidanceStart(runtimeId, request?.ArmLeaseId);
+            if (preflightError is not null) return Conflict(new { message = preflightError });
+        }
 
         if (jobTask is null)
             return Conflict(new { message = "Job has no stored task configuration." });
@@ -544,7 +557,9 @@ public class JobController(
                     || !root.TryGetProperty("map_id", out var mapValue) || !Guid.TryParse(mapValue.ToString(), out var mapId)
                     || !root.TryGetProperty("target_shelves", out var shelvesValue) || shelvesValue.ValueKind != JsonValueKind.Array)
                     throw new InvalidOperationException("Stored inventory scope is invalid.");
-                var activeMap = runtimes.Get(runtimeId)?.Telemetry?.ActiveMapId;
+                var activeMap = isDynamicSessionRobot
+                    ? dynamicSession?.ReportedActiveMapId?.ToString("D")
+                    : runtimes.Get(runtimeId)?.Telemetry?.ActiveMapId;
                 if (!string.IsNullOrWhiteSpace(activeMap) && (!Guid.TryParse(activeMap, out var activeMapId) || activeMapId != mapId))
                     throw new InvalidOperationException("The inventory map is not the active robot map.");
                 var ids = shelvesValue.EnumerateArray().Select(value => Guid.TryParse(value.ToString(), out var id) ? id : Guid.Empty).ToArray();
@@ -772,13 +787,14 @@ public class JobController(
         JobExecutionEventRequest request,
         CancellationToken cancellationToken)
     {
+        var job = await jobData.GetJobAsync(id, tracking: false, cancellationToken);
         var task = await jobData.GetTaskAsync(id, tracking: true, cancellationToken);
         if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest(new { message = "eventType is required." });
-        if (task is null) return NotFound();
+        if (task is null || job is null) return NotFound();
         if (!task.IsDispatched) return Conflict("Job has not started.");
         try
         {
-            using var response = await robotCommands.SendAsync(RobotRuntimeIds.Default, new
+            using var response = await robotCommands.SendAsync(ResolveExecutionRuntimeId(job), new
             {
                 command = "submit_event",
                 job_id = id.ToString(),
@@ -907,7 +923,7 @@ public class JobController(
                 _ => "Failed",
             };
             await jobData.SetJobTaskStatusesAsync(id, taskStatus, cancellationToken);
-            if (terminalStatus == "COMPLETED" && !keepRunning) QueueNextJob(job, RobotRuntimeIds.Default);
+            if (terminalStatus == "COMPLETED" && !keepRunning) QueueNextJob(job, ResolveExecutionRuntimeId(job));
             await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepRunning ? "RUNNING" : terminalStatus }, cancellationToken);
             await hub.Clients.All.SendAsync("JobStepChanged", terminalState, cancellationToken);
             return Accepted(terminalState);
@@ -1056,7 +1072,7 @@ public class JobController(
         };
         await jobData.SetJobTaskStatusesAsync(id, finalTaskStatus, cancellationToken);
         if (terminalStatus is "SUCCEEDED" or "COMPLETED" && !keepJobRunning)
-            QueueNextJob(job, RobotRuntimeIds.Default);
+            QueueNextJob(job, ResolveExecutionRuntimeId(job));
         await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepJobRunning ? "RUNNING" : terminalStatus }, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
@@ -1092,10 +1108,15 @@ public class JobController(
         if (string.Equals(workflow?.Code, SystemWorkflowCodes.LibraryPatrol, StringComparison.OrdinalIgnoreCase))
             await jobData.SetJobTaskStatusesAsync(id, "Completed", cancellationToken);
         await jobData.SaveChangesAsync(cancellationToken);
-        QueueNextJob(job, RobotRuntimeIds.Default);
+        QueueNextJob(job, ResolveExecutionRuntimeId(job));
         await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = "COMPLETED" }, cancellationToken);
         return NoContent();
     }
+
+    private string ResolveExecutionRuntimeId(Job job) =>
+        job.RobotId != Guid.Empty && job.RobotId != DefaultRobotId
+            ? job.RobotId.ToString("D")
+            : RobotRuntimeIds.Default;
 
     private void QueueNextJob(Job job, string runtimeId) =>
         pendingJobs?.RequestDispatch(job.RobotId, runtimeId,
