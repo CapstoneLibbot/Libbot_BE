@@ -30,7 +30,7 @@ public sealed class MapController(
         Ok(await maps.GetAllAsync(cancellationToken));
 
     [HttpGet("{id:guid}")]
-    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         var map = await maps.GetByIdAsync(id, cancellationToken);

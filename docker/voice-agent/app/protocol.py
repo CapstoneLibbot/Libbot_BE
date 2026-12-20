@@ -78,6 +78,10 @@ def extract_tool_events(
                     "bookId": book_id,
                     "title": title,
                     "author": _safe_str(item.get("author")),
+                    "floorName": _safe_str(item.get("floorName")) or None,
+                    "shelfName": _safe_str(item.get("shelfName")) or None,
+                    "levelNumber": item.get("levelNumber"),
+                    "guidanceStatus": _safe_str(item.get("guidanceStatus"), "OUT_OF_STOCK"),
                     "canGuide": bool(item.get("canGuide", False)),
                 }
             )
@@ -108,6 +112,8 @@ def extract_tool_events(
                 {
                     "endpointId": endpoint_id,
                     "name": name,
+                    "floorName": _safe_str(item.get("floorName")) or None,
+                    "guidanceStatus": _safe_str(item.get("guidanceStatus"), "DIFFERENT_FLOOR"),
                     "canGuide": bool(item.get("canGuide", False)),
                 }
             )
@@ -123,11 +129,11 @@ def extract_tool_events(
         return events
 
     if tool_name in ("start_book_guidance", "start_location_guidance"):
-        default_kind = (
-            "BOOK_GUIDANCE" if tool_name == "start_book_guidance" else "LOCATION_GUIDANCE"
+        default_workflow = (
+            "SEARCH_AND_GUIDE_TO_BOOK" if tool_name == "start_book_guidance" else "SEARCH_AND_GUIDE_TO_FACILITY"
         )
         job_id = _safe_str(result.get("jobId"))
-        guidance_kind = _safe_str(result.get("guidanceKind"), default_kind)
+        workflow_code = _safe_str(result.get("workflowCode"), default_workflow)
         start_status = _safe_str(result.get("startStatus"))
         if not start_status and job_id:
             error_code = _safe_str(result.get("errorCode"))
@@ -136,25 +142,25 @@ def extract_tool_events(
         destination_name = _safe_str(
             result.get("destinationName") or result.get("title") or result.get("name")
         )
-        execution_mode = _safe_str(result.get("execution_mode"))
+        robot_id = _safe_str(result.get("robotId"))
 
         if (
             job_id
             and destination_id
             and destination_name
-            and execution_mode
-            and guidance_kind in ("BOOK_GUIDANCE", "LOCATION_GUIDANCE")
+            and robot_id
+            and workflow_code in ("SEARCH_AND_GUIDE_TO_BOOK", "SEARCH_AND_GUIDE_TO_FACILITY")
             and start_status in ("ACCEPTED", "FAILED")
         ):
             events.append(
                 {
                     "type": "guidance_started",
                     "jobId": job_id,
-                    "guidanceKind": guidance_kind,
+                    "workflowCode": workflow_code,
                     "startStatus": start_status,
                     "destinationId": destination_id,
                     "destinationName": destination_name,
-                    "execution_mode": execution_mode,
+                    "robotId": robot_id,
                 }
             )
         return events

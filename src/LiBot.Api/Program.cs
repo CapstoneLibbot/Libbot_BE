@@ -117,9 +117,13 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(AuthPolicies.Robot, policy => policy
         .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, RobotHeaderAuthenticationHandler.SchemeName)
         .RequireRole(AuthRoles.Robot, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.Mobile, policy => policy.RequireRole(AuthRoles.Mobile, AuthRoles.Admin));
     options.AddPolicy(AuthPolicies.RobotOrLibrarian, policy => policy
         .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, RobotHeaderAuthenticationHandler.SchemeName)
         .RequireRole(AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
+    options.AddPolicy(AuthPolicies.MobileOrRobotOrLibrarian, policy => policy
+        .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme, RobotHeaderAuthenticationHandler.SchemeName)
+        .RequireRole(AuthRoles.Mobile, AuthRoles.Robot, AuthRoles.Librarian, AuthRoles.Admin));
 });
 
 builder.Services.AddControllers(options =>

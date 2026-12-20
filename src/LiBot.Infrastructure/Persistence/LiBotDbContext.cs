@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using RobotEntity = LiBot.Domain.Robot.Robot;
 using RobotModel = LiBot.Domain.Robot.RobotModel;
 using RobotCredential = LiBot.Domain.Robot.RobotCredential;
+using MobileDevice = LiBot.Domain.Robot.MobileDevice;
 using RobotLog = LiBot.Domain.Robot.RobotLog;
 
 namespace LiBot.Infrastructure.Persistence;
@@ -23,6 +24,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<RobotModel> RobotModels => Set<RobotModel>();
     public DbSet<RobotEntity> Robots => Set<RobotEntity>();
     public DbSet<RobotCredential> RobotCredentials => Set<RobotCredential>();
+    public DbSet<MobileDevice> MobileDevices => Set<MobileDevice>();
     public DbSet<RobotLog> RobotLogs => Set<RobotLog>();
     public DbSet<BookCategory> BookCategories => Set<BookCategory>();
     public DbSet<Book> Books => Set<Book>();
@@ -118,6 +120,16 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Type).HasMaxLength(50).IsRequired();
             entity.Property(x => x.SecretHash).HasMaxLength(255).IsRequired();
+            entity.HasIndex(x => x.RobotId);
+            entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MobileDevice>(entity =>
+        {
+            entity.ToTable("MOBILE_DEVICE");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.DeviceName).HasMaxLength(120);
+            entity.Property(x => x.SecretHash).HasMaxLength(255);
+            entity.Property(x => x.PairingCodeHash).HasMaxLength(255);
             entity.HasIndex(x => x.RobotId);
             entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.Cascade);
         });

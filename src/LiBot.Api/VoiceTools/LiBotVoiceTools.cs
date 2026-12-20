@@ -1,33 +1,37 @@
 using System.ComponentModel;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
-using LiBot.Application.Services.Robot;
-using LiBot.Application.Workflow.BookGuidance;
-using LiBot.Application.Workflow.FacilityGuidance;
+using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
-using ModelContextProtocol.Server;
+using LiBot.Domain.Job;
+using LiBot.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Server;
 
 namespace LiBot.Api.VoiceTools;
 
-/// <summary>Allow-listed voice tools available to the Xiaozhi LLM.</summary>
+/// <summary>Allow-listed MCP voice tools available to the LiBot Voice Agent.</summary>
 [McpServerToolType]
 public sealed class LiBotVoiceTools(
-    IBookGuidanceService bookGuidance,
-    IFacilityGuidanceService facilityGuidance,
-    IJobDataService jobData,
-    IRobotRuntimeService runtimes,
-    IConfiguration configuration,
+    LiBotDbContext db,
+    IRobotSessionRegistry sessions,
+    IBookGuidanceRepository books,
+    IJobDataRepository jobData,
+    IRobotCommandClient robotCommands,
     IOptions<VoiceToolsOptions> options)
 {
     private const int ResultLimit = 3;
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromSeconds(5);
 
     [McpServerTool(Name = "search_books", UseStructuredContent = true)]
-    [Description("Tìm đầu sách theo tên sách. Không dùng để tìm theo tác giả hoặc danh mục. Kết quả đã giới hạn tối đa ba đầu sách.")]
+    [Description("Tìm đầu sách theo tên sách trong toàn thư viện (tối đa 3 kết quả), trả kèm tác giả, vị trí tầng/kệ/ngăn và trạng thái dẫn đường.")]
     public async Task<VoiceBookSearchResult> SearchBooksAsync(
-        [Description("Tên sách cần tìm.")] string? query = null)
+        [Description("Tên sách cần tìm.")] string? query = null,
+        [Description("ID của robot đang gắn màn hình Mobile.")] Guid? robotId = null)
     {
         if (!TryNormalizeQuery(query, out var normalizedQuery))
             return VoiceBookSearchResult.InvalidInput();
@@ -35,20 +39,83 @@ public sealed class LiBotVoiceTools(
         try
         {
             using var timeout = new CancellationTokenSource(ToolTimeout);
-            var response = await bookGuidance.SearchTitlesAsync(
-                normalizedQuery,
-                page: 1,
-                pageSize: ResultLimit,
-                cancellationToken: timeout.Token);
+            var ct = timeout.Token;
+            var robotState = await ResolveRobotStateAsync(robotId, ct);
 
-            return new VoiceBookSearchResult(
-                ErrorCode: string.Empty,
-                TotalMatches: response.TotalCount,
-                Books: response.Books.Select(book => new VoiceBookSearchItem(
-                    book.BookId,
-                    book.Title,
-                    book.Author,
-                    book.AvailableCopies > 0)).ToList());
+            var booksQuery = db.Books.AsNoTracking()
+                .Where(b => EF.Functions.Like(b.Title, $"%{normalizedQuery}%"));
+            var totalMatches = await booksQuery.CountAsync(ct);
+            var matchedBooks = await booksQuery
+                .OrderBy(b => b.Title)
+                .Take(ResultLimit)
+                .Select(b => new { b.Id, b.Title, b.Author })
+                .ToListAsync(ct);
+
+            var bookIds = matchedBooks.Select(b => b.Id).ToList();
+            var locations = bookIds.Count == 0
+                ? []
+                : await (
+                    from copy in db.BookItems.AsNoTracking()
+                    where bookIds.Contains(copy.BookId) && copy.Status == BookItemStatus.Available
+                    join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id into levels
+                    from level in levels.DefaultIfEmpty()
+                    join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
+                    from shelf in shelves.DefaultIfEmpty()
+                    join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id into aisles
+                    from aisle in aisles.DefaultIfEmpty()
+                    join floor in db.Floors.AsNoTracking() on aisle.FloorId equals floor.Id into floors
+                    from floor in floors.DefaultIfEmpty()
+                    join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId into anchors
+                    from anchor in anchors.DefaultIfEmpty()
+                    join ep in db.Endpoints.AsNoTracking().Where(e => e.IsActive)
+                        on anchor.StartEndpointId equals ep.Id into endpoints
+                    from ep in endpoints.DefaultIfEmpty()
+                    select new
+                    {
+                        copy.BookId,
+                        FloorId = floor != null ? (Guid?)floor.Id : null,
+                        FloorName = floor != null ? floor.Name : null,
+                        ShelfName = shelf != null ? shelf.Name : null,
+                        LevelNumber = level != null ? (int?)level.LevelNumber : null,
+                        EndpointMapId = ep != null ? (Guid?)ep.MapId : null,
+                    })
+                    .ToListAsync(ct);
+
+            var byBook = locations.GroupBy(l => l.BookId).ToDictionary(g => g.Key, g => g.ToList());
+            var items = matchedBooks.Select(b =>
+            {
+                byBook.TryGetValue(b.Id, out var locs);
+                locs ??= [];
+                var onActiveMap = robotState.ActiveMapId.HasValue
+                    ? locs.FirstOrDefault(l => l.EndpointMapId == robotState.ActiveMapId.Value)
+                    : null;
+                var onCurrentFloor = robotState.ActiveFloorId.HasValue
+                    ? locs.FirstOrDefault(l => l.FloorId == robotState.ActiveFloorId.Value)
+                    : null;
+                var chosen = onActiveMap ?? onCurrentFloor ?? locs.FirstOrDefault();
+
+                string guidanceStatus;
+                if (locs.Count == 0)
+                    guidanceStatus = "OUT_OF_STOCK";
+                else if (onActiveMap is not null)
+                    guidanceStatus = robotState.ReadyForNavigation ? "CAN_GUIDE" : "ROBOT_UNAVAILABLE";
+                else if (onCurrentFloor is not null)
+                    guidanceStatus = "SHELF_NOT_MAPPED";
+                else
+                    guidanceStatus = "DIFFERENT_FLOOR";
+
+                return new VoiceBookSearchItem(
+                    b.Id,
+                    b.Title,
+                    b.Author,
+                    chosen?.FloorName,
+                    chosen?.ShelfName,
+                    chosen?.LevelNumber,
+                    guidanceStatus,
+                    guidanceStatus == "CAN_GUIDE");
+            }).ToList();
+
+            return new VoiceBookSearchResult(string.Empty, totalMatches, items);
         }
         catch (OperationCanceledException)
         {
@@ -57,9 +124,10 @@ public sealed class LiBotVoiceTools(
     }
 
     [McpServerTool(Name = "search_locations", UseStructuredContent = true)]
-    [Description("Tìm địa điểm trong thư viện theo đúng tên Endpoint, ví dụ Phòng họp hoặc Bàn thủ thư. Kết quả đã giới hạn tối đa ba Endpoint.")]
+    [Description("Tìm địa điểm/khu vực trong thư viện theo tên Endpoint (tối đa 3 kết quả), trả kèm tầng và trạng thái dẫn đường.")]
     public async Task<VoiceLocationSearchResult> SearchLocationsAsync(
-        [Description("Tên địa điểm/Endpoint cần tìm.")] string? query = null)
+        [Description("Tên địa điểm cần tìm.")] string? query = null,
+        [Description("ID của robot đang gắn màn hình Mobile.")] Guid? robotId = null)
     {
         if (!TryNormalizeQuery(query, out var normalizedQuery))
             return VoiceLocationSearchResult.InvalidInput();
@@ -67,20 +135,43 @@ public sealed class LiBotVoiceTools(
         try
         {
             using var timeout = new CancellationTokenSource(ToolTimeout);
-            Guid? activeMapId = null;
-            var configuredExecutionMode = options?.Value?.GuidanceRuntimeId?.Trim();
-            var targetExecutionMode = string.IsNullOrWhiteSpace(configuredExecutionMode) ? "real" : configuredExecutionMode;
-            if (Guid.TryParse(runtimes?.Get(targetExecutionMode)?.Telemetry?.ActiveMapId, out var parsedMapId))
+            var ct = timeout.Token;
+            var robotState = await ResolveRobotStateAsync(robotId, ct);
+
+            var locationsQuery =
+                from ep in db.Endpoints.AsNoTracking()
+                join map in db.Maps.AsNoTracking() on ep.MapId equals map.Id
+                join floor in db.Floors.AsNoTracking() on map.FloorId equals floor.Id
+                where ep.IsActive
+                    && ep.EndpointType == "WAYPOINT"
+                    && map.Status == MapStatus.READY
+                    && EF.Functions.Like(ep.Name, $"%{normalizedQuery}%")
+                select new { ep.Id, ep.Name, MapId = map.Id, FloorName = floor.Name };
+
+            var totalMatches = await locationsQuery.CountAsync(ct);
+            var rows = await locationsQuery
+                .OrderByDescending(x => robotState.ActiveMapId.HasValue && x.MapId == robotState.ActiveMapId.Value)
+                .ThenBy(x => x.Name)
+                .Take(ResultLimit)
+                .ToListAsync(ct);
+
+            var items = rows.Select(r =>
             {
-                activeMapId = parsedMapId;
-            }
-            var response = await facilityGuidance.SearchAsync(
-                normalizedQuery, "FUZZY", page: 1, pageSize: ResultLimit, cancellationToken: timeout.Token, mapId: activeMapId);
-            return new VoiceLocationSearchResult(
-                string.Empty,
-                response.TotalCount,
-                response.Facilities.Select(location => new VoiceLocationSearchItem(
-                    location.FacilityId, location.Name, true)).ToList());
+                var sameMap = robotState.ActiveMapId.HasValue && r.MapId == robotState.ActiveMapId.Value;
+                var guidanceStatus = !sameMap
+                    ? "DIFFERENT_FLOOR"
+                    : robotState.ReadyForNavigation
+                        ? "CAN_GUIDE"
+                        : "ROBOT_UNAVAILABLE";
+                return new VoiceLocationSearchItem(
+                    r.Id,
+                    r.Name,
+                    r.FloorName,
+                    guidanceStatus,
+                    guidanceStatus == "CAN_GUIDE");
+            }).ToList();
+
+            return new VoiceLocationSearchResult(string.Empty, totalMatches, items);
         }
         catch (OperationCanceledException)
         {
@@ -89,128 +180,239 @@ public sealed class LiBotVoiceTools(
     }
 
     [McpServerTool(Name = "start_book_guidance", UseStructuredContent = true)]
-    [Description("Bắt đầu dẫn người dùng đến một đầu sách đã được tìm thấy. Chỉ gọi sau khi người dùng đã chọn sách và đồng ý dẫn đường.")]
+    [Description("Tạo và chạy Job dẫn đường tới đầu sách đã chọn. Chỉ gọi khi độc giả đã xác nhận muốn dẫn đường.")]
     public async Task<VoiceBookGuidanceResult> StartBookGuidanceAsync(
-        [Description("ID của đầu sách mà người dùng đã chọn từ search_books.")] Guid bookId,
-        [Description("Câu tìm kiếm ban đầu, chỉ dùng để ghi nhận job.")] string? query = null)
+        [Description("ID của đầu sách từ search_books.")] Guid bookId,
+        [Description("ID của robot đang gắn màn hình Mobile.")] Guid? robotId = null,
+        [Description("Câu tìm kiếm ban đầu.")] string? query = null)
     {
-        if (!TryGetGuidanceConfiguration(out var robotId, out var execution_mode))
-            return VoiceBookGuidanceResult.Unavailable();
-
         try
         {
-            if (!await jobData.RobotExistsAsync(robotId, CancellationToken.None))
-                return VoiceBookGuidanceResult.Unavailable();
-
-            var book = await bookGuidance.GetBookAsync(bookId, CancellationToken.None);
-            if (book is null) return VoiceBookGuidanceResult.NotFound();
-
-            var availableCopies = book.BookItems
-                .Where(item =>
-                    string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase) &&
-                    item.Location?.Endpoint is { } endpoint &&
-                    double.IsFinite(endpoint.X) && double.IsFinite(endpoint.Y) && double.IsFinite(endpoint.Theta))
-                .ToList();
-            if (availableCopies.Count == 0) return VoiceBookGuidanceResult.NotAvailable();
-
-            if (runtimes.ValidateVoiceGuidanceStart(execution_mode) is not null)
-                return VoiceBookGuidanceResult.Unavailable();
-            var runtime = runtimes.Get(execution_mode);
-            if (runtime is null || !Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
-                return VoiceBookGuidanceResult.Unavailable();
-
-            var selectedCopy = availableCopies.FirstOrDefault(item =>
-                item.Location!.Endpoint!.MapId == activeMapId);
-            if (selectedCopy is null)
-                return VoiceBookGuidanceResult.Unavailable();
-            var endpointId = selectedCopy.Location!.Endpoint!.EndpointId;
-
-            var backendBaseUrl = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty;
             using var timeout = new CancellationTokenSource(ToolTimeout);
-            var result = await bookGuidance.StartAsync(new StartBookGuidanceRequest(
-                string.IsNullOrWhiteSpace(query) ? book.Title : query.Trim(),
-                robotId,
-                BackendBaseUrl: backendBaseUrl,
-                BookId: book.BookId,
-                BookItemId: selectedCopy.Id,
-                EndpointId: endpointId), backendBaseUrl, timeout.Token);
+            var ct = timeout.Token;
+            var robotState = await ResolveRobotStateAsync(robotId, ct);
+            if (!robotState.ReadyForNavigation || robotState.RobotId == Guid.Empty || robotState.ActiveMapId is not Guid mapId)
+                return VoiceBookGuidanceResult.Unavailable();
 
-            return result.IsAccepted
-                ? VoiceBookGuidanceResult.Started(book.Title, result.JobId, execution_mode, endpointId)
-                : VoiceBookGuidanceResult.Failed(book.Title, result.JobId, execution_mode, endpointId);
+            var resolution = await books.GetBookTargetResolutionAsync(bookId, mapId, ct);
+            if (resolution is null)
+                return VoiceBookGuidanceResult.NotAvailable();
+
+            var workflow = await db.Workflows.AsNoTracking()
+                .FirstOrDefaultAsync(w => w.IsActive && w.Code == "SEARCH_AND_GUIDE_TO_BOOK", ct);
+            if (workflow is null)
+                return VoiceBookGuidanceResult.Unavailable();
+
+            var busyJob = await jobData.GetActiveJobForRobotAsync(robotState.RobotId, Guid.Empty, ct);
+            if (busyJob is not null)
+                return VoiceBookGuidanceResult.Unavailable();
+
+            var notifyText = $"Đã đến {resolution.ShelfName}, ngăn {resolution.LevelNumber}, vị trí sách {resolution.BookTitle}.";
+            var scopeContext = new JsonObject
+            {
+                ["map_id"] = mapId.ToString("D"),
+                ["book_id"] = bookId.ToString("D"),
+                ["book_title"] = resolution.BookTitle,
+                ["shelf_name"] = resolution.ShelfName,
+                ["level_number"] = resolution.LevelNumber,
+                ["target"] = new JsonObject
+                {
+                    ["x"] = resolution.Endpoint.X,
+                    ["y"] = resolution.Endpoint.Y,
+                    ["theta"] = resolution.Endpoint.Theta,
+                },
+            };
+
+            var dispatched = await CreateAndDispatchGuidanceJobAsync(
+                robotState.RobotId,
+                mapId,
+                workflow,
+                $"Hướng dẫn tới sách: {resolution.BookTitle}",
+                query,
+                scopeContext,
+                resolution.Endpoint.X,
+                resolution.Endpoint.Y,
+                resolution.Endpoint.Theta,
+                notifyText,
+                ct);
+
+            return dispatched.Accepted
+                ? VoiceBookGuidanceResult.Started(resolution.BookTitle, dispatched.JobId, robotState.RobotId, resolution.Endpoint.EndpointId)
+                : VoiceBookGuidanceResult.Failed(resolution.BookTitle, dispatched.JobId, robotState.RobotId, resolution.Endpoint.EndpointId);
         }
         catch (OperationCanceledException)
-        {
-            return VoiceBookGuidanceResult.Unavailable();
-        }
-        catch (BookGuidanceRobotUnavailableException)
-        {
-            return VoiceBookGuidanceResult.Unavailable();
-        }
-        catch (BookGuidanceWorkflowConfigurationException)
         {
             return VoiceBookGuidanceResult.Unavailable();
         }
     }
 
     [McpServerTool(Name = "start_location_guidance", UseStructuredContent = true)]
-    [Description("Bắt đầu dẫn người dùng đến Endpoint đã tìm thấy. Chỉ gọi sau khi người dùng đã chọn địa điểm và đồng ý dẫn đường.")]
+    [Description("Tạo và chạy Job dẫn đường tới địa điểm đã chọn. Chỉ gọi khi độc giả đã xác nhận muốn dẫn đường.")]
     public async Task<VoiceLocationGuidanceResult> StartLocationGuidanceAsync(
-        [Description("ID Endpoint đã chọn từ search_locations.")] Guid endpointId,
-        [Description("Câu tìm kiếm ban đầu, chỉ dùng để ghi nhận job.")] string? query = null)
+        [Description("ID Endpoint từ search_locations.")] Guid endpointId,
+        [Description("ID của robot đang gắn màn hình Mobile.")] Guid? robotId = null,
+        [Description("Câu tìm kiếm ban đầu.")] string? query = null)
     {
-        if (!TryGetGuidanceConfiguration(out var robotId, out var execution_mode))
-            return VoiceLocationGuidanceResult.Unavailable();
-
         try
         {
-            if (!await jobData.RobotExistsAsync(robotId, CancellationToken.None))
-                return VoiceLocationGuidanceResult.Unavailable();
-
-            var location = await facilityGuidance.GetFacilityAsync(endpointId, CancellationToken.None);
-            if (location is null) return VoiceLocationGuidanceResult.NotFound();
-            var endpoint = location.Location.Endpoint;
-            if (!double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta)
-                || runtimes.ValidateVoiceGuidanceStart(execution_mode) is not null)
-                return VoiceLocationGuidanceResult.Unavailable();
-            var runtime = runtimes.Get(execution_mode);
-            if (runtime is null
-                || !Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId)
-                || activeMapId != location.Location.MapId)
-                return VoiceLocationGuidanceResult.Unavailable();
-
-            var backendBaseUrl = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty;
             using var timeout = new CancellationTokenSource(ToolTimeout);
-            var result = await facilityGuidance.StartAsync(new StartFacilityGuidanceRequest(
-                string.IsNullOrWhiteSpace(query) ? location.Name : query.Trim(),
-                robotId,
-                BackendBaseUrl: backendBaseUrl,
-                FacilityId: endpointId), backendBaseUrl, timeout.Token);
-            return result.IsAccepted
-                ? VoiceLocationGuidanceResult.Started(location.Name, result.JobId, execution_mode, endpointId)
-                : VoiceLocationGuidanceResult.Failed(location.Name, result.JobId, execution_mode, endpointId);
+            var ct = timeout.Token;
+            var robotState = await ResolveRobotStateAsync(robotId, ct);
+            if (!robotState.ReadyForNavigation || robotState.RobotId == Guid.Empty || robotState.ActiveMapId is not Guid mapId)
+                return VoiceLocationGuidanceResult.Unavailable();
+
+            var endpoint = await db.Endpoints.AsNoTracking()
+                .FirstOrDefaultAsync(ep => ep.Id == endpointId && ep.IsActive && ep.MapId == mapId, ct);
+            if (endpoint is null)
+                return VoiceLocationGuidanceResult.NotFound();
+
+            var workflow = await db.Workflows.AsNoTracking()
+                .FirstOrDefaultAsync(w => w.IsActive && w.Code == "SEARCH_AND_GUIDE_TO_FACILITY", ct);
+            if (workflow is null)
+                return VoiceLocationGuidanceResult.Unavailable();
+
+            var busyJob = await jobData.GetActiveJobForRobotAsync(robotState.RobotId, Guid.Empty, ct);
+            if (busyJob is not null)
+                return VoiceLocationGuidanceResult.Unavailable();
+
+            var notifyText = $"Đã đến {endpoint.Name}.";
+            var scopeContext = new JsonObject
+            {
+                ["map_id"] = mapId.ToString("D"),
+                ["facility_id"] = endpoint.Id.ToString("D"),
+                ["endpoint_id"] = endpoint.Id.ToString("D"),
+                ["target"] = new JsonObject
+                {
+                    ["x"] = endpoint.PositionX,
+                    ["y"] = endpoint.PositionY,
+                    ["theta"] = endpoint.Theta,
+                },
+            };
+
+            var dispatched = await CreateAndDispatchGuidanceJobAsync(
+                robotState.RobotId,
+                mapId,
+                workflow,
+                $"Hướng dẫn tới: {endpoint.Name}",
+                query,
+                scopeContext,
+                endpoint.PositionX,
+                endpoint.PositionY,
+                endpoint.Theta,
+                notifyText,
+                ct);
+
+            return dispatched.Accepted
+                ? VoiceLocationGuidanceResult.Started(endpoint.Name, dispatched.JobId, robotState.RobotId, endpoint.Id)
+                : VoiceLocationGuidanceResult.Failed(endpoint.Name, dispatched.JobId, robotState.RobotId, endpoint.Id);
         }
         catch (OperationCanceledException)
         {
             return VoiceLocationGuidanceResult.Unavailable();
         }
-        catch (FacilityGuidanceRobotUnavailableException)
+    }
+
+    private async Task<(Guid JobId, bool Accepted)> CreateAndDispatchGuidanceJobAsync(
+        Guid robotId,
+        Guid mapId,
+        LiBot.Domain.Workflow.WorkflowDefinition workflow,
+        string jobName,
+        string? description,
+        JsonObject scopeContext,
+        double x,
+        double y,
+        double theta,
+        string notifyContent,
+        CancellationToken ct)
+    {
+        var steps = await jobData.GetWorkflowStepsAsync(workflow.Id, ct);
+        var tasks = new List<RobotWorkflowTaskDocument>();
+        foreach (var step in steps.OrderBy(s => s.Sequence))
         {
-            return VoiceLocationGuidanceResult.Unavailable();
+            var node = step.Configuration is { ValueKind: JsonValueKind.Object } cfg
+                ? JsonNode.Parse(cfg.GetRawText())!.AsObject()
+                : new JsonObject();
+            var parameters = node["params"] as JsonObject ?? new JsonObject();
+            if (step.Sequence == 1)
+            {
+                parameters["target"] = new JsonObject { ["x"] = x, ["y"] = y, ["theta"] = theta };
+                node["params"] = parameters;
+            }
+            else if (step.Sequence == 2 && step.Type.Equals("NOTIFY", StringComparison.OrdinalIgnoreCase))
+            {
+                parameters["content"] = notifyContent;
+                node["params"] = parameters;
+            }
+            var stepDoc = new RobotWorkflowStepDocument(step.Id, step.Sequence, step.Type, JsonSerializer.SerializeToElement(node));
+            tasks.Add(new RobotWorkflowTaskDocument(step.Id, step.Sequence, step.Name, step.Description, [stepDoc]));
         }
-        catch (FacilityGuidanceWorkflowConfigurationException)
+
+        var code = workflow.Code ?? workflow.Type;
+        var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, tasks);
+        var job = new Job(jobName, string.IsNullOrWhiteSpace(description) ? workflow.Description : description.Trim(),
+            robotId, workflow.Id, priority: (int)JobPriority.High, mapId: mapId);
+
+        await jobData.CreateJobAsync(job, document, scopeContext.ToJsonString(), ct);
+        try
         {
-            return VoiceLocationGuidanceResult.Unavailable();
+            await robotCommands.SendAsync(robotId.ToString("D"), new
+            {
+                command = "start_workflow",
+                job_id = job.Id,
+                workflow_id = workflow.Id,
+                workflow_name = workflow.Name,
+                workflow = document,
+                context = JsonSerializer.Deserialize<JsonElement>(scopeContext.ToJsonString()),
+            }, ct, TimeSpan.FromSeconds(4));
+
+            var task = await jobData.GetTaskAsync(job.Id, tracking: true, ct);
+            job.Start();
+            task?.MarkDispatched();
+            await jobData.SetJobTaskStatusesAsync(job.Id, "Running", ct);
+            await jobData.SaveChangesAsync(ct);
+            return (job.Id, true);
+        }
+        catch
+        {
+            return (job.Id, false);
         }
     }
 
-    private bool TryGetGuidanceConfiguration(out Guid robotId, out string execution_mode)
+    private async Task<(Guid RobotId, Guid? ActiveMapId, Guid? ActiveFloorId, bool ReadyForNavigation)> ResolveRobotStateAsync(
+        Guid? requestedRobotId,
+        CancellationToken ct)
     {
-        robotId = Guid.Empty;
-        execution_mode = options.Value.GuidanceRuntimeId?.Trim() ?? string.Empty;
-        return Guid.TryParse(options.Value.GuidanceRobotId, out robotId)
-            && robotId != Guid.Empty
-            && !string.IsNullOrWhiteSpace(execution_mode);
+        var robotId = requestedRobotId is { } rid && rid != Guid.Empty
+            ? rid
+            : Guid.TryParse(options.Value.GuidanceRobotId, out var fallbackId) ? fallbackId : Guid.Empty;
+
+        if (robotId == Guid.Empty)
+            return (Guid.Empty, null, null, false);
+
+        var robot = await db.Robots.AsNoTracking()
+            .Where(r => r.Id == robotId)
+            .Select(r => new { r.ConnectionState, r.LocalizationState, r.ReportedActiveMapId, r.DesiredActiveMapId })
+            .FirstOrDefaultAsync(ct);
+        if (robot is null)
+            return (Guid.Empty, null, null, false);
+
+        var session = sessions.Get(robotId);
+        var activeMapId = session?.ReportedActiveMapId ?? robot.ReportedActiveMapId ?? robot.DesiredActiveMapId;
+        var connectionState = session?.ConnectionState ?? robot.ConnectionState;
+        var localizationState = session?.LocalizationState ?? robot.LocalizationState;
+        var ready = string.Equals(connectionState, "ONLINE", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(localizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase);
+
+        Guid? floorId = null;
+        if (activeMapId is Guid mapId && mapId != Guid.Empty)
+        {
+            floorId = await db.Maps.AsNoTracking()
+                .Where(m => m.Id == mapId)
+                .Select(m => (Guid?)m.FloorId)
+                .FirstOrDefaultAsync(ct);
+        }
+
+        return (robotId, activeMapId, floorId, ready);
     }
 
     private static bool TryNormalizeQuery(string? query, out string normalizedQuery)
@@ -218,7 +420,6 @@ public sealed class LiBotVoiceTools(
         normalizedQuery = string.IsNullOrWhiteSpace(query) ? string.Empty : query.Trim();
         return normalizedQuery.Length is > 0 and <= 100;
     }
-
 }
 
 public sealed record VoiceBookSearchResult(
@@ -234,6 +435,10 @@ public sealed record VoiceBookSearchItem(
     [property: JsonPropertyName("bookId")] Guid BookId,
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("author")] string Author,
+    [property: JsonPropertyName("floorName")] string? FloorName,
+    [property: JsonPropertyName("shelfName")] string? ShelfName,
+    [property: JsonPropertyName("levelNumber")] int? LevelNumber,
+    [property: JsonPropertyName("guidanceStatus")] string GuidanceStatus,
     [property: JsonPropertyName("canGuide")] bool CanGuide);
 
 public sealed record VoiceLocationSearchResult(
@@ -248,19 +453,21 @@ public sealed record VoiceLocationSearchResult(
 public sealed record VoiceLocationSearchItem(
     [property: JsonPropertyName("endpointId")] Guid EndpointId,
     [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("floorName")] string? FloorName,
+    [property: JsonPropertyName("guidanceStatus")] string GuidanceStatus,
     [property: JsonPropertyName("canGuide")] bool CanGuide);
 
 public sealed record VoiceBookGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("title")] string Title,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("execution_mode"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionMode = null,
+    [property: JsonPropertyName("robotId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? RobotId = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
-    public static VoiceBookGuidanceResult Started(string title, Guid jobId, string execution_mode, Guid destinationId) =>
-        new(string.Empty, title, jobId, execution_mode, destinationId);
-    public static VoiceBookGuidanceResult Failed(string title, Guid jobId, string execution_mode, Guid destinationId) =>
-        new("GUIDANCE_FAILED", title, jobId, execution_mode, destinationId);
+    public static VoiceBookGuidanceResult Started(string title, Guid jobId, Guid robotId, Guid destinationId) =>
+        new(string.Empty, title, jobId, robotId, destinationId);
+    public static VoiceBookGuidanceResult Failed(string title, Guid jobId, Guid robotId, Guid destinationId) =>
+        new("GUIDANCE_FAILED", title, jobId, robotId, destinationId);
     public static VoiceBookGuidanceResult NotFound() => new("BOOK_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult NotAvailable() => new("BOOK_NOT_AVAILABLE", string.Empty, null, null, null);
     public static VoiceBookGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
@@ -270,13 +477,13 @@ public sealed record VoiceLocationGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("jobId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? JobId = null,
-    [property: JsonPropertyName("execution_mode"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? ExecutionMode = null,
+    [property: JsonPropertyName("robotId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? RobotId = null,
     [property: JsonPropertyName("destinationId"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] Guid? DestinationId = null)
 {
-    public static VoiceLocationGuidanceResult Started(string name, Guid jobId, string execution_mode, Guid destinationId) =>
-        new(string.Empty, name, jobId, execution_mode, destinationId);
-    public static VoiceLocationGuidanceResult Failed(string name, Guid jobId, string execution_mode, Guid destinationId) =>
-        new("GUIDANCE_FAILED", name, jobId, execution_mode, destinationId);
+    public static VoiceLocationGuidanceResult Started(string name, Guid jobId, Guid robotId, Guid destinationId) =>
+        new(string.Empty, name, jobId, robotId, destinationId);
+    public static VoiceLocationGuidanceResult Failed(string name, Guid jobId, Guid robotId, Guid destinationId) =>
+        new("GUIDANCE_FAILED", name, jobId, robotId, destinationId);
     public static VoiceLocationGuidanceResult NotFound() => new("LOCATION_NOT_FOUND", string.Empty, null, null, null);
     public static VoiceLocationGuidanceResult Unavailable() => new("GUIDANCE_UNAVAILABLE", string.Empty, null, null, null);
 }

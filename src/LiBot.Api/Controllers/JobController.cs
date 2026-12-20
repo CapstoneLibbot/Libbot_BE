@@ -9,6 +9,7 @@ using LiBot.Domain.Workflow;
 using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Api.Authentication;
+using LiBot.Application.Models.Authentication;
 using LiBot.Api.Filters;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
@@ -96,10 +97,12 @@ public class JobController(
 
     /// <summary>API hợp nhất lấy toàn bộ tiến độ Job + Steps + Input/Output/Events từ DB.</summary>
     [HttpGet("{id:guid}/progress")]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> GetProgress(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: false, cancellationToken);
         if (job is null) return NotFound();
+        if (!IsMobileReaderAuthorizedForRobot(job.RobotId)) return Forbid();
 
         var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
         var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
@@ -172,17 +175,23 @@ public class JobController(
 
     /// <summary>Tạo job gắn với workflow được chọn.</summary>
     [HttpPost]
-    [Authorize(Policy = AuthPolicies.LibraryManagement)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)
     {
         var robotId = request.RobotId is { } rid && rid != Guid.Empty ? rid : DefaultRobotId;
         var mapId = request.MapId is { } mid && mid != Guid.Empty ? mid : DefaultMapId;
+        if (!IsMobileReaderAuthorizedForRobot(robotId)) return Forbid();
         if (request.ScopeContext is { } context && context.ValueKind != JsonValueKind.Object)
             return BadRequest(new { message = "scopeContext must be a JSON object." });
         if (!Guid.TryParse(request.WorkflowId, out var workflowId) || workflowId == Guid.Empty)
             return BadRequest("A valid workflowId is required.");
         var workflow = await jobData.GetWorkflowAsync(workflowId, tracking: false, cancellationToken);
         if (workflow is null) return NotFound("Workflow not found.");
+        if (User.IsInRole(AuthRoles.Mobile)
+            && !User.IsInRole(AuthRoles.Admin)
+            && !User.IsInRole(AuthRoles.Librarian)
+            && (workflow.Code ?? workflow.Type) is not ("SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY"))
+            return Forbid();
         if (!workflow.IsActive) return Conflict("The workflow is inactive.");
         if (!await jobData.RobotExistsAsync(robotId, cancellationToken)) return NotFound("Default robot not found.");
         if (!await jobData.MapExistsAsync(mapId, cancellationToken)) return NotFound("Default map not found.");
@@ -334,6 +343,18 @@ public class JobController(
             logger.LogWarning(exception, "Job creation failed for workflow {WorkflowId}.", workflowId);
             return BadRequest(new { message = exception.Message });
         }
+    }
+
+    private bool IsMobileReaderAuthorizedForRobot(Guid robotId)
+    {
+        if (!User.IsInRole(AuthRoles.Mobile)
+            || User.IsInRole(AuthRoles.Admin)
+            || User.IsInRole(AuthRoles.Librarian)
+            || User.IsInRole(AuthRoles.Robot))
+            return true;
+
+        var claim = User.FindFirst("robot_id")?.Value;
+        return Guid.TryParse(claim, out var mobileRobotId) && mobileRobotId == robotId;
     }
 
     private static JsonObject Parameters(JsonObject configuration) =>
@@ -536,11 +557,12 @@ public class JobController(
 
     /// <summary>Hủy job đang chạy và gửi lệnh hủy đến runtime robot.</summary>
     [HttpPost("{id:guid}/cancel")]
-    [Authorize(Policy = AuthPolicies.LibraryManagement)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> Cancel(Guid id, [FromQuery] bool force = false, CancellationToken cancellationToken = default)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
+        if (!IsMobileReaderAuthorizedForRobot(job.RobotId)) return Forbid();
         var task = await jobData.GetTaskAsync(id, tracking: true, cancellationToken);
 
         if (job.Status == "Cancelled") return NoContent();
@@ -676,7 +698,7 @@ public class JobController(
 
     /// <summary>Chạy workflow của job trên robot.</summary>
     [HttpPost("{id:guid}/start")]
-    [Authorize(Policy = AuthPolicies.LibraryManagement)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> Start(Guid id, [FromBody] JobStartRequest? request, CancellationToken cancellationToken)
     {
         await StartGate.WaitAsync(cancellationToken);
@@ -689,6 +711,7 @@ public class JobController(
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
+        if (!IsMobileReaderAuthorizedForRobot(job.RobotId)) return Forbid();
         if (job.WorkflowId == Guid.Empty) return Conflict("Job has no workflow.");
         if (job.Status is "Failed" or "Cancelled")
         {

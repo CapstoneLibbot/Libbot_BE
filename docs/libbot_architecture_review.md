@@ -68,6 +68,7 @@ erDiagram
     FLOOR ||--o{ SHELF : "physical shelf"
     SHELF ||--o{ SHELF_ANCHOR : "anchored per map"
     ROBOT ||--o{ ROBOT_CREDENTIAL : authenticates
+    ROBOT ||--o{ MOBILE_DEVICE : "pairs mobile screen"
     ROBOT ||--o{ JOB : runs
 ```
 
@@ -114,6 +115,9 @@ erDiagram
     | `last_seen_at` | Mỗi khi BE nhận được `robot/telemetry` hoặc `robot/status` từ EMQX. | Cập nhật RAM mỗi gói tin; **chỉ `UPDATE` SQL khi chuyển `ONLINE ↔ OFFLINE` hoặc đã qua `30–60s` kể từ lần ghi DB trước**. |
 - **`ROBOT_CREDENTIAL`**:
   - `id`, `robot_id` (FK → `ROBOT.id`), `type` (`MQTT_PASSWORD`), `secret_hash` (bản băm của `mqtt_secret`), `revoked_at` (nullable — khác `NULL` nghĩa là khóa đã bị thu hồi khi reset/decommission), `created_at`.
+- **`MOBILE_DEVICE`** *(tách biệt với `ROBOT_CREDENTIAL` — xác thực màn hình cảm ứng / Mobile App gắn trên robot)*:
+  - `id`, `robot_id` (FK → `ROBOT.id`), `device_name` (NVARCHAR(120), nullable), `secret_hash` (NVARCHAR(255), nullable khi đang chờ pair), `pairing_code_hash` (NVARCHAR(255), nullable — mã 6 chữ số `0–9` VD `492817`, dùng 1 lần), `pairing_expires_at_utc` (DATETIME2, TTL 5 phút), `paired_at_utc` (DATETIME2, nullable), `revoked_at_utc` (DATETIME2, nullable — khác `NULL` nghĩa là đã thu hồi), `created_at_utc` (DATETIME2).
+  - *Quy tắc*: Cấp mã hoặc thu hồi `MOBILE_DEVICE` **không** làm gián đoạn kết nối MQTT/EMQX (`ROBOT_CREDENTIAL`) hay job đang chạy của robot. Mobile pair thành công dùng `deviceId + deviceSecret` để xin JWT ngắn hạn (`role=Reader`, claim `robot_id`).
 - **`FLOOR`** (cấp cao nhất — single-tenant):
   - `id`, `name` (vd *"Tầng 1"*), `floor_number` (`1`, `2`...), `created_at`.
 - **`MAP` (`LibraryMap`)** *(bỏ `MapData` `NVARCHAR(MAX)`)*:
@@ -170,6 +174,7 @@ erDiagram
 | **`ROBOT_MODEL`** | Chưa có (tham số đang rải/hardcode) | **Tạo mới** (`id`, `code`, `capabilities`, `default_params`, `is_active`) | Tránh hardcode tốc độ/footprint/tính năng cho từng robot; tạo robot mới chỉ cần chọn model để kế thừa cấu hình. |
 | **`ROBOT`** | Chỉ có `Id`, `MapId` (NOT NULL), `Name`, `SerialNumber`, `Status` | **Bỏ `MapId` NOT NULL**; **thêm** `ModelId`, `ProvisioningState`, `ParamOverrides`, `DesiredActiveMapId`, `ReportedActiveMapId`, `LocalizationState`, `ConnectionState`, `LastSeenAt` | Robot xuất xưởng chưa gắn map và sẽ đổi nhiều map/tầng. Tách `Desired` vs `Reported` theo Device Twin; `LocalizationState` chặn job khi chưa định vị. |
 | **`ROBOT_CREDENTIAL`** | Chưa có (MQTT dùng user tĩnh `real`/`sim`) | **Tạo mới** (`id`, `robot_id`, `type`, `secret_hash`, `revoked_at`, `created_at`) | Mỗi robot có mật khẩu MQTT riêng để EMQX HTTP Auth/ACL cô lập theo `robot_id`; hỗ trợ thu hồi & rotate secret khi cấp lại/reset. |
+| **`MOBILE_DEVICE`** | Chưa có (Mobile chạy ẩn danh / `runtime="real"`) | **Tạo mới** (`id`, `robot_id`, `device_name`, `secret_hash`, `pairing_code_hash`, `pairing_expires_at_utc`, `paired_at_utc`, `revoked_at_utc`, `created_at_utc`) | Ghép nối màn hình Mobile trên robot bằng mã 6 chữ số (TTL 5 phút) không dùng mật khẩu; cấp JWT `role=Reader` + `robot_id`, tách biệt hoàn toàn với `ROBOT_CREDENTIAL` MQTT. |
 | **`LibraryMap` (`MAP`)** | Có `FloorId`, `Name`, `Version` (string), `Width`, `Height`, `MapData` (`NVARCHAR(MAX)`), `Status` | **Thêm** `SourceRobotId`, `Resolution`, `OriginX/Y/Yaw`, `StoragePathPgm`, `StoragePathYaml`, `StoragePathPreview`, `ChecksumSha256`, `ZonesChecksum`; **bỏ `Version`** & **bỏ `MapData`** | Lưu `.pgm`/`.yaml`/PNG trên disk BE thay vì nhét JSON cell vào SQL Server; `ChecksumSha256` cache map; `ZonesChecksum` chống lệch zone khi offline; bỏ `Version` vì mỗi map trên tầng là thực thể độc lập (đã có `name`, `created_at`, `checksum_sha256`). |
 | **`Shelf`** | Đang gắn `StartEndpointId`, `EndEndpointId` trực tiếp trên `Shelf` | **Tách `StartEndpointId`, `EndEndpointId` ra khỏi `Shelf`** (sang `SHELF_ANCHOR`) | `Endpoint` thuộc 1 `MAP` cụ thể. Gắn cứng trên `Shelf` làm 1 kệ chỉ tồn tại được trên 1 map duy nhất. |
 | **`SHELF_ANCHOR`** | Chưa có | **Tạo mới** (`id`, `shelf_id`, `map_id`, `start_endpoint_id`, `end_endpoint_id`) | Ghim tọa độ của cùng 1 kệ vật lý (`SHELF`) lên từng bản đồ (`MAP`) của tầng (vì mỗi lần SLAM tạo gốc `(0,0)` khác nhau). |
