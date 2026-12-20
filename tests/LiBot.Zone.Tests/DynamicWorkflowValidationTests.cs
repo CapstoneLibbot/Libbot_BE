@@ -61,6 +61,29 @@ public sealed class DynamicWorkflowValidationTests
         Assert.Contains("not allowed", error);
     }
 
+    [Fact]
+    public void DynamicWorkflowValidatesRuntimeAndFixedMoveModes()
+    {
+        var service = new WorkflowDocumentService(null!);
+        var runtimeTasks = new[]
+        {
+            new WorkflowTaskWriteRequest(1, "Move", null,
+                [Step(1, "MOVE", "Move", new { target_mode = "RUNTIME", target = (object?)null }, 2)]),
+            new WorkflowTaskWriteRequest(2, "Wait", null,
+                [Step(2, "WAIT", "Wait", new { duration_sec = 10 }, 3)]),
+            new WorkflowTaskWriteRequest(3, "Notify", null,
+                [Step(3, "NOTIFY", "Notify", new { channel = "SYSTEM", content = "Done" }, 4)]),
+        };
+        Assert.Null(service.ValidateTasksForWorkflowType("GENERAL", runtimeTasks));
+
+        var badWait = new[]
+        {
+            new WorkflowTaskWriteRequest(1, "Wait", null,
+                [Step(1, "WAIT", "Wait", new { duration_sec = 4000 }, 2)]),
+        };
+        Assert.Contains("3600", service.ValidateTasksForWorkflowType("GENERAL", badWait));
+    }
+
     private static WorkflowStepWriteRequest Step(int sequence, string type, string name, object parameters, int nextSequence) =>
         new(sequence, type, name, JsonSerializer.SerializeToElement(new
         {

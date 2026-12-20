@@ -236,6 +236,30 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
         {
             case "MOVE":
             {
+                var targetMode = ReadString(stepConfig, "target_mode");
+                if (!string.IsNullOrWhiteSpace(targetMode) &&
+                    targetMode.ToUpperInvariant() is not ("RUNTIME" or "FIXED"))
+                {
+                    return $"MOVE step '{step.Name}' has unsupported target_mode '{targetMode}'. Allowed: RUNTIME, FIXED.";
+                }
+
+                if (string.Equals(targetMode, "FIXED", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!stepConfig.TryGetProperty("target", out var targetEl) || targetEl.ValueKind != JsonValueKind.Object ||
+                        !targetEl.TryGetProperty("x", out var xEl) || !IsFiniteNumber(xEl) ||
+                        !targetEl.TryGetProperty("y", out var yEl) || !IsFiniteNumber(yEl) ||
+                        !targetEl.TryGetProperty("theta", out var thetaEl) || !IsFiniteNumber(thetaEl))
+                    {
+                        return $"MOVE step '{step.Name}' with target_mode 'FIXED' requires numeric target (x, y, theta).";
+                    }
+
+                    var mapIdStr = ReadString(stepConfig, "map_id");
+                    if (!string.IsNullOrWhiteSpace(mapIdStr) && (!Guid.TryParse(mapIdStr, out var mapGuid) || mapGuid == Guid.Empty))
+                    {
+                        return $"MOVE step '{step.Name}' has invalid map_id.";
+                    }
+                }
+
                 var speed = ReadString(stepConfig, "speed_mode") ?? ReadString(stepConfig, "speed");
                 if (!string.IsNullOrWhiteSpace(speed) &&
                     speed.ToUpperInvariant() is not ("NORMAL" or "SLOW_GUIDE" or "PATROL"))
@@ -262,18 +286,18 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
                 var hasSeconds = stepConfig.TryGetProperty("time", out var secEl) ||
                                  stepConfig.TryGetProperty("seconds", out secEl) ||
                                  stepConfig.TryGetProperty("duration_sec", out secEl);
-                if (!hasSeconds || !IsFiniteNumber(secEl) || secEl.GetDouble() <= 0)
+                if (!hasSeconds || !IsFiniteNumber(secEl) || secEl.GetDouble() <= 0 || secEl.GetDouble() > 3600)
                 {
-                    return $"Custom WAIT step '{step.Name}' requires a positive time value.";
+                    return $"Custom WAIT step '{step.Name}' requires duration_sec between 1 and 3600 seconds.";
                 }
                 break;
             }
             case "NOTIFY":
             {
                 var channel = ReadString(stepConfig, "channel") ?? "SPEAKER_TTS";
-                if (channel.ToUpperInvariant() is not ("SPEAKER_TTS" or "LIBRARIAN_WS"))
+                if (channel.ToUpperInvariant() is not ("SPEAKER_TTS" or "SYSTEM" or "LIBRARIAN_WS"))
                 {
-                    return $"Custom NOTIFY step '{step.Name}' only supports channels SPEAKER_TTS or LIBRARIAN_WS.";
+                    return $"Custom NOTIFY step '{step.Name}' only supports channels SPEAKER_TTS, SYSTEM, or LIBRARIAN_WS.";
                 }
 
                 var content = ReadString(stepConfig, "content") ?? ReadString(stepConfig, "message");

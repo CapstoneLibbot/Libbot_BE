@@ -218,3 +218,95 @@ Hệ quả:
   - `ROBOT_RETURN_AND_CHARGING` là nhiệm vụ *"Đưa robot về trạm sạc"*. Khi robot hoàn tất bước cuối (`END`) và callback `SUCCEEDED` / `COMPLETED`, **Job phải chuyển sang `COMPLETED` (`job.Complete()`) ngay** như mọi workflow khác, đồng thời kích hoạt hàng đợi (`QueueNextJob`) nếu có.
   - Trạng thái *đang cắm sạc / phần trăm pin* là trạng thái telemetry phần cứng của Robot (`robot.status`, `batteryPercent`), không gánh lên trạng thái `RUNNING` của Job.
 - **UI Pop-up (`JobProgressModal`):** Nếu Job vẫn đang `RUNNING`/`CANCELLING` nhưng mọi bước hiển thị đã ở trạng thái kết thúc (`COMPLETED`/`FAILED`/`SKIPPED`), banner không hiển thị *"Robot đang chuẩn bị thực hiện bước đầu tiên..."* mà hiển thị *"Đang hoàn tất ghi nhận kết quả..."*.
+
+---
+
+## 8. Chuẩn hóa Custom Workflow (`GENERAL`) theo kiến trúc Multi-Floor / Multi-Map
+
+### 8.1. Các điểm chắp vá cũ cần loại bỏ
+1. **Bỏ quy ước `IsZeroTarget` (`{x:0, y:0, theta:0}`) và chuỗi `"${target}"`:** Hai quy ước này xung đột giữa Builder và `JobController`, đồng thời trùng với tọa độ gốc `(0,0,0)` của bản đồ.
+2. **Bỏ gọi danh sách Endpoint toàn cục (`shelfApi.listEndpoints()`) trong Builder:** Theo [libbot_architecture_review.md](./libbot_architecture_review.md), mỗi `Endpoint` thuộc về 1 `MAP` cụ thể; chọn điểm cố định bắt buộc phải đi theo cây **`Tầng (Floor) → Bản đồ READY (Map) → Điểm (Endpoint)`**.
+3. **Bỏ gửi tọa độ `{x, y, theta}` từ FE trong `scopeContext.targets`:** Khi giao việc ở `/operations`, FE chỉ gửi `endpointId`; Backend tự tra DB `ENDPOINT`, kiểm tra `endpoint.MapId == job.MapId && endpoint.IsActive`, rồi điền tọa độ chính xác xuống robot.
+4. **Bỏ UI rẽ nhánh `transitions` / `WorkflowStateGraph` & `CAPTURE_IMAGE` thừa ở `GENERAL`:** Custom Workflow chạy tuyến tính theo `Sequence` (`1..N`) gồm 3 khối `{ MOVE, WAIT, NOTIFY }` và kết thúc bắt buộc bằng `END`.
+
+### 8.2. Hợp đồng dữ liệu chuẩn cho từng khối bước (`WORKFLOW_STEP.Configuration`)
+
+1. **`MOVE`:**
+   - **Chọn điểm lúc giao việc (`target_mode: "RUNTIME"` — mặc định khuyên dùng, áp dụng được cho mọi tầng/map):**
+     ```json
+     {
+       "type": "MOVE",
+       "params": {
+         "target_mode": "RUNTIME",
+         "target": null
+       }
+     }
+     ```
+   - **Điểm cố định (`target_mode: "FIXED"`):**
+     ```json
+     {
+       "type": "MOVE",
+       "params": {
+         "target_mode": "FIXED",
+         "map_id": "<guid-map-ready>",
+         "endpoint_id": "<guid-endpoint>",
+         "endpoint_name": "Quầy thủ thư",
+         "target": { "x": 1.25, "y": -0.8, "theta": 1.57 }
+       }
+     }
+     ```
+2. **`WAIT`:**
+   ```json
+   {
+     "type": "WAIT",
+     "params": {
+       "duration_sec": 10
+     }
+   }
+   ```
+   *(Ràng buộc: số nguyên `1 <= duration_sec <= 3600`.)*
+3. **`NOTIFY`:**
+   ```json
+   {
+     "type": "NOTIFY",
+     "params": {
+       "channel": "SPEAKER_TTS",
+       "content": "Xin chào, robot đã tới vị trí."
+     }
+   }
+   ```
+   *(Ràng buộc: `channel` thuộc `SPEAKER_TTS` | `SYSTEM`; `content` không rỗng. Nếu `robot.capabilities.has_speaker == false` thì bỏ qua bước phát loa giống System Workflow.)*
+4. **`END`:**
+   ```json
+   {
+     "type": "END",
+     "params": {
+       "result_status": "SUCCEEDED",
+       "message": "Hoàn tất quy trình tùy chỉnh."
+     }
+   }
+   ```
+
+### 8.3. Quy tắc kiểm tra ở Backend (`Workflow` & `Job`)
+- **Khi tạo / sửa Workflow `GENERAL` (`WorkflowDataController` / `WorkflowValidator`):**
+  - `AllowedStepTypes` thống nhất: `["MOVE", "WAIT", "NOTIFY", "END"]`.
+  - Phải có ít nhất 1 bước hành động (`MOVE | WAIT | NOTIFY`) và **bước cuối cùng bắt buộc là `END`**.
+  - Validate chặt `params` theo schema Mục 8.2 (`target_mode`, `duration_sec`, `channel`, `content`); nếu `target_mode == "FIXED"` thì kiểm tra `map_id` và `endpoint_id` tồn tại, thuộc đúng map đó.
+- **Khi tạo Job từ Workflow `GENERAL` (`POST /api/jobs` trong `JobController.cs`):**
+  - Nếu bước `MOVE` có `target_mode == "FIXED"`: kiểm tra `step.map_id == job.MapId` (nếu khác map đang chọn thì trả `400 Bad Request` báo rõ không khớp bản đồ).
+  - Nếu bước `MOVE` có `target_mode == "RUNTIME"`: đọc `scopeContext.targets["<sequence>"]` (nhận `endpointId` UUID, hoặc fallback object `{ x, y, theta }` chỉ nếu tương thích ngược có kiểm tra biên bản đồ), tra `ENDPOINT` trong DB xác nhận `endpoint.MapId == mapId && endpoint.IsActive`, rồi ghi `{ x, y, theta }` vào `RobotWorkflowStepDocument`.
+
+### 8.4. Giao diện Builder & Trung tâm vận hành (`OperationsPage`)
+- **Builder (`WorkflowCreate.tsx` & `WorkflowDetail.tsx`):**
+  - Thống nhất `allowedStepTypes={['MOVE', 'WAIT', 'NOTIFY', 'END']}`; ẩn `WorkflowStateGraph` / chỉnh `transitions` cho `GENERAL`.
+  - Khi chọn `MOVE` → `FIXED`, hiển thị combobox phân cấp **Tầng → Bản đồ `READY` → Điểm (`Endpoint`)** từ API `/api/floors`, `/api/floors/{id}/maps?status=READY`, `/api/maps/{id}/endpoints`.
+- **Trung tâm vận hành (`OperationsPage.tsx`):**
+  - Khi chọn Custom Workflow trong dropdown **Giao nhiệm vụ**:
+    - Hiển thị tóm tắt chuỗi bước (vd: `1. Di chuyển (Chọn điểm) → 2. Chờ 10s → 3. Phát loa → 4. Kết thúc`).
+    - Nếu có bước `FIXED` khác `selectedMapId` → hiển thị cảnh báo và khóa nút bắt đầu.
+    - Với mỗi bước `MOVE` có `target_mode === 'RUNTIME'` → hiển thị ô chọn `Endpoint` thuộc `selectedMapId` kèm nhãn `Bước <seq>` và gửi `scopeContext.targets[seq] = endpointId` lên `POST /api/jobs`.
+
+### 8.5. Kế hoạch triển khai theo từng bước
+- **Bước CW-1 (Backend Validation & Job Compilation):** Cập nhật validator/compiler cho `GENERAL` (`target_mode: RUNTIME | FIXED`, resolve `endpointId` theo `mapId`, validate `WAIT`/`NOTIFY`/`END`) + unit test + deploy VM.
+- **Bước CW-2 (Frontend Builder `WorkflowCreate` / `WorkflowDetail` / `WorkflowStepInspector`):** Bỏ `transitions` UI & `shelfApi.listEndpoints()` cũ, chuẩn hóa form `MOVE` (`RUNTIME` vs `FIXED` theo Tầng→Map→Endpoint), `WAIT`, `NOTIFY`, `END`.
+- **Bước CW-3 (Frontend `OperationsPage` & Verify E2E):** Hiển thị tóm tắt bước, kiểm tra `FIXED` map mismatch, chọn `Endpoint` theo `RUNTIME` step, chạy thử với `sim_robot.py` từ tạo workflow → giao việc → theo dõi `JobProgressModal` hoàn thành.

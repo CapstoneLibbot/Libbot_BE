@@ -227,10 +227,42 @@ public class JobController(
                 {
                     var node = JsonNode.Parse(config.GetRawText())!.AsObject();
                     var parameters = node["params"] as JsonObject ?? node;
-                    if (IsZeroTarget(parameters["target"]))
+                    var targetMode = parameters["target_mode"]?.ToString()?.Trim().ToUpperInvariant();
+                    var targetNode = parameters["target"];
+                    var isRuntime = targetMode == "RUNTIME" ||
+                        (string.IsNullOrEmpty(targetMode) && (
+                            targetNode is null ||
+                            targetNode is JsonValue val && string.Equals(val.ToString(), "${target}", StringComparison.OrdinalIgnoreCase) ||
+                            IsZeroTarget(targetNode)));
+
+                    if (isRuntime)
                     {
-                        var target = (contextNode["targets"] as JsonObject)?[step.Sequence.ToString()];
-                        parameters["target"] = ReadTarget(target, $"scopeContext.targets.{step.Sequence}");
+                        var suppliedTarget = (contextNode["targets"] as JsonObject)?[step.Sequence.ToString()];
+                        if (suppliedTarget is JsonValue epVal && Guid.TryParse(epVal.ToString(), out var epId) && epId != Guid.Empty)
+                        {
+                            if (workflowData is null) throw new InvalidOperationException("Workflow data service is unavailable.");
+                            var endpoints = await workflowData.GetPatrolEndpointsAsync([epId], cancellationToken);
+                            var ep = endpoints.FirstOrDefault();
+                            if (ep is null || !ep.IsActive || ep.MapId != mapId)
+                                throw new InvalidOperationException($"Selected endpoint for step {step.Sequence} is invalid or does not belong to the selected map.");
+                            parameters["endpoint_id"] = ep.Id.ToString("D");
+                            parameters["target"] = new JsonObject { ["x"] = ep.X, ["y"] = ep.Y, ["theta"] = ep.Theta };
+                        }
+                        else
+                        {
+                            parameters["target"] = ReadTarget(suppliedTarget, $"scopeContext.targets.{step.Sequence}");
+                        }
+                        updated = JsonSerializer.SerializeToElement(node);
+                    }
+                    else
+                    {
+                        var fixedMapIdStr = parameters["map_id"]?.ToString();
+                        if (!string.IsNullOrWhiteSpace(fixedMapIdStr) &&
+                            (!Guid.TryParse(fixedMapIdStr, out var fixedMapId) || fixedMapId != mapId))
+                        {
+                            throw new InvalidOperationException($"Step {step.Sequence} ({step.Name}) is fixed to a different map and cannot run on the selected map.");
+                        }
+                        parameters["target"] = ReadTarget(targetNode, $"Step {step.Sequence} target");
                         updated = JsonSerializer.SerializeToElement(node);
                     }
                 }
