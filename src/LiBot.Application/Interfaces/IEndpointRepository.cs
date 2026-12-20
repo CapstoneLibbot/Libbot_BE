@@ -10,4 +10,5 @@ public interface IEndpointRepository
     Task<EndpointResponse> CreateAsync(EndpointWriteRequest request, CancellationToken cancellationToken);
     Task<EndpointResponse?> UpdateAsync(Guid id, EndpointWriteRequest request, CancellationToken cancellationToken);
     Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken);
+    Task<string?> CheckEndpointInUseAsync(Guid endpointId, CancellationToken cancellationToken);
 }

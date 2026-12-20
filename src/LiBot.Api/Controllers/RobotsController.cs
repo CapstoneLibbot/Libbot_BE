@@ -6,10 +6,8 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Robot;
-using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -24,7 +22,6 @@ public sealed class RobotsController(
     IRobotSessionRegistry sessions,
     IRobotCommandClient commandClient,
     MediaMtxTokenService streamTokens,
-    LiBotDbContext db,
     IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
@@ -118,7 +115,7 @@ public sealed class RobotsController(
         [FromBody] ActivateMapRequest request,
         CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        var robot = await robotRepository.GetRobotByIdAsync(id, tracking: true, cancellationToken);
         if (robot is null)
             return NotFound(new { message = "Robot not found." });
         if (robot.ProvisioningState != RobotProvisioningStates.Active)
@@ -128,9 +125,7 @@ public sealed class RobotsController(
         if (session is null || session.ConnectionState != RobotConnectionStates.Online)
             return Conflict(new { message = "Robot must be ONLINE to activate a map." });
 
-        var hasRunningJob = await db.Jobs.AsNoTracking()
-            .AnyAsync(j => j.RobotId == id && j.Status == "Running", cancellationToken);
-        if (hasRunningJob)
+        if (await robotRepository.HasRunningJobAsync(id, cancellationToken))
             return Conflict(new { message = "Cannot switch active map while a job is Running." });
 
         var map = await mapRepository.GetByIdAsync(request.MapId, tracking: false, cancellationToken);
@@ -139,34 +134,23 @@ public sealed class RobotsController(
         if (map.Status != MapStatus.READY)
             return Conflict(new { message = "Only READY maps can be activated." });
 
-        var endpoints = await db.Endpoints.AsNoTracking()
-            .Where(e => e.MapId == map.Id && e.IsActive)
-            .ToListAsync(cancellationToken);
-        var chargerCount = endpoints.Count(e => string.Equals(e.EndpointType, "CHARGER", StringComparison.OrdinalIgnoreCase));
-        var parkCount = endpoints.Count(e => string.Equals(e.EndpointType, "PARK", StringComparison.OrdinalIgnoreCase));
-        if (chargerCount == 0 || parkCount == 0)
+        var readiness = await mapRepository.GetReadinessSummaryAsync(map.Id, map.FloorId, cancellationToken);
+        if (readiness.ChargerCount == 0 || readiness.ParkCount == 0)
         {
             return Conflict(new
             {
                 message = "Map must have at least 1 active CHARGER endpoint and 1 active PARK endpoint before activation.",
-                chargerCount,
-                parkCount
+                chargerCount = readiness.ChargerCount,
+                parkCount = readiness.ParkCount
             });
         }
 
         robot.SetDesiredActiveMap(map.Id);
-        await db.SaveChangesAsync(cancellationToken);
+        await robotRepository.SaveChangesAsync(cancellationToken);
 
-        var assignedCount = await db.Robots.AsNoTracking()
-            .CountAsync(r => r.DesiredActiveMapId == map.Id && r.ProvisioningState != RobotProvisioningStates.Decommissioned, cancellationToken);
-        var totalFloorShelves = await (
-            from shelf in db.Shelves.AsNoTracking()
-            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
-            where aisle.FloorId == map.FloorId && shelf.Status == ShelfStatus.Active
-            select shelf.Id
-        ).CountAsync(cancellationToken);
-        var anchoredCount = await db.ShelfAnchors.AsNoTracking()
-            .CountAsync(a => a.MapId == map.Id, cancellationToken);
+        var assignedCount = readiness.AssignedRobotsCount;
+        var totalFloorShelves = readiness.Shelves.Count;
+        var anchoredCount = readiness.Shelves.Count(s => s.Anchored);
 
         var desiredMapConfig = await robotRepository.GetDesiredMapConfigAsync(map.Id, cancellationToken);
         await commandClient.PublishCommandAsync(
@@ -177,8 +161,8 @@ public sealed class RobotsController(
             cancellationToken);
 
         var warnings = new List<string>();
-        if (assignedCount > parkCount)
-            warnings.Add($"Assigned robots ({assignedCount}) exceed PARK endpoints ({parkCount}).");
+        if (assignedCount > readiness.ParkCount)
+            warnings.Add($"Assigned robots ({assignedCount}) exceed PARK endpoints ({readiness.ParkCount}).");
         if (anchoredCount < totalFloorShelves)
             warnings.Add($"{totalFloorShelves - anchoredCount} shelf(s) on this floor do not have SHELF_ANCHOR on this map.");
 
@@ -199,7 +183,7 @@ public sealed class RobotsController(
         [FromBody] MappingControlRequest request,
         CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        var robot = await robotRepository.GetRobotByIdAsync(id, tracking: false, cancellationToken);
         if (robot is null) return NotFound(new { message = "Robot not found." });
         if (robot.ProvisioningState != RobotProvisioningStates.Active)
             return Conflict(new { message = "Robot must be ACTIVE to start mapping." });
@@ -208,8 +192,7 @@ public sealed class RobotsController(
         if (session is null || session.ConnectionState != RobotConnectionStates.Online)
             return Conflict(new { message = "Robot must be ONLINE to start mapping." });
 
-        var hasRunningJob = await db.Jobs.AsNoTracking()
-            .AnyAsync(j => j.RobotId == id && j.Status == "Running", cancellationToken);
+        var hasRunningJob = await robotRepository.HasRunningJobAsync(id, cancellationToken);
         if (hasRunningJob)
             return Conflict(new { message = "Cannot start mapping while a job is Running." });
 
@@ -345,7 +328,7 @@ public sealed class RobotsController(
         bool requireActive,
         CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        var robot = await robotRepository.GetRobotByIdAsync(id, tracking: false, cancellationToken);
         if (robot is null) return (null, NotFound(new { message = "Robot not found." }));
         if (requireActive && robot.ProvisioningState != RobotProvisioningStates.Active)
             return (null, Conflict(new { message = "Robot must be ACTIVE." }));
@@ -360,7 +343,7 @@ public sealed class RobotsController(
     [HttpPost("{id:guid}/stream-token")]
     public async Task<IActionResult> IssueStreamToken(Guid id, CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
+        var robot = await robotRepository.GetRobotByIdAsync(id, tracking: false, cancellationToken);
         if (robot is null) return NotFound(new { message = "Robot not found." });
 
         var (token, expiresAtUtc) = streamTokens.IssueToken(id);

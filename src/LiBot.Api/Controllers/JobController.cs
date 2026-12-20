@@ -25,7 +25,6 @@ namespace LiBot.Api.Controllers;
 [WrapBaseResponse]
 public class JobController(
     IJobDataService jobData,
-    IWorkflowDocumentService workflowDocuments,
     IRobotCommandClient robotCommands,
     IRobotRuntimeService runtimes,
     IBookGuidanceRepository books,

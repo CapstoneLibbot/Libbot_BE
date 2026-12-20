@@ -15,8 +15,22 @@ public sealed class FacilityGuidanceService(
     IRobotCommandClient robotCommands,
     FacilityGuidanceRuntimeRegistry runtimeRegistry,
     IWorkflowDocumentService workflowDocuments,
-    IJobDataService jobData) : IFacilityGuidanceService
+    IJobDataService jobData)
+    : GuidanceServiceBase(workflowRepository, robotCommands), IFacilityGuidanceService
 {
+    protected override bool TryGetRuntime(string jobId, out string executionMode) =>
+        runtimeRegistry.TryGetRuntime(jobId, out executionMode);
+
+    protected override Exception CreateExecutionNotFoundException(string jobId) =>
+        new FacilityGuidanceExecutionNotFoundException(jobId);
+
+    protected override Exception CreateRobotUnavailableException(string message, Exception innerException) =>
+        new FacilityGuidanceRobotUnavailableException(message, innerException);
+
+    protected override Exception CreateWorkflowConfigurationException(string message, Exception? innerException = null) =>
+        innerException is null
+            ? new FacilityGuidanceWorkflowConfigurationException(message)
+            : new FacilityGuidanceWorkflowConfigurationException(message, innerException);
 
     public async Task<FacilitySearchResponse> SearchAsync(
         string? query,
@@ -57,7 +71,7 @@ public sealed class FacilityGuidanceService(
 
     public async Task<FacilityGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Code, cancellationToken);
+        var activeWorkflows = await WorkflowRepository.GetActiveWorkflowsAsync(FacilityGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
@@ -152,7 +166,7 @@ public sealed class FacilityGuidanceService(
             ["workflow_type"] = FacilityGuidanceWorkflow.Code
         };
         var initialContext = JsonSerializer.Serialize(contextValues);
-        await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
+        await WorkflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new FacilityGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
@@ -160,7 +174,7 @@ public sealed class FacilityGuidanceService(
 
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
+            using var response = await RobotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -173,7 +187,7 @@ public sealed class FacilityGuidanceService(
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
                 }));
-                await workflowRepository.SaveChangesAsync(cancellationToken);
+                await WorkflowRepository.SaveChangesAsync(cancellationToken);
             }
             else
             {
@@ -192,127 +206,24 @@ public sealed class FacilityGuidanceService(
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
             }));
-            await workflowRepository.SaveChangesAsync(cancellationToken);
+            await WorkflowRepository.SaveChangesAsync(cancellationToken);
             throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
-    public async Task<JsonElement> SubmitEventAsync(
+    public Task<JsonElement> SubmitEventAsync(
         FacilityGuidanceEventRequest request,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var jobId = request.JobId?.Trim();
-            if (string.IsNullOrWhiteSpace(jobId)
-                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
-            {
-                throw new FacilityGuidanceExecutionNotFoundException(jobId ?? string.Empty);
-            }
+        CancellationToken cancellationToken) =>
+        SubmitEventCoreAsync(request.JobId, request.EventType, request.Data, cancellationToken);
 
-            using var response = await robotCommands.SendAsync(execution_mode, new
-            {
-                command = "submit_event",
-                job_id = jobId,
-                event_type = request.EventType.Trim().ToUpperInvariant(),
-                data = request.Data
-            }, cancellationToken);
-            return response.RootElement.Clone();
-        }
-        catch (RobotCommandException exception)
-        {
-            throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
-        }
-    }
-
-    public async Task<JsonElement> GetExecutionAsync(
+    public Task<JsonElement> GetExecutionAsync(
         string jobId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
-                throw new FacilityGuidanceExecutionNotFoundException(jobId);
+        CancellationToken cancellationToken) =>
+        GetExecutionCoreAsync(jobId, cancellationToken);
 
-            using var response = await robotCommands.SendAsync(
-                execution_mode,
-                new { command = "get_execution", job_id = jobId },
-                cancellationToken);
-            return response.RootElement.Clone();
-        }
-        catch (RobotCommandException exception)
-        {
-            throw new FacilityGuidanceRobotUnavailableException(exception.Message, exception);
-        }
-    }
-
-    public async Task<bool> CompleteTaskAsync(
+    public Task<bool> CompleteTaskAsync(
         Guid jobId,
         CompleteFacilityGuidanceRequest request,
-        CancellationToken cancellationToken)
-    {
-        var job = await workflowRepository.GetJobAsync(jobId, cancellationToken);
-        if (job is null) return false;
-        if (job.StatusCode is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled) return true;
-
-        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) job.Complete();
-        else job.Fail();
-        await workflowRepository.SaveChangesAsync(cancellationToken);
-        return true;
-    }
-
-    private static bool IsAccepted(JsonElement response) =>
-        response.ValueKind == JsonValueKind.Object &&
-        response.TryGetProperty("status", out var status) &&
-        status.ValueKind == JsonValueKind.String &&
-        string.Equals(status.GetString(), "accepted", StringComparison.OrdinalIgnoreCase);
-
-    private static string? ReadMessage(JsonElement response) =>
-        response.ValueKind == JsonValueKind.Object &&
-        response.TryGetProperty("message", out var message) &&
-        message.ValueKind == JsonValueKind.String
-            ? message.GetString()
-            : null;
-
-    private static IReadOnlyDictionary<string, object?> ParseStepConfiguration(
-        string? configuration,
-        string taskName,
-        string stepType)
-    {
-        var definition = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(configuration))
-        {
-            JsonDocument document;
-            try
-            {
-                document = JsonDocument.Parse(configuration);
-            }
-            catch (JsonException exception)
-            {
-                throw new FacilityGuidanceWorkflowConfigurationException(
-                    $"Step '{taskName}' contains invalid JSON configuration.",
-                    exception);
-            }
-
-            using (document)
-            {
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    throw new FacilityGuidanceWorkflowConfigurationException(
-                        $"Step '{taskName}' configuration must be a JSON object.");
-                }
-
-                foreach (var property in document.RootElement.EnumerateObject())
-                {
-                    definition[property.Name] = property.Value.Clone();
-                }
-            }
-        }
-
-        if (!definition.ContainsKey("id")) definition["id"] = taskName;
-        if (!definition.ContainsKey("name")) definition["name"] = taskName;
-        definition["type"] = stepType;
-        return definition;
-    }
-
+        CancellationToken cancellationToken) =>
+        CompleteTaskCoreAsync(jobId, request.Status, cancellationToken);
 }

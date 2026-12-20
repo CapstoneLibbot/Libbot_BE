@@ -6,10 +6,8 @@ using LiBot.Application.Models;
 using LiBot.Application.Services.Robot;
 using LiBot.Domain.Library;
 using LiBot.Domain.Robot;
-using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 
 namespace LiBot.Api.Controllers;
 
@@ -21,7 +19,7 @@ namespace LiBot.Api.Controllers;
 public sealed class ZoneController(
     ILibraryResourceService<Zone, ZoneDto> service,
     ILibraryMapService maps,
-    LiBotDbContext db,
+    IZoneRepository zoneRepository,
     IRobotSessionRegistry sessions,
     IRobotCommandClient commandClient,
     ILogger<ZoneController> logger) : LibraryResourceController<Zone, ZoneDto>(service)
@@ -110,11 +108,7 @@ public sealed class ZoneController(
             })
             .ToList();
 
-        var onlineRobotsOnMap = await db.Robots.AsNoTracking()
-            .Where(r => r.ProvisioningState == RobotProvisioningStates.Active
-                        && r.ReportedActiveMapId == mapId)
-            .Select(r => r.Id)
-            .ToListAsync(cancellationToken);
+        var onlineRobotsOnMap = await zoneRepository.GetActiveRobotIdsOnMapAsync(mapId, cancellationToken);
 
         foreach (var robotId in onlineRobotsOnMap)
         {

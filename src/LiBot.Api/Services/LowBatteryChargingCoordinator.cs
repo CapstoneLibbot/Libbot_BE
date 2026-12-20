@@ -21,7 +21,6 @@ namespace LiBot.Api.Services;
 
 public sealed class LowBatteryChargingCoordinator(
     IServiceScopeFactory scopeFactory,
-    IRobotRuntimeService runtimes,
     IRobotCommandClient robotCommands,
     IHubContext<RobotHub> hub,
     IConfiguration configuration,
@@ -252,7 +251,10 @@ public sealed class LowBatteryChargingCoordinator(
                             busyChargerIds.Add(cid.GetString()!);
                         }
                     }
-                    catch (JsonException) { }
+                    catch (JsonException ex)
+                    {
+                        logger.LogDebug(ex, "Ignoring malformed ScopeContext JSON while checking busy chargers.");
+                    }
                 }
             }
 

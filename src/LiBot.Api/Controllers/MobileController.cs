@@ -9,13 +9,10 @@ using LiBot.Api.Hubs;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services;
-using LiBot.Domain.Enums;
 using LiBot.Domain.Robot;
-using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -25,7 +22,7 @@ namespace LiBot.Api.Controllers;
 [ApiController]
 [WrapBaseResponse]
 public sealed class MobileController(
-    LiBotDbContext db,
+    IMobileRepository mobileRepository,
     IRobotSessionRegistry sessions,
     IHubContext<RobotHub> hub,
     IOptions<JwtOptions> jwtOptions) : ControllerBase
@@ -41,15 +38,10 @@ public sealed class MobileController(
     [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> GetMobileDeviceStatus(Guid robotId, CancellationToken cancellationToken)
     {
-        var robotExists = await db.Robots.AsNoTracking().AnyAsync(r => r.Id == robotId, cancellationToken);
-        if (!robotExists) return NotFound(new { message = "Không tìm thấy robot." });
+        if (!await mobileRepository.RobotExistsAsync(robotId, cancellationToken))
+            return NotFound(new { message = "Không tìm thấy robot." });
 
-        var paired = await db.MobileDevices.AsNoTracking()
-            .Where(d => d.RobotId == robotId && d.RevokedAtUtc == null && d.PairedAtUtc != null && d.SecretHash != null)
-            .OrderByDescending(d => d.PairedAtUtc)
-            .Select(d => new { d.Id, d.DeviceName, d.PairedAtUtc })
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var paired = await mobileRepository.GetLatestPairedDeviceAsync(robotId, cancellationToken);
         return Ok(new
         {
             isPaired = paired is not null,
@@ -64,10 +56,7 @@ public sealed class MobileController(
     [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> CreatePairingCode(Guid robotId, CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.AsNoTracking()
-            .Where(r => r.Id == robotId)
-            .Select(r => new { r.Id, r.ProvisioningState })
-            .FirstOrDefaultAsync(cancellationToken);
+        var robot = await mobileRepository.GetRobotBriefAsync(robotId, cancellationToken);
         if (robot is null) return NotFound(new { message = "Không tìm thấy robot." });
         if (string.Equals(robot.ProvisioningState, "DECOMMISSIONED", StringComparison.OrdinalIgnoreCase))
             return Conflict(new { message = "Robot đã ngừng sử dụng, không thể ghép nối Mobile." });
@@ -77,21 +66,13 @@ public sealed class MobileController(
         var rawCode = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
         var codeHash = RobotCredentialHasher.HashSecret(rawCode);
 
-        var pending = await db.MobileDevices
-            .Where(d => d.RobotId == robotId && d.RevokedAtUtc == null && d.PairedAtUtc == null)
-            .OrderByDescending(d => d.CreatedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var pending = await mobileRepository.GetLatestPendingPairingAsync(robotId, cancellationToken);
         if (pending is null)
-        {
-            db.MobileDevices.Add(MobileDevice.CreatePendingPairing(robotId, codeHash, expiresAtUtc));
-        }
+            await mobileRepository.AddMobileDeviceAsync(MobileDevice.CreatePendingPairing(robotId, codeHash, expiresAtUtc), cancellationToken);
         else
-        {
             pending.RefreshPairingCode(codeHash, expiresAtUtc);
-        }
 
-        await db.SaveChangesAsync(cancellationToken);
+        await mobileRepository.SaveChangesAsync(cancellationToken);
         return Ok(new
         {
             pairingCode = rawCode,
@@ -105,16 +86,13 @@ public sealed class MobileController(
     [Authorize(Policy = AuthPolicies.LibraryManagement)]
     public async Task<IActionResult> RevokeMobileDevices(Guid robotId, CancellationToken cancellationToken)
     {
-        var devices = await db.MobileDevices
-            .Where(d => d.RobotId == robotId && d.RevokedAtUtc == null)
-            .ToListAsync(cancellationToken);
-
+        var devices = await mobileRepository.GetActiveMobileDevicesForRobotAsync(robotId, cancellationToken);
         var now = DateTime.UtcNow;
         foreach (var device in devices)
             device.Revoke(now);
 
         if (devices.Count > 0)
-            await db.SaveChangesAsync(cancellationToken);
+            await mobileRepository.SaveChangesAsync(cancellationToken);
 
         await hub.Clients.Group(RobotHub.RobotGroup(robotId)).SendAsync(
             "MobileDeviceStatusChanged",
@@ -141,25 +119,19 @@ public sealed class MobileController(
             return BadRequest(new { message = "Mã ghép nối phải gồm đúng 6 chữ số." });
 
         var now = DateTime.UtcNow;
-        var candidates = await db.MobileDevices
-            .Where(d => d.RevokedAtUtc == null && d.PairedAtUtc == null && d.PairingCodeHash != null && d.PairingExpiresAtUtc > now)
-            .OrderByDescending(d => d.CreatedAtUtc)
-            .ToListAsync(cancellationToken);
-
+        var candidates = await mobileRepository.GetValidPendingPairingsAsync(now, cancellationToken);
         var matched = candidates.FirstOrDefault(c => RobotCredentialHasher.VerifySecret(code, c.PairingCodeHash!));
         if (matched is null)
             return Unauthorized(new { message = "Mã ghép nối không đúng hoặc đã hết hạn." });
 
-        var previousDevices = await db.MobileDevices
-            .Where(d => d.RobotId == matched.RobotId && d.Id != matched.Id && d.RevokedAtUtc == null)
-            .ToListAsync(cancellationToken);
+        var previousDevices = await mobileRepository.GetOtherActiveDevicesAsync(matched.RobotId, matched.Id, cancellationToken);
         foreach (var prev in previousDevices)
             prev.Revoke(now);
 
         var rawSecret = RobotCredentialHasher.GenerateSecret();
         var secretHash = RobotCredentialHasher.HashSecret(rawSecret);
         matched.CompletePairing(secretHash, request.DeviceName, now);
-        await db.SaveChangesAsync(cancellationToken);
+        await mobileRepository.SaveChangesAsync(cancellationToken);
 
         await hub.Clients.Group(RobotHub.RobotGroup(matched.RobotId)).SendAsync(
             "MobileDeviceStatusChanged",
@@ -173,11 +145,7 @@ public sealed class MobileController(
             },
             cancellationToken);
 
-        var robotName = await db.Robots.AsNoTracking()
-            .Where(r => r.Id == matched.RobotId)
-            .Select(r => r.Name)
-            .FirstOrDefaultAsync(cancellationToken) ?? "LiBot";
-
+        var robotName = await mobileRepository.GetRobotNameAsync(matched.RobotId, cancellationToken) ?? "LiBot";
         return Ok(new
         {
             deviceId = matched.Id,
@@ -195,8 +163,7 @@ public sealed class MobileController(
         if (request.DeviceId == Guid.Empty || string.IsNullOrWhiteSpace(request.DeviceSecret))
             return BadRequest(new { message = "deviceId and deviceSecret are required." });
 
-        var device = await db.MobileDevices.AsNoTracking()
-            .FirstOrDefaultAsync(d => d.Id == request.DeviceId, cancellationToken);
+        var device = await mobileRepository.GetMobileDeviceByIdAsync(request.DeviceId, cancellationToken);
         if (device is null || !device.IsPaired || !RobotCredentialHasher.VerifySecret(request.DeviceSecret, device.SecretHash!))
             return Unauthorized(new { message = "Thiết bị Mobile chưa được ghép nối hoặc đã bị thu hồi." });
 
@@ -238,18 +205,7 @@ public sealed class MobileController(
         var (ok, robotId, errorResult) = await ValidateActiveMobileSessionAsync(cancellationToken);
         if (!ok) return errorResult!;
 
-        var robot = await db.Robots.AsNoTracking()
-            .Where(r => r.Id == robotId)
-            .Select(r => new
-            {
-                r.Id,
-                r.Name,
-                r.ConnectionState,
-                r.LocalizationState,
-                r.ReportedActiveMapId,
-                r.DesiredActiveMapId,
-            })
-            .FirstOrDefaultAsync(cancellationToken);
+        var robot = await mobileRepository.GetRobotBriefAsync(robotId, cancellationToken);
         if (robot is null) return NotFound(new { message = "Không tìm thấy robot." });
 
         var session = sessions.Get(robotId);
@@ -266,12 +222,7 @@ public sealed class MobileController(
 
         if (activeMapId is Guid mapId && mapId != Guid.Empty)
         {
-            var mapInfo = await (
-                from m in db.Maps.AsNoTracking()
-                join f in db.Floors.AsNoTracking() on m.FloorId equals f.Id
-                where m.Id == mapId
-                select new { m.Name, FloorId = f.Id, FloorName = f.Name })
-                .FirstOrDefaultAsync(cancellationToken);
+            var mapInfo = await mobileRepository.GetMapFloorInfoAsync(mapId, cancellationToken);
             if (mapInfo is not null)
             {
                 mapName = mapInfo.Name;
@@ -279,10 +230,8 @@ public sealed class MobileController(
                 floorName = mapInfo.FloorName;
             }
 
-            endpoints = await db.Endpoints.AsNoTracking()
-                .Where(ep => ep.MapId == mapId && ep.IsActive)
-                .OrderBy(ep => ep.Name)
-                .Select(ep => new
+            endpoints = (await mobileRepository.GetActiveEndpointsOnMapAsync(mapId, cancellationToken))
+                .Select(ep => (object)new
                 {
                     ep.Id,
                     ep.MapId,
@@ -293,12 +242,10 @@ public sealed class MobileController(
                     ep.Theta,
                     ep.IsActive,
                 })
-                .ToArrayAsync(cancellationToken);
+                .ToArray();
 
-            zones = await db.Zones.AsNoTracking()
-                .Where(z => z.MapId == mapId && z.IsActive)
-                .OrderBy(z => z.Name)
-                .Select(z => new
+            zones = (await mobileRepository.GetActiveZonesOnMapAsync(mapId, cancellationToken))
+                .Select(z => (object)new
                 {
                     z.Id,
                     z.MapId,
@@ -311,14 +258,10 @@ public sealed class MobileController(
                     z.MaxY,
                     z.IsActive,
                 })
-                .ToArrayAsync(cancellationToken);
+                .ToArray();
         }
 
-        var workflowIds = await db.Workflows.AsNoTracking()
-            .Where(w => w.Status == WorkflowStatus.Active && (w.Code == "SEARCH_AND_GUIDE_TO_BOOK" || w.Code == "SEARCH_AND_GUIDE_TO_FACILITY"))
-            .Select(w => new { w.Id, w.Code })
-            .ToListAsync(cancellationToken);
-
+        var workflowIds = await mobileRepository.GetGuidanceWorkflowIdsAsync(cancellationToken);
         return Ok(new
         {
             robotId = robot.Id,
@@ -330,8 +273,8 @@ public sealed class MobileController(
             mapName,
             floorId,
             floorName,
-            bookGuidanceWorkflowId = workflowIds.FirstOrDefault(w => w.Code == "SEARCH_AND_GUIDE_TO_BOOK")?.Id,
-            facilityGuidanceWorkflowId = workflowIds.FirstOrDefault(w => w.Code == "SEARCH_AND_GUIDE_TO_FACILITY")?.Id,
+            bookGuidanceWorkflowId = workflowIds.BookGuidanceWorkflowId,
+            facilityGuidanceWorkflowId = workflowIds.FacilityGuidanceWorkflowId,
             endpoints,
             zones,
         });
@@ -355,49 +298,14 @@ public sealed class MobileController(
         if (pageSize is < 1 or > 50) return BadRequest(new { message = "pageSize must be between 1 and 50." });
 
         var state = await ResolveRobotNavStateAsync(robotId, cancellationToken);
-        var booksQuery =
-            from book in db.Books.AsNoTracking()
-            join cat in db.BookCategories.AsNoTracking() on book.CategoryId equals cat.Id into cats
-            from cat in cats.DefaultIfEmpty()
-            select new { Book = book, CategoryName = cat != null ? cat.Name : null };
+        if (onlyGuideReady && state.ActiveMapId is null)
+            return Ok(new { items = Array.Empty<object>(), page, pageSize, totalCount = 0, hasMore = false });
 
-        if (categoryId.HasValue && categoryId.Value != Guid.Empty)
-            booksQuery = booksQuery.Where(x => x.Book.CategoryId == categoryId.Value);
-
-        if (!string.IsNullOrWhiteSpace(categoryName) && !string.Equals(categoryName.Trim(), "All", StringComparison.OrdinalIgnoreCase))
-        {
-            var catTerm = categoryName.Trim();
-            booksQuery = booksQuery.Where(x => x.CategoryName != null && x.CategoryName == catTerm);
-        }
-
-        if (onlyGuideReady)
-        {
-            if (state.ActiveMapId is not Guid readyMapId)
-                return Ok(new { items = Array.Empty<object>(), page, pageSize, totalCount = 0, hasMore = false });
-
-            booksQuery = booksQuery.Where(x =>
-                (from copy in db.BookItems.AsNoTracking()
-                 where copy.BookId == x.Book.Id && copy.Status == BookItemStatus.Available
-                 join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
-                 join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
-                 join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
-                 join ep in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals ep.Id
-                 where ep.IsActive && ep.MapId == readyMapId
-                 select copy.Id).Any());
-        }
-
-        var allCandidates = await booksQuery
-            .OrderBy(x => x.Book.Title)
-            .Select(x => new
-            {
-                x.Book.Id,
-                x.Book.Isbn,
-                x.Book.Title,
-                x.Book.Author,
-                x.CategoryName,
-                x.Book.Image,
-            })
-            .ToListAsync(cancellationToken);
+        var allCandidates = await mobileRepository.GetBookCandidatesAsync(
+            categoryId,
+            categoryName,
+            onlyGuideReady ? state.ActiveMapId : null,
+            cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -416,36 +324,9 @@ public sealed class MobileController(
             .Take(pageSize)
             .ToList();
 
-        var bookIds = paged.Select(b => b.Id).ToList();
-        var locations = bookIds.Count == 0
-            ? []
-            : await (
-                from copy in db.BookItems.AsNoTracking()
-                where bookIds.Contains(copy.BookId) && copy.Status == BookItemStatus.Available
-                join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id into levels
-                from level in levels.DefaultIfEmpty()
-                join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
-                from shelf in shelves.DefaultIfEmpty()
-                join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id into aisles
-                from aisle in aisles.DefaultIfEmpty()
-                join floor in db.Floors.AsNoTracking() on aisle.FloorId equals floor.Id into floors
-                from floor in floors.DefaultIfEmpty()
-                join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId into anchors
-                from anchor in anchors.DefaultIfEmpty()
-                join ep in db.Endpoints.AsNoTracking().Where(e => e.IsActive)
-                    on anchor.StartEndpointId equals ep.Id into endpoints
-                from ep in endpoints.DefaultIfEmpty()
-                select new
-                {
-                    copy.BookId,
-                    FloorId = floor != null ? (Guid?)floor.Id : null,
-                    FloorName = floor != null ? floor.Name : null,
-                    ShelfName = shelf != null ? shelf.Name : null,
-                    LevelNumber = level != null ? (int?)level.LevelNumber : null,
-                    EndpointId = ep != null ? (Guid?)ep.Id : null,
-                    EndpointMapId = ep != null ? (Guid?)ep.MapId : null,
-                })
-                .ToListAsync(cancellationToken);
+        var locations = await mobileRepository.GetAvailableBookLocationsAsync(
+            paged.Select(b => b.Id).ToList(),
+            cancellationToken);
 
         var byBook = locations.GroupBy(l => l.BookId).ToDictionary(g => g.Key, g => g.ToList());
         var items = paged.Select(b =>
@@ -516,38 +397,9 @@ public sealed class MobileController(
         if (pageSize is < 1 or > 50) return BadRequest(new { message = "pageSize must be between 1 and 50." });
 
         var state = await ResolveRobotNavStateAsync(robotId, cancellationToken);
-        var query =
-            from ep in db.Endpoints.AsNoTracking()
-            join map in db.Maps.AsNoTracking() on ep.MapId equals map.Id
-            join floor in db.Floors.AsNoTracking() on map.FloorId equals floor.Id
-            where ep.IsActive && ep.EndpointType == "WAYPOINT" && map.Status == MapStatus.READY
-            select new { Endpoint = ep, Map = map, Floor = floor };
-
         var targetFloorId = floorId ?? (onlyCurrentFloor ? state.ActiveFloorId : null);
-        if (targetFloorId.HasValue && targetFloorId.Value != Guid.Empty)
-            query = query.Where(x => x.Floor.Id == targetFloorId.Value);
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            query = query.Where(x => EF.Functions.Like(x.Endpoint.Name, $"%{term}%"));
-        }
-
-        var totalCount = await query.CountAsync(cancellationToken);
-        var rawItems = await query
-            .OrderBy(x => x.Floor.FloorNumber)
-            .ThenBy(x => x.Endpoint.Name)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(x => new
-            {
-                x.Endpoint.Id,
-                x.Endpoint.Name,
-                FloorId = x.Floor.Id,
-                FloorName = x.Floor.Name,
-                MapId = x.Map.Id,
-            })
-            .ToListAsync(cancellationToken);
+        var (rawItems, totalCount) = await mobileRepository.SearchFacilitiesAsync(
+            targetFloorId, search, page, pageSize, cancellationToken);
 
         var items = rawItems.Select(x =>
         {
@@ -559,13 +411,13 @@ public sealed class MobileController(
                     : "ROBOT_UNAVAILABLE";
             return new
             {
-                facilityId = x.Id,
+                facilityId = x.EndpointId,
                 name = x.Name,
                 type = "ENDPOINT",
                 floorId = x.FloorId,
                 floorName = x.FloorName,
                 mapId = x.MapId,
-                endpointId = x.Id,
+                endpointId = x.EndpointId,
                 isCurrentFloor = state.ActiveFloorId.HasValue && x.FloorId == state.ActiveFloorId.Value,
                 guidanceStatus,
                 canGuide = guidanceStatus == "CAN_GUIDE",
@@ -594,10 +446,7 @@ public sealed class MobileController(
             if (!Guid.TryParse(deviceIdClaim, out var deviceId))
                 return (false, Guid.Empty, Unauthorized(new { message = "Phiên thiết bị Mobile không hợp lệ." }));
 
-            var active = await db.MobileDevices.AsNoTracking()
-                .AnyAsync(
-                    d => d.Id == deviceId && d.RobotId == robotId && d.RevokedAtUtc == null && d.PairedAtUtc != null,
-                    cancellationToken);
+            var active = await mobileRepository.IsMobileDeviceActiveAsync(deviceId, robotId, cancellationToken);
             if (!active)
                 return (false, Guid.Empty, Unauthorized(new { message = "Thiết bị Mobile đã bị ngắt kết nối hoặc thu hồi quyền." }));
         }
@@ -629,17 +478,7 @@ public sealed class MobileController(
         Guid robotId,
         CancellationToken cancellationToken)
     {
-        var robot = await db.Robots.AsNoTracking()
-            .Where(r => r.Id == robotId)
-            .Select(r => new
-            {
-                r.ConnectionState,
-                r.LocalizationState,
-                r.ReportedActiveMapId,
-                r.DesiredActiveMapId,
-            })
-            .FirstOrDefaultAsync(cancellationToken);
-
+        var robot = await mobileRepository.GetRobotBriefAsync(robotId, cancellationToken);
         var session = sessions.Get(robotId);
         var activeMapId = session?.ReportedActiveMapId ?? robot?.ReportedActiveMapId ?? robot?.DesiredActiveMapId;
         var connectionState = session?.ConnectionState ?? robot?.ConnectionState;
@@ -649,12 +488,7 @@ public sealed class MobileController(
 
         Guid? floorId = null;
         if (activeMapId is Guid mapId && mapId != Guid.Empty)
-        {
-            floorId = await db.Maps.AsNoTracking()
-                .Where(m => m.Id == mapId)
-                .Select(m => (Guid?)m.FloorId)
-                .FirstOrDefaultAsync(cancellationToken);
-        }
+            floorId = await mobileRepository.GetMapFloorIdAsync(mapId, cancellationToken);
 
         return (activeMapId, floorId, ready);
     }

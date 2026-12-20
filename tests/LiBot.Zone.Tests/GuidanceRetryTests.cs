@@ -66,7 +66,7 @@ public sealed class GuidanceRetryTests
             missingEndpoint ? null : new FacilityGuidanceDetail(facilityId, "Room", "ROOM", null,
                 new FacilityLocation(Guid.NewGuid(), "Map", 1, 1, new FacilityGuidanceEndpoint(Guid.NewGuid(), "Endpoint", 1.5, 2, 0)), []));
         var robot = new RobotCommands();
-        var controller = new JobController(data.Object, documents.Object, robot, runtime.Object,
+        var controller = new JobController(data.Object, robot, runtime.Object,
             Mock.Of<IBookGuidanceRepository>(), facilities.Object, Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>())
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
 

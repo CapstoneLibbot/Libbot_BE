@@ -1,7 +1,9 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Domain.Enums;
+using LiBot.Domain.Job;
 using LiBot.Domain.Library;
+using LiBot.Domain.Robot;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -92,4 +94,123 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
     public Task SaveChangesAsync(CancellationToken cancellationToken) => db.SaveChangesAsync(cancellationToken);
 
     public void Remove(LibraryMap map) => db.Maps.Remove(map);
+
+    public async Task<MapReadinessSummary> GetReadinessSummaryAsync(
+        Guid mapId,
+        Guid floorId,
+        CancellationToken cancellationToken)
+    {
+        var endpoints = await db.Endpoints.AsNoTracking()
+            .Where(e => e.MapId == mapId && e.IsActive)
+            .Select(e => e.EndpointType)
+            .ToListAsync(cancellationToken);
+
+        var chargerCount = endpoints.Count(t => string.Equals(t, "CHARGER", StringComparison.OrdinalIgnoreCase));
+        var parkCount = endpoints.Count(t => string.Equals(t, "PARK", StringComparison.OrdinalIgnoreCase));
+
+        var floorShelves = await (
+            from shelf in db.Shelves.AsNoTracking()
+            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
+            where aisle.FloorId == floorId && shelf.Status == ShelfStatus.Active
+            orderby aisle.Name, shelf.Name
+            select new { shelf.Id, shelf.Name, AisleName = aisle.Name }
+        ).ToListAsync(cancellationToken);
+
+        var anchoredShelfIds = (await db.ShelfAnchors.AsNoTracking()
+            .Where(a => a.MapId == mapId)
+            .Select(a => a.ShelfId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        var assignedRobotsCount = await db.Robots.AsNoTracking()
+            .CountAsync(r => r.DesiredActiveMapId == mapId && r.ProvisioningState != RobotProvisioningStates.Decommissioned, cancellationToken);
+
+        var shelves = floorShelves
+            .Select(s => new MapShelfChecklistItem(s.Id, s.Name, s.AisleName, anchoredShelfIds.Contains(s.Id)))
+            .ToList();
+
+        return new MapReadinessSummary(chargerCount, parkCount, assignedRobotsCount, shelves);
+    }
+
+    public async Task<IReadOnlyList<MapShelfAnchorDetail>> GetShelfAnchorDetailsAsync(
+        Guid mapId,
+        CancellationToken cancellationToken) =>
+        await (
+            from a in db.ShelfAnchors.AsNoTracking()
+            join s in db.Shelves.AsNoTracking() on a.ShelfId equals s.Id
+            join aisle in db.Aisles.AsNoTracking() on s.AisleId equals aisle.Id
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            join ee in db.Endpoints.AsNoTracking() on a.EndEndpointId equals ee.Id
+            where a.MapId == mapId
+            orderby aisle.Name, s.Name
+            select new MapShelfAnchorDetail(
+                a.Id, a.ShelfId, a.MapId, a.StartEndpointId, a.EndEndpointId,
+                s.Name, aisle.Name, se.Name, ee.Name)
+        ).ToListAsync(cancellationToken);
+
+    public async Task<(ShelfAnchor? Anchor, string? Error, int StatusCode)> UpsertShelfAnchorAsync(
+        Guid mapId,
+        Guid floorId,
+        Guid shelfId,
+        Guid startEndpointId,
+        Guid endEndpointId,
+        CancellationToken cancellationToken)
+    {
+        var shelfExists = await (
+            from shelf in db.Shelves.AsNoTracking()
+            join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
+            where shelf.Id == shelfId && aisle.FloorId == floorId
+            select shelf.Id
+        ).AnyAsync(cancellationToken);
+        if (!shelfExists)
+            return (null, "Shelf was not found on this map's floor.", 404);
+
+        var endpointsValid = await db.Endpoints.AsNoTracking()
+            .CountAsync(e => e.MapId == mapId && (e.Id == startEndpointId || e.Id == endEndpointId), cancellationToken);
+        if (endpointsValid < (startEndpointId == endEndpointId ? 1 : 2))
+            return (null, "Start and end endpoints must belong to this map.", 400);
+
+        var existing = await db.ShelfAnchors
+            .FirstOrDefaultAsync(a => a.MapId == mapId && a.ShelfId == shelfId, cancellationToken);
+        if (existing is null)
+        {
+            existing = new ShelfAnchor(shelfId, mapId, startEndpointId, endEndpointId);
+            db.ShelfAnchors.Add(existing);
+        }
+        else
+        {
+            existing.UpdateEndpoints(startEndpointId, endEndpointId);
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return (existing, null, 200);
+    }
+
+    public async Task<bool> DeleteShelfAnchorAsync(Guid mapId, Guid shelfId, CancellationToken cancellationToken)
+    {
+        var existing = await db.ShelfAnchors
+            .FirstOrDefaultAsync(a => a.MapId == mapId && a.ShelfId == shelfId, cancellationToken);
+        if (existing is null) return false;
+
+        db.ShelfAnchors.Remove(existing);
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<ShelfAnchor>> GetShelfAnchorsByMapIdAsync(Guid mapId, CancellationToken cancellationToken) =>
+        await db.ShelfAnchors.AsNoTracking().Where(a => a.MapId == mapId).ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<MapRobotSnapshotItem>> GetActiveRobotsOnMapAsync(Guid mapId, CancellationToken cancellationToken) =>
+        await db.Robots.AsNoTracking()
+            .Where(r => r.ProvisioningState == RobotProvisioningStates.Active &&
+                        (r.ReportedActiveMapId == mapId || r.DesiredActiveMapId == mapId))
+            .Select(r => new MapRobotSnapshotItem(
+                r.Id, r.Name, r.SerialNumber, r.ProvisioningState,
+                r.ConnectionState, r.LocalizationState, r.DesiredActiveMapId, r.ReportedActiveMapId))
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<Job>> GetActiveJobsByMapIdAsync(Guid mapId, CancellationToken cancellationToken) =>
+        await db.Jobs.AsNoTracking()
+            .Where(j => j.MapId == mapId && (j.Status == "Pending" || j.Status == "Running"))
+            .OrderByDescending(j => j.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
 }

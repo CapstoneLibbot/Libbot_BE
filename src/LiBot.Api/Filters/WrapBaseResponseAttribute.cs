@@ -34,11 +34,7 @@ public sealed class WrapBaseResponseAttribute : Attribute, IAsyncResultFilter
                     {
                         objectResult.Value = new BaseResponse<object?>(objectResult.Value, null, true);
                     }
-                    else if (statusCode >= 400)
-                    {
-                        var message = ExtractErrorMessage(objectResult.Value) ?? "Request failed.";
-                        objectResult.Value = BaseResponse<object?>.Failure(message);
-                    }
+                    // Leave 4xx/5xx ObjectResults unwrapped so ApiErrorResultFilter preserves structured error metadata (code, data, etc.).
                 }
 
                 break;

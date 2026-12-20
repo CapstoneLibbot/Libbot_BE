@@ -42,7 +42,7 @@ public sealed class PatrolReportFinalizationTests
         var workflowData = new Mock<IWorkflowDataService>();
         workflowData.Setup(x => x.SavePatrolReportAsync(job.Id, It.IsAny<PatrolReportWriteData>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid _, PatrolReportWriteData report, CancellationToken _) => { reports.Add(report.Status); return Guid.NewGuid(); });
-        var controller = new JobController(data.Object, Mock.Of<IWorkflowDocumentService>(), Mock.Of<IRobotCommandClient>(),
+        var controller = new JobController(data.Object, Mock.Of<IRobotCommandClient>(),
             runtime.Object, Mock.Of<IBookGuidanceRepository>(), Mock.Of<IFacilityGuidanceRepository>(),
             Mock.Of<IHubContext<RobotHub>>(), Mock.Of<ILogger<JobController>>(), workflowData: workflowData.Object)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };

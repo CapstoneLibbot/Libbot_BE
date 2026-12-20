@@ -10,4 +10,5 @@ public interface IZoneRepository
     Task<ZoneResponse> CreateAsync(ZoneWriteRequest request, CancellationToken cancellationToken);
     Task<ZoneResponse?> UpdateAsync(Guid id, ZoneWriteRequest request, CancellationToken cancellationToken);
     Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Guid>> GetActiveRobotIdsOnMapAsync(Guid mapId, CancellationToken cancellationToken);
 }

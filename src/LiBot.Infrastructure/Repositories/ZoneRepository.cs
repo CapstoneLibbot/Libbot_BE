@@ -1,6 +1,7 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Zone;
 using LiBot.Domain.Library;
+using LiBot.Domain.Robot;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,6 +9,12 @@ namespace LiBot.Infrastructure.Repositories;
 
 public class ZoneRepository(LiBotDbContext db) : IZoneRepository
 {
+    public async Task<IReadOnlyList<Guid>> GetActiveRobotIdsOnMapAsync(Guid mapId, CancellationToken cancellationToken) =>
+        await db.Robots.AsNoTracking()
+            .Where(r => r.ProvisioningState == RobotProvisioningStates.Active && r.ReportedActiveMapId == mapId)
+            .Select(r => r.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task<(IReadOnlyList<ZoneResponse> Items, int TotalCount)> SearchAsync(ZoneQuery query, CancellationToken cancellationToken)
     {
         var source = db.Zones.AsNoTracking().AsQueryable();

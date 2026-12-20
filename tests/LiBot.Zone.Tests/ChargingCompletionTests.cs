@@ -51,7 +51,7 @@ public class ChargingCompletionTests
         var hub = new Mock<IHubContext<RobotHub>>();
         hub.SetupGet(item => item.Clients).Returns(clients.Object);
         var queue = new Mock<IPendingJobDispatcher>();
-        var controller = new JobController(data, Mock.Of<IWorkflowDocumentService>(), Mock.Of<IRobotCommandClient>(),
+        var controller = new JobController(data, Mock.Of<IRobotCommandClient>(),
             Mock.Of<IRobotRuntimeService>(), Mock.Of<IBookGuidanceRepository>(), Mock.Of<IFacilityGuidanceRepository>(),
             hub.Object, Mock.Of<ILogger<JobController>>(), pendingJobs: queue.Object)
         { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };

@@ -166,7 +166,7 @@ public sealed class EvidenceStorageTests
             var shelf = new InventoryShelfScopeRecord(Shelf, "A", "A", endpoint, [], endpoint, endpoint);
             var inventory = Proxy<IInventoryWorkflowRepository>.Make((name, _) => name == "GetShelfScopeAsync"
                 ? Task.FromResult<InventoryShelfScopeRecord?>(shelf) : throw new NotImplementedException(name));
-            Controller = new WorkflowDataController(data, Proxy<IBookGuidanceService>.Make((name, _) => throw new NotImplementedException(name)),
+            Controller = new WorkflowDataController(data,
                 Proxy<IPatrolNotificationPublisher>.Make((_, _) => Task.CompletedTask), inventory, Storage,
                 new ConfigurationBuilder().Build(), NullLogger<WorkflowDataController>.Instance)
             {

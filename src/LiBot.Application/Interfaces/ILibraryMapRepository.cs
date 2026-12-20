@@ -1,5 +1,6 @@
 using LiBot.Application.Models;
 using LiBot.Domain.Enums;
+using LiBot.Domain.Job;
 using LiBot.Domain.Library;
 
 namespace LiBot.Application.Interfaces;
@@ -20,4 +21,17 @@ public interface ILibraryMapRepository
     Task AddAsync(LibraryMap map, CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
     void Remove(LibraryMap map);
+    Task<MapReadinessSummary> GetReadinessSummaryAsync(Guid mapId, Guid floorId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<MapShelfAnchorDetail>> GetShelfAnchorDetailsAsync(Guid mapId, CancellationToken cancellationToken);
+    Task<(ShelfAnchor? Anchor, string? Error, int StatusCode)> UpsertShelfAnchorAsync(
+        Guid mapId,
+        Guid floorId,
+        Guid shelfId,
+        Guid startEndpointId,
+        Guid endEndpointId,
+        CancellationToken cancellationToken);
+    Task<bool> DeleteShelfAnchorAsync(Guid mapId, Guid shelfId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<ShelfAnchor>> GetShelfAnchorsByMapIdAsync(Guid mapId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<MapRobotSnapshotItem>> GetActiveRobotsOnMapAsync(Guid mapId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Job>> GetActiveJobsByMapIdAsync(Guid mapId, CancellationToken cancellationToken);
 }

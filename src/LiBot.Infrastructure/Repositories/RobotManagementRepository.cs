@@ -96,4 +96,13 @@ public sealed class RobotManagementRepository(LiBotDbContext db) : IRobotManagem
 
     public Task SaveChangesAsync(CancellationToken cancellationToken) =>
         db.SaveChangesAsync(cancellationToken);
+
+    public Task<RobotEntity?> GetRobotByIdAsync(Guid robotId, bool tracking, CancellationToken cancellationToken)
+    {
+        var robots = tracking ? db.Robots : db.Robots.AsNoTracking();
+        return robots.FirstOrDefaultAsync(r => r.Id == robotId, cancellationToken);
+    }
+
+    public Task<bool> HasRunningJobAsync(Guid robotId, CancellationToken cancellationToken) =>
+        db.Jobs.AsNoTracking().AnyAsync(j => j.RobotId == robotId && j.Status == "Running", cancellationToken);
 }

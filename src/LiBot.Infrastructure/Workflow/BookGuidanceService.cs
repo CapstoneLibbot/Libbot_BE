@@ -15,8 +15,22 @@ public sealed class BookGuidanceService(
     IRobotCommandClient robotCommands,
     BookGuidanceRuntimeRegistry runtimeRegistry,
     IWorkflowDocumentService workflowDocuments,
-    IJobDataService jobData) : IBookGuidanceService
+    IJobDataService jobData)
+    : GuidanceServiceBase(workflowRepository, robotCommands), IBookGuidanceService
 {
+    protected override bool TryGetRuntime(string jobId, out string executionMode) =>
+        runtimeRegistry.TryGetRuntime(jobId, out executionMode);
+
+    protected override Exception CreateExecutionNotFoundException(string jobId) =>
+        new BookGuidanceExecutionNotFoundException(jobId);
+
+    protected override Exception CreateRobotUnavailableException(string message, Exception innerException) =>
+        new BookGuidanceRobotUnavailableException(message, innerException);
+
+    protected override Exception CreateWorkflowConfigurationException(string message, Exception? innerException = null) =>
+        innerException is null
+            ? new BookGuidanceWorkflowConfigurationException(message)
+            : new BookGuidanceWorkflowConfigurationException(message, innerException);
 
     public async Task<BookSearchResponse> SearchAsync(
         string? query,
@@ -75,7 +89,7 @@ public sealed class BookGuidanceService(
 
     public async Task<BookGuidanceLoadedWorkflow?> LoadWorkflowAsync(CancellationToken cancellationToken)
     {
-        var activeWorkflows = await workflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Code, cancellationToken);
+        var activeWorkflows = await WorkflowRepository.GetActiveWorkflowsAsync(BookGuidanceWorkflow.Code, cancellationToken);
 
         if (activeWorkflows.Count > 1)
         {
@@ -171,7 +185,7 @@ public sealed class BookGuidanceService(
             ["workflow_type"] = BookGuidanceWorkflow.Code
         };
         var initialContext = JsonSerializer.Serialize(contextValues);
-        await workflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
+        await WorkflowRepository.CreateExecutionAsync(job, jobTask, workflowDocument, initialContext, cancellationToken);
         var persistedWorkflow = await jobData.GetRobotWorkflowDocumentAsync(job.Id, cancellationToken)
             ?? throw new BookGuidanceWorkflowConfigurationException("The job step configuration could not be loaded.");
 
@@ -179,7 +193,7 @@ public sealed class BookGuidanceService(
 
         try
         {
-            using var response = await robotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
+            using var response = await RobotCommands.SendAsync(runtimeId, workflowRequest, cancellationToken);
             var body = response.RootElement.Clone();
             var isAccepted = IsAccepted(body);
             if (!isAccepted)
@@ -192,7 +206,7 @@ public sealed class BookGuidanceService(
                     error = ReadMessage(body),
                     updatedAt = DateTime.UtcNow
                 }));
-                await workflowRepository.SaveChangesAsync(cancellationToken);
+                await WorkflowRepository.SaveChangesAsync(cancellationToken);
             }
             else
             {
@@ -211,128 +225,26 @@ public sealed class BookGuidanceService(
                 error = exception.Message,
                 updatedAt = DateTime.UtcNow
             }));
-            await workflowRepository.SaveChangesAsync(cancellationToken);
+            await WorkflowRepository.SaveChangesAsync(cancellationToken);
             throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
         }
     }
 
-    public async Task<JsonElement> SubmitEventAsync(
+    public Task<JsonElement> SubmitEventAsync(
         BookGuidanceEventRequest request,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var jobId = request.JobId?.Trim();
-            if (string.IsNullOrWhiteSpace(jobId)
-                || !runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
-            {
-                throw new BookGuidanceExecutionNotFoundException(jobId ?? "");
-            }
+        CancellationToken cancellationToken) =>
+        SubmitEventCoreAsync(request.JobId, request.EventType, request.Data, cancellationToken);
 
-            using var response = await robotCommands.SendAsync(execution_mode, new
-            {
-                command = "submit_event",
-                job_id = jobId,
-                event_type = request.EventType.Trim().ToUpperInvariant(),
-                data = request.Data
-            }, cancellationToken);
-            return response.RootElement.Clone();
-        }
-        catch (RobotCommandException exception)
-        {
-            throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
-        }
-    }
-
-    public async Task<JsonElement> GetExecutionAsync(
+    public Task<JsonElement> GetExecutionAsync(
         string jobId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (!runtimeRegistry.TryGetRuntime(jobId, out var execution_mode))
-                throw new BookGuidanceExecutionNotFoundException(jobId);
+        CancellationToken cancellationToken) =>
+        GetExecutionCoreAsync(jobId, cancellationToken);
 
-            using var response = await robotCommands.SendAsync(
-                execution_mode,
-                new { command = "get_execution", job_id = jobId },
-                cancellationToken);
-            return response.RootElement.Clone();
-        }
-        catch (RobotCommandException exception)
-        {
-            throw new BookGuidanceRobotUnavailableException(exception.Message, exception);
-        }
-    }
-
-    public async Task<bool> CompleteTaskAsync(
+    public Task<bool> CompleteTaskAsync(
         Guid jobId,
         CompleteBookGuidanceRequest request,
-        CancellationToken cancellationToken)
-    {
-        var job = await workflowRepository.GetJobAsync(jobId, cancellationToken);
-        if (job is null) return false;
-        if (job.StatusCode is JobStatus.Completed or JobStatus.Failed or JobStatus.Cancelled) return true;
-
-        if (string.Equals(request.Status, "SUCCEEDED", StringComparison.OrdinalIgnoreCase)) job.Complete();
-        else job.Fail();
-        await workflowRepository.SaveChangesAsync(cancellationToken);
-        return true;
-    }
-
-    private static bool IsAccepted(JsonElement response) =>
-        response.ValueKind == JsonValueKind.Object &&
-        response.TryGetProperty("status", out var status) &&
-        status.ValueKind == JsonValueKind.String &&
-        string.Equals(status.GetString(), "accepted", StringComparison.OrdinalIgnoreCase);
-
-    private static string? ReadMessage(JsonElement response) =>
-        response.ValueKind == JsonValueKind.Object &&
-        response.TryGetProperty("message", out var message) &&
-        message.ValueKind == JsonValueKind.String
-            ? message.GetString()
-            : null;
-
-    private static IReadOnlyDictionary<string, object?> ParseStepConfiguration(
-        string? configuration,
-        string taskName,
-        string stepType)
-    {
-        var definition = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(configuration))
-        {
-            JsonDocument document;
-            try
-            {
-                document = JsonDocument.Parse(configuration);
-            }
-            catch (JsonException exception)
-            {
-                throw new BookGuidanceWorkflowConfigurationException(
-                    $"Step '{taskName}' contains invalid JSON configuration.",
-                    exception);
-            }
-
-            using (document)
-            {
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    throw new BookGuidanceWorkflowConfigurationException(
-                        $"Step '{taskName}' configuration must be a JSON object.");
-                }
-
-                foreach (var property in document.RootElement.EnumerateObject())
-                {
-                    definition[property.Name] = property.Value.Clone();
-                }
-            }
-        }
-
-        if (!definition.ContainsKey("id")) definition["id"] = taskName;
-        if (!definition.ContainsKey("name")) definition["name"] = taskName;
-        definition["type"] = stepType;
-        return definition;
-    }
+        CancellationToken cancellationToken) =>
+        CompleteTaskCoreAsync(jobId, request.Status, cancellationToken);
 
     private async Task<(NavigationEndpoint Endpoint, string LocationLabel, string BookTitle)?> ResolveBookGuidanceTargetAsync(
         StartBookGuidanceRequest request,

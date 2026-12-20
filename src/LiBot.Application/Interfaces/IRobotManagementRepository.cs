@@ -25,4 +25,6 @@ public interface IRobotManagementRepository
     Task AddRobotAsync(Robot robot, CancellationToken cancellationToken);
     Task AddCredentialAsync(RobotCredential credential, CancellationToken cancellationToken);
     Task SaveChangesAsync(CancellationToken cancellationToken);
+    Task<Robot?> GetRobotByIdAsync(Guid robotId, bool tracking, CancellationToken cancellationToken);
+    Task<bool> HasRunningJobAsync(Guid robotId, CancellationToken cancellationToken);
 }

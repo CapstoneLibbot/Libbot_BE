@@ -17,7 +17,6 @@ namespace LiBot.Api.Controllers;
 [Route("api/workflow-data")]
 public sealed class WorkflowDataController(
     IWorkflowDataService dataService,
-    IBookGuidanceService bookGuidance,
     IPatrolNotificationPublisher patrolNotifications,
     IInventoryWorkflowRepository inventoryRepository,
     IPatrolEvidenceStorage patrolEvidenceStorage,
