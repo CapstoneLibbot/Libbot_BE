@@ -361,6 +361,7 @@ public sealed class LiBotVoiceTools(
                 job_id = job.Id,
                 workflow_id = workflow.Id,
                 workflow_name = workflow.Name,
+                steps = document.Steps,
                 workflow = document,
                 context = JsonSerializer.Deserialize<JsonElement>(scopeContext.ToJsonString()),
             }, ct, TimeSpan.FromSeconds(4));
