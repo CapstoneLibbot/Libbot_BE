@@ -14,7 +14,7 @@ namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý bản đồ thư viện, file SLAM (.pgm/.yaml/preview), readiness và shelf anchors.</summary>
 [ApiController]
-[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+[Authorize]
 [Route("api/maps")]
 [WrapBaseResponse]
 public sealed class MapController(
