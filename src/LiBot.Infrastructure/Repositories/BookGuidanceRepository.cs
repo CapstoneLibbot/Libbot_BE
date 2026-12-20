@@ -256,7 +256,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
         };
     }
 
-    public async Task<NavigationEndpoint?> GetBookTargetEndpointAsync(
+    public async Task<BookTargetResolution?> GetBookTargetResolutionAsync(
         Guid bookId,
         Guid? mapId,
         CancellationToken cancellationToken)
@@ -264,19 +264,24 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
         var query =
             from copy in db.BookItems.AsNoTracking()
             where copy.BookId == bookId && copy.Status == BookItemStatus.Available
+            join book in db.Books.AsNoTracking() on copy.BookId equals book.Id
             join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
             join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
             join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
             where endpoint.IsActive && (!mapId.HasValue || endpoint.MapId == mapId.Value)
             orderby copy.Barcode
-            select new NavigationEndpoint(
-                endpoint.Id,
-                endpoint.MapId,
-                endpoint.Name,
-                endpoint.PositionX,
-                endpoint.PositionY,
-                endpoint.Theta);
+            select new BookTargetResolution(
+                book.Title,
+                shelf.Name,
+                level.LevelNumber,
+                new NavigationEndpoint(
+                    endpoint.Id,
+                    endpoint.MapId,
+                    endpoint.Name,
+                    endpoint.PositionX,
+                    endpoint.PositionY,
+                    endpoint.Theta));
 
         return await query.FirstOrDefaultAsync(cancellationToken);
     }

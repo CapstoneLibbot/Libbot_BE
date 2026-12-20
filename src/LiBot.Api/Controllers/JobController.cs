@@ -200,6 +200,31 @@ public class JobController(
             if (code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY" or "BOOKSHELF_INVENTORY" or "LIBRARY_PATROL"
                 && !steps.Any(step => step.Sequence == 1))
                 throw new InvalidOperationException("Workflow must contain step sequence 1.");
+            BookTargetResolution? bookResolution = null;
+            if (code == "SEARCH_AND_GUIDE_TO_BOOK")
+            {
+                var bookIdNode = contextNode["book_id"] ?? contextNode["bookId"];
+                if (bookIdNode is JsonValue bv && Guid.TryParse(bv.ToString(), out var parsedBookId) && parsedBookId != Guid.Empty)
+                {
+                    bookResolution = await books.GetBookTargetResolutionAsync(parsedBookId, mapId, cancellationToken);
+                    if (bookResolution is not null)
+                    {
+                        contextNode["book_title"] = bookResolution.BookTitle;
+                        contextNode["shelf_name"] = bookResolution.ShelfName;
+                        contextNode["level_number"] = bookResolution.LevelNumber;
+                        if (contextNode["target"] is null)
+                        {
+                            contextNode["target"] = new JsonObject
+                            {
+                                ["x"] = bookResolution.Endpoint.X,
+                                ["y"] = bookResolution.Endpoint.Y,
+                                ["theta"] = bookResolution.Endpoint.Theta
+                            };
+                        }
+                    }
+                }
+            }
+
             var documents = new List<RobotWorkflowTaskDocument>();
             foreach (var step in steps.OrderBy(item => item.Sequence))
             {
@@ -226,6 +251,14 @@ public class JobController(
                         };
                     }
                     Parameters(node)["target"] = ReadTarget(contextNode["target"], "scopeContext.target");
+                    updated = JsonSerializer.SerializeToElement(node);
+                }
+                else if (step.Sequence == 2 && code == "SEARCH_AND_GUIDE_TO_BOOK"
+                    && step.Type.Equals("NOTIFY", StringComparison.OrdinalIgnoreCase)
+                    && bookResolution is not null)
+                {
+                    var node = JsonNode.Parse(config.GetRawText())!.AsObject();
+                    Parameters(node)["content"] = $"Đã đến {bookResolution.ShelfName}, ngăn {bookResolution.LevelNumber}, vị trí sách {bookResolution.BookTitle}.";
                     updated = JsonSerializer.SerializeToElement(node);
                 }
                 else if (step.Sequence == 1 && code is "BOOKSHELF_INVENTORY" or "LIBRARY_PATROL")
@@ -423,8 +456,8 @@ public class JobController(
             return selectedEndpoint is null ? null : (selectedEndpoint.X, selectedEndpoint.Y, selectedEndpoint.Theta);
         }
 
-        var targetEndpoint = await books.GetBookTargetEndpointAsync(bookId.Value, mapId, cancellationToken);
-        return targetEndpoint is null ? null : (targetEndpoint.X, targetEndpoint.Y, targetEndpoint.Theta);
+        var targetResolution = await books.GetBookTargetResolutionAsync(bookId.Value, mapId, cancellationToken);
+        return targetResolution is null ? null : (targetResolution.Endpoint.X, targetResolution.Endpoint.Y, targetResolution.Endpoint.Theta);
     }
 
     private static Guid? ReadMapId(JsonElement? initialContext)

@@ -27,3 +27,9 @@ public sealed record DispatchBooksPageResponse(
     int PageSize,
     int TotalCount,
     bool HasMore);
+
+public sealed record BookTargetResolution(
+    string BookTitle,
+    string ShelfName,
+    int LevelNumber,
+    NavigationEndpoint Endpoint);
