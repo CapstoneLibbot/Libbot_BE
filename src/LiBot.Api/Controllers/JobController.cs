@@ -209,6 +209,22 @@ public class JobController(
                 if (step.Sequence == 1 && code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY")
                 {
                     var node = JsonNode.Parse(config.GetRawText())!.AsObject();
+                    if (contextNode["target"] is null)
+                    {
+                        var resolved = await ResolveGuidanceEndpointAsync(
+                            code,
+                            JsonSerializer.SerializeToElement(contextNode),
+                            cancellationToken);
+                        if (resolved is null)
+                            throw new InvalidOperationException("Sách hoặc điểm đến đã chọn chưa có vị trí hợp lệ trên bản đồ.");
+
+                        contextNode["target"] = new JsonObject
+                        {
+                            ["x"] = resolved.Value.X,
+                            ["y"] = resolved.Value.Y,
+                            ["theta"] = resolved.Value.Theta
+                        };
+                    }
                     Parameters(node)["target"] = ReadTarget(contextNode["target"], "scopeContext.target");
                     updated = JsonSerializer.SerializeToElement(node);
                 }
