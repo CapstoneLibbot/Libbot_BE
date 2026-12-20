@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using LiBot.Api.Authentication;
 using LiBot.Api.Filters;
+using LiBot.Api.Hubs;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services;
@@ -12,6 +13,7 @@ using LiBot.Domain.Robot;
 using LiBot.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -24,6 +26,7 @@ namespace LiBot.Api.Controllers;
 public sealed class MobileController(
     LiBotDbContext db,
     IRobotSessionRegistry sessions,
+    IHubContext<RobotHub> hub,
     IOptions<JwtOptions> jwtOptions) : ControllerBase
 {
     private const int PairingCodeTtlMinutes = 5;
@@ -112,6 +115,18 @@ public sealed class MobileController(
         if (devices.Count > 0)
             await db.SaveChangesAsync(cancellationToken);
 
+        await hub.Clients.Group(RobotHub.RobotGroup(robotId)).SendAsync(
+            "MobileDeviceStatusChanged",
+            new
+            {
+                robotId,
+                isPaired = false,
+                deviceId = (Guid?)null,
+                deviceName = (string?)null,
+                pairedAtUtc = (DateTime?)null,
+            },
+            cancellationToken);
+
         return NoContent();
     }
 
@@ -144,6 +159,18 @@ public sealed class MobileController(
         var secretHash = RobotCredentialHasher.HashSecret(rawSecret);
         matched.CompletePairing(secretHash, request.DeviceName, now);
         await db.SaveChangesAsync(cancellationToken);
+
+        await hub.Clients.Group(RobotHub.RobotGroup(matched.RobotId)).SendAsync(
+            "MobileDeviceStatusChanged",
+            new
+            {
+                robotId = matched.RobotId,
+                isPaired = true,
+                deviceId = matched.Id,
+                deviceName = matched.DeviceName,
+                pairedAtUtc = matched.PairedAtUtc,
+            },
+            cancellationToken);
 
         var robotName = await db.Robots.AsNoTracking()
             .Where(r => r.Id == matched.RobotId)
