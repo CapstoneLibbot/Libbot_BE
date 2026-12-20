@@ -73,24 +73,26 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             }
             if (string.Equals(step.Type, "MOVE", StringComparison.OrdinalIgnoreCase))
             {
+                var targetMode = ReadString(stepConfiguration, "target_mode");
+                var isRuntimeTargetMode = string.Equals(targetMode, "RUNTIME", StringComparison.OrdinalIgnoreCase);
                 var hasTarget = stepConfiguration.TryGetProperty("target", out var target);
                 var hasEndpointId = stepConfiguration.TryGetProperty("endpoint_id", out var endpointId);
                 var hasEndpointName = stepConfiguration.TryGetProperty("endpoint_name", out var endpointName);
                 var hasX = stepConfiguration.TryGetProperty("x", out var x);
                 var hasY = stepConfiguration.TryGetProperty("y", out var y);
-                if (!hasTarget && !hasEndpointId && !hasEndpointName && !(hasX && hasY))
+                if (!isRuntimeTargetMode && !hasTarget && !hasEndpointId && !hasEndpointName && !(hasX && hasY))
                     return $"MOVE step '{ids[index]}' needs target, endpoint_id, endpoint_name, or x/y coordinates.";
-                if (hasEndpointId && (endpointId.ValueKind != JsonValueKind.String || !Guid.TryParse(endpointId.GetString(), out _)))
+                if (hasEndpointId && endpointId.ValueKind != JsonValueKind.Null && (endpointId.ValueKind != JsonValueKind.String || !Guid.TryParse(endpointId.GetString(), out _)))
                     return $"MOVE step '{ids[index]}' endpoint_id must be a valid GUID.";
-                if (hasEndpointName && (endpointName.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(endpointName.GetString())))
+                if (hasEndpointName && endpointName.ValueKind != JsonValueKind.Null && (endpointName.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(endpointName.GetString())))
                     return $"MOVE step '{ids[index]}' endpoint_name cannot be empty.";
                 if (hasX != hasY || (hasX && (!IsFiniteNumber(x) || !IsFiniteNumber(y))))
                     return $"MOVE step '{ids[index]}' coordinates must include finite numeric x and y values.";
-                if (hasTarget && target.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                if (!isRuntimeTargetMode && hasTarget && target.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                     return $"MOVE step '{ids[index]}' target cannot be empty.";
-                if (hasTarget && target.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(target.GetString()))
+                if (!isRuntimeTargetMode && hasTarget && target.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(target.GetString()))
                     return $"MOVE step '{ids[index]}' target cannot be empty.";
-                if (hasTarget && target.ValueKind == JsonValueKind.Object
+                if (!isRuntimeTargetMode && hasTarget && target.ValueKind == JsonValueKind.Object
                     && !(target.TryGetProperty("endpoint_id", out _) || target.TryGetProperty("id", out _)
                          || (target.TryGetProperty("x", out var targetX) && target.TryGetProperty("y", out var targetY)
                              && IsFiniteNumber(targetX) && IsFiniteNumber(targetY))))
@@ -136,7 +138,7 @@ public sealed class WorkflowDocumentService(IWorkflowDocumentRepository reposito
             if (string.Equals(step.Type, "NOTIFY", StringComparison.OrdinalIgnoreCase))
             {
                 var channel = ReadString(stepConfiguration, "channel") ?? "LOG";
-                if (channel.ToUpperInvariant() is not ("LOG" or "SPEAKER_TTS" or "LIBRARIAN_WS"))
+                if (channel.ToUpperInvariant() is not ("LOG" or "SPEAKER_TTS" or "LIBRARIAN_WS" or "SYSTEM"))
                     return $"NOTIFY step '{ids[index]}' has unsupported channel '{channel}'.";
             }
 
