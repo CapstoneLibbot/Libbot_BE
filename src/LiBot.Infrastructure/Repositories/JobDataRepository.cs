@@ -340,7 +340,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         db.Jobs.AsNoTracking()
             .FirstOrDefaultAsync(j => j.RobotId == robotId && j.Id != excludeJobId && j.Status == "Running", cancellationToken);
 
-    public async Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, CancellationToken cancellationToken)
+    public async Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, string? eventData, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(stepId)) return;
         var steps = await db.JobSteps.Where(step => step.JobId == jobId).ToListAsync(cancellationToken);
@@ -352,6 +352,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             || step.Sequence.ToString() == stepId);
         if (target is null) return;
 
+        var wasRunning = string.Equals(target.Status, "Running", StringComparison.OrdinalIgnoreCase);
         foreach (var step in steps)
         {
             if (step.Id == target.Id)
@@ -366,6 +367,10 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             {
                 step.UpdateStatus("Completed");
             }
+        }
+        if (!wasRunning)
+        {
+            db.JobEvents.Add(new JobEvent(target.Id, "STEP_STARTED", eventData));
         }
         await db.SaveChangesAsync(cancellationToken);
     }
@@ -413,7 +418,16 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
                 var isEnd = string.Equals(step.StepType, "END", StringComparison.OrdinalIgnoreCase);
                 if (string.Equals(step.Status, "Running", StringComparison.OrdinalIgnoreCase))
                 {
-                    step.UpdateStatus(status == "Completed" ? "Completed" : "Failed");
+                    var nextStepStatus = status == "Completed" ? "Completed" : "Failed";
+                    step.UpdateStatus(nextStepStatus);
+                    if (nextStepStatus == "Failed")
+                    {
+                        var reason = status == "Cancelled"
+                            ? "Nhiệm vụ đã bị hủy."
+                            : "Nhiệm vụ thất bại hoặc mất kết nối ở bước này.";
+                        db.JobEvents.Add(new JobEvent(step.Id, "STEP_FAILED",
+                            JsonSerializer.Serialize(new { error = reason })));
+                    }
                 }
                 else if (string.Equals(step.Status, "Pending", StringComparison.OrdinalIgnoreCase))
                 {

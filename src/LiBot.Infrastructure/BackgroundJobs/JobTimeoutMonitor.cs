@@ -118,6 +118,16 @@ public sealed class JobTimeoutMonitor(
         }
         if (string.Equals(executionStatus, "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
         {
+            var requestedAtStr = ReadString(state, "cancelRequestedAt");
+            if (DateTimeOffset.TryParse(requestedAtStr, out var requestedAt)
+                && DateTimeOffset.UtcNow - requestedAt > TimeSpan.FromSeconds(30))
+            {
+                logger.LogWarning("Job {JobId} stayed CANCELLING > 30s; forcing CANCELLED.", jobId);
+                await FinalizeAsync(job, task, state!, "CANCELLED",
+                    ReadString(state, "cancelMessage") ?? "Hết thời gian chờ robot dừng (30s).",
+                    jobData, cancellationToken);
+                return;
+            }
             await TryDispatchCancellationAsync(job, task, state!, jobData, cancellationToken);
             return;
         }

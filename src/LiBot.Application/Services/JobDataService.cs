@@ -48,8 +48,8 @@ public sealed class JobDataService(IJobDataRepository repository) : IJobDataServ
     public Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,
         CancellationToken cancellationToken) =>
         repository.RecordWorkflowStepResultAsync(jobId, stepId, status, data, cancellationToken);
-    public Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, CancellationToken cancellationToken) =>
-        repository.MarkWorkflowStepRunningAsync(jobId, stepId, cancellationToken);
+    public Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, string? eventData, CancellationToken cancellationToken) =>
+        repository.MarkWorkflowStepRunningAsync(jobId, stepId, eventData, cancellationToken);
     public Task<Job?> GetActiveJobForRobotAsync(Guid robotId, Guid excludeJobId, CancellationToken cancellationToken) =>
         repository.GetActiveJobForRobotAsync(robotId, excludeJobId, cancellationToken);
     public Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken) =>

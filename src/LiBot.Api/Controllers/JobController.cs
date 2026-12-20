@@ -1070,7 +1070,7 @@ public class JobController(
             if (request.Status.Equals("RUNNING", StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(request.StepId))
             {
-                await jobData.MarkWorkflowStepRunningAsync(id, request.StepId, cancellationToken);
+                await jobData.MarkWorkflowStepRunningAsync(id, request.StepId, JsonSerializer.Serialize(state), cancellationToken);
             }
             await jobData.SaveChangesAsync(cancellationToken);
         }
