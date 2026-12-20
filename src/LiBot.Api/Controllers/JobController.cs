@@ -1155,7 +1155,19 @@ public class JobController(
             await jobData.SaveChangesAsync(cancellationToken);
             existingState = pendingState;
             var failure = await FinalizeInventoryAsync(job, terminalStatus is "SUCCEEDED" or "COMPLETED", cancellationToken);
-            if (failure is not null) return failure;
+            if (failure is not null)
+            {
+                if (terminalStatus is "SUCCEEDED" or "COMPLETED")
+                {
+                    await FinalizeInventoryAsync(job, false, cancellationToken);
+                    terminalStatus = "FAILED";
+                    terminalError ??= "Chưa có đầy đủ kết quả kiểm kê sách cho các kệ đã chọn.";
+                }
+                else
+                {
+                    return failure;
+                }
+            }
         }
         var keepJobRunning = isCharging && terminalStatus is "SUCCEEDED" or "COMPLETED";
         if (keepJobRunning) await jobData.RecordChargingWorkflowCompletedAsync(id, cancellationToken);

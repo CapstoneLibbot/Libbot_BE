@@ -309,8 +309,18 @@ public sealed class JobTimeoutMonitor(
             using var scope = scopeFactory.CreateScope();
             var inventory = scope.ServiceProvider.GetRequiredService<IInventoryWorkflowService>();
             using var context = JsonDocument.Parse(job.ScopeContext);
-            await inventory.FinalizeAsync(job.Id, context.RootElement,
-                status is "COMPLETED" or "SUCCEEDED", cancellationToken);
+            try
+            {
+                await inventory.FinalizeAsync(job.Id, context.RootElement,
+                    status is "COMPLETED" or "SUCCEEDED", cancellationToken);
+            }
+            catch (InvalidOperationException ex)
+            {
+                logger.LogWarning(ex, "Inventory incomplete for job {JobId}; marking job FAILED.", job.Id);
+                status = "FAILED";
+                error = ex.Message;
+                await inventory.FinalizeAsync(job.Id, context.RootElement, false, cancellationToken);
+            }
         }
 
         var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
