@@ -199,7 +199,7 @@ public sealed class LiBotVoiceTools(
                 return VoiceBookGuidanceResult.NotAvailable();
 
             var workflow = await db.Workflows.AsNoTracking()
-                .FirstOrDefaultAsync(w => w.IsActive && w.Code == "SEARCH_AND_GUIDE_TO_BOOK", ct);
+                .FirstOrDefaultAsync(w => w.Status == WorkflowStatus.Active && w.Code == "SEARCH_AND_GUIDE_TO_BOOK", ct);
             if (workflow is null)
                 return VoiceBookGuidanceResult.Unavailable();
 
@@ -267,7 +267,7 @@ public sealed class LiBotVoiceTools(
                 return VoiceLocationGuidanceResult.NotFound();
 
             var workflow = await db.Workflows.AsNoTracking()
-                .FirstOrDefaultAsync(w => w.IsActive && w.Code == "SEARCH_AND_GUIDE_TO_FACILITY", ct);
+                .FirstOrDefaultAsync(w => w.Status == WorkflowStatus.Active && w.Code == "SEARCH_AND_GUIDE_TO_FACILITY", ct);
             if (workflow is null)
                 return VoiceLocationGuidanceResult.Unavailable();
 

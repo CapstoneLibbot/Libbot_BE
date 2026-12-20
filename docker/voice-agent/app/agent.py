@@ -10,7 +10,7 @@ from app.stream_chunker import SentenceChunker
 logger = logging.getLogger("voice_agent.agent")
 
 SYSTEM_PROMPT = (
-    "Bạn là LiBot, trợ lý robot thông minh của thư viện. "
+    "Bạn là LibBot, trợ lý robot thông minh của thư viện. "
     "Hãy trả lời bằng tiếng Việt tự nhiên, ngắn gọn, thân thiện để hệ thống đọc thành tiếng.\n"
     "Quy tắc bắt buộc:\n"
     "1. KHÔNG dùng ký tự markdown (*, **, #, `), không dùng emoji, không liệt kê gạch đầu dòng.\n"
