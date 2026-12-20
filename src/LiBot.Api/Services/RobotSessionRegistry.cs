@@ -107,6 +107,7 @@ public sealed class RobotSessionRegistry(
         var session = _sessions.GetOrAdd(robotId, id => new SessionState(id));
         var now = DateTime.UtcNow;
 
+        var connectionChanged = false;
         await session.PersistLock.WaitAsync(cancellationToken);
         try
         {
@@ -116,6 +117,7 @@ public sealed class RobotSessionRegistry(
 
             if (session.LastPersistedConnectionState != normalized)
             {
+                connectionChanged = true;
                 await PersistStateAsync(robotId, session, promoteActive: false, updateLastSeen: true, now, cancellationToken);
             }
         }
@@ -124,7 +126,8 @@ public sealed class RobotSessionRegistry(
             session.PersistLock.Release();
         }
 
-        await PublishSessionSignalRAsync(robotId, session, cancellationToken);
+        if (connectionChanged)
+            await PublishSessionSignalRAsync(robotId, session, cancellationToken);
     }
 
     public async Task UpdateTelemetryAsync(
@@ -170,7 +173,8 @@ public sealed class RobotSessionRegistry(
             }
         }
 
-        await PublishSessionSignalRAsync(robotId, session, cancellationToken);
+        if (shouldPromote || stateChanged)
+            await PublishSessionSignalRAsync(robotId, session, cancellationToken);
         await PublishTelemetrySignalRAsync(robotId, session, telemetry, cancellationToken);
 
         foreach (var handler in telemetryHandlers)
