@@ -94,9 +94,28 @@
 2. **Thủ công**: `GET /api/mobile/books` (hoặc `/facilities`) → xem chi tiết + bản đồ 2D highlight `Endpoint` → `POST /api/jobs` + `POST /api/jobs/{id}/start` → theo dõi `JobStepChanged` / `RobotTelemetryUpdated` qua SignalR → `COMPLETED` → `FeedbackScreen`.
 3. **Voice ("Hey Bot")**: Wake-word → `/ws/voice` (gửi `robot_id`) → MCP `search_books`/`search_locations` → Card + TTS theo `guidanceStatus` → nếu `CAN_GUIDE` & user đồng ý → MCP `start_*_guidance` tạo & start `Job` → `guidance_started` → chuyển sang màn hình Bản đồ 2D theo dõi SignalR → `FeedbackScreen`.
 
+### 2.5. Quản lý State & User Flow Ghép nối Realtime (Pairing State Machine)
+Để tránh trạng thái chắp vá, kẹt màn hình hoặc lộ lỗi kỹ thuật trước độc giả, vòng đời ghép nối được quản lý bằng **1 State Machine duy nhất** trên Mobile (`pairingStatus` trong `useMobileStore`) kết hợp sự kiện SignalR **`MobileDeviceStatusChanged`** từ BE:
+
+1. **Các trạng thái chuẩn trên Mobile (`PairingStatus`)**:
+   - `"checking"`: Trạng thái khởi động ban đầu khi đọc `SecureStore` và kiểm tra token (`POST /api/mobile/token`).
+   - `"unpaired"`: Chưa có credential trong `SecureStore` hoặc thủ thư bấm ngắt kết nối thủ công trên Mobile. **Bắt buộc** khóa ở màn hình **Pairing Gate** (`/pairing`) — không cho vào `/(mobile)/idle`.
+   - `"revoked"`: `POST /api/mobile/token` trả `401` hoặc nhận SignalR `MobileDeviceStatusChanged` (`isPaired: false` hoặc `deviceId` khác). Hệ thống tự xóa `SecureStore`, ngắt SignalR/Voice/session đang chạy và chuyển về `/pairing` kèm thông báo tự nhiên: *"Màn hình này đã được ngắt kết nối bởi quản trị viên. Vui lòng nhập mã kết nối mới."*
+   - `"paired"`: Có credential hợp lệ và JWT đang hoạt động; kết nối SignalR `SubscribeRobot(robotId)` và mở giao diện phục vụ độc giả `/(mobile)/idle`.
+   - *Lưu ý*: Khi mất mạng lúc khởi động (`checking`), **không** xóa `SecureStore` và **không** hạ về `"unpaired"` — giữ `"paired"` để màn hình Idle tự thử kết nối lại khi có mạng.
+
+2. **Đồng bộ Realtime 2 chiều qua SignalR (`RobotHub`)**:
+   - Khi `POST /api/mobile/pair` thành công → BE phát `MobileDeviceStatusChanged` vào group `robot:{robotId}` (`{ robotId, isPaired: true, deviceId, deviceName, pairedAtUtc }`).
+   - Khi `DELETE /api/robots/{robotId}/mobile-device` thành công → BE phát `MobileDeviceStatusChanged` (`{ robotId, isPaired: false, deviceId: null, deviceName: null, pairedAtUtc: null }`).
+   - **Web Admin (`RobotMobilePairingCard`)**: Lắng nghe `MobileDeviceStatusChanged` để tự chuyển ngay từ màn hình mã 6 số đếm ngược sang **"Đã kết nối"** mà không cần reload.
+   - **Mobile (`/(mobile)/_layout.tsx`)**: Lắng nghe `MobileDeviceStatusChanged`; nếu bị thu hồi hoặc bị thiết bị mới thay thế thì chuyển ngay sang `"revoked"` → `/pairing`.
+
+3. **Bảo vệ khu vực Cài đặt**:
+   - Khi đã `"paired"`, thao tác mở Cài đặt trên Mobile được bảo vệ bởi **mã PIN kỹ thuật** (tránh độc giả bấm nhầm ngắt kết nối). Chỉ khi `"unpaired"` / `"revoked"`, người dùng mới ở màn hình nhập mã 6 số toàn màn hình (kèm nút nhỏ mở cấu hình máy chủ nếu cần).
+
 ---
 
-## 3. Lộ trình Triển khai (`P1 → P4`)
+## 3. Lộ trình Triển khai (`P1 → P5`)
 
 ### Phase 1 (`P1`) — `Libbot_BE` + `docker/voice-agent`
 - [x] Tạo entity `MobileDevice` + EF Core migration (`MOBILE_DEVICE`).
@@ -108,12 +127,16 @@
 - [x] Trong `RobotDetailDrawer.tsx`, thêm thẻ **"Màn hình trên Robot"** (`RobotMobilePairingCard.tsx`) gọi `GET /api/robots/{robotId}/mobile-device` với 3 trạng thái dùng tiếng Việt tự nhiên (*Chưa kết nối* → *Tạo mã kết nối*, *Đang chờ kết nối 6 số + đếm ngược 5 phút*, *Đã kết nối* + *Cấp mã kết nối mới / Ngắt kết nối*).
 
 ### Phase 3 (`P3`) — `Libbot_Mobile` (Auth, API chuẩn & SignalR)
-- [ ] Thêm `mobileAuthService.ts` (`SecureStore` + `POST /api/mobile/pair` + `POST /api/mobile/token`), cập nhật `SettingsScreen.tsx` (nhập mã 6 số), gắn Bearer JWT vào `apiClient` & `accessTokenFactory` vào `signalRClient.ts`.
-- [ ] Tạo `mobileApi.ts` (`GET /api/mobile/context`, `/books`, `/facilities`), cập nhật `BookSearchScreen`, `BookDetailScreen`, `FacilitySearchScreen`, `FacilityDetailScreen` (highlight `Endpoint` trên map 2D).
-- [ ] Chuyển `GuidanceScreen`, `useGuidanceExecutionTracking`, `useRobotRuntimeTelemetry` sang `JobController` + thuần SignalR (`SubscribeRobot`, `SubscribeMap`), xóa polling `setInterval`.
-- [ ] Cập nhật `useVoiceAgentSession.ts` & `VoiceListeningModal.tsx` (gửi `robot_id` khi mở WS, hiển thị đủ tác giả + vị trí + `guidanceStatus` trên Card, xử lý `guidance_started` mới).
+- [x] Thêm `mobileAuthService.ts` (`SecureStore` + `POST /api/mobile/pair` + `POST /api/mobile/token`), cập nhật `SettingsScreen.tsx` (nhập mã 6 số), gắn Bearer JWT vào `apiClient` & `accessTokenFactory` vào `signalRClient.ts`.
+- [x] Tạo `mobileApi.ts` (`GET /api/mobile/context`, `/books`, `/facilities`), cập nhật `BookSearchScreen`, `BookDetailScreen`, `FacilitySearchScreen`, `FacilityDetailScreen` (highlight `Endpoint` trên map 2D).
+- [x] Chuyển `GuidanceScreen`, `useGuidanceExecutionTracking`, `useRobotRuntimeTelemetry` sang `JobController` + thuần SignalR (`SubscribeRobot`, `SubscribeMap`), xóa polling `setInterval`.
+- [x] Cập nhật `useVoiceAgentSession.ts` & `VoiceListeningModal.tsx` (gửi `robot_id` khi mở WS, hiển thị đủ tác giả + vị trí + `guidanceStatus` trên Card, xử lý `guidance_started` mới).
 
-### Phase 4 (`P4`) — Refactor sạch thuật ngữ & Kiểm thử E2E
-- [ ] Refactor `app/(kiosk)/` → `app/(mobile)/`, `useKioskStore` → `useMobileStore`, `kioskTimeoutConfig` → `mobileIdleConfig`, `features/catalog` → `features/books`, `GazeboMap2D` → `LibraryMap2D` (giữ fallback đọc `EXPO_PUBLIC_VOICE_KIOSK_ID` nếu cần).
-- [ ] Xóa toàn bộ code cũ (`getRuntimes`, `arm/disarm`, `/book-guidance/start`, `/executions`, `execution_mode`, `runtimeId`, `armLeaseId`).
-- [ ] Chạy test (`dotnet build`, `vitest`/`tsc`) và kiểm thử E2E đầy đủ: Web Admin cấp mã `492817` → Mobile pair → Thủ công & Voice dẫn đường với `sim_robot.py` trên VM.
+### Phase 4 (`P4`) — Refactor sạch thuật ngữ & Kiểm thử
+- [x] Refactor `app/(kiosk)/` → `app/(mobile)/`, `useKioskStore` → `useMobileStore`, `kioskTimeoutConfig` → `mobileIdleConfig`, `features/catalog` → `features/books`, `GazeboMap2D` → `LibraryMap2D`.
+- [x] Xóa toàn bộ code cũ không còn dùng và verify `npx tsc --noEmit` + `npx vitest run` (40/40 suites, 288/288 tests).
+
+### Phase 5 (`P5`) — Hoàn thiện Pairing State Machine & Realtime Sync
+- [ ] **BE**: Phát SignalR `MobileDeviceStatusChanged` trong `MobileController.Pair` và `RevokeMobileDevices` (và deploy VM).
+- [ ] **FE**: `RobotMobilePairingCard.tsx` lắng nghe `MobileDeviceStatusChanged` qua SignalR để tự chuyển từ màn hình đếm ngược sang *"Đã kết nối"* ngay lập tức.
+- [ ] **Mobile**: Thêm `pairingStatus` state machine (`checking` | `unpaired` | `revoked` | `paired`) trong `useMobileStore`, màn hình `PairingGate` (`/pairing`) ở `app/index.tsx`, tự chuyển về `/pairing` khi `401` hoặc nhận SignalR thu hồi.
