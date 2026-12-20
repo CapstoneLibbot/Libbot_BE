@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import math
 import os
@@ -9,7 +11,8 @@ import urllib.error
 import uuid
 import paho.mqtt.client as mqtt
 
-DEVICE_JSON_PATH = sys.argv[1] if len(sys.argv) > 1 else "/Users/mac/Downloads/device-libbot-m1-p.json"
+DEFAULT_DEVICE_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "device-libbot-m1-p.json")
+DEVICE_JSON_PATH = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_DEVICE_JSON
 
 with open(DEVICE_JSON_PATH, "r", encoding="utf-8") as f:
     device = json.load(f)
