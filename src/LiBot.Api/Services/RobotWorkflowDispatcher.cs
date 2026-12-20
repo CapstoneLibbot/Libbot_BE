@@ -77,10 +77,36 @@ public sealed class RobotWorkflowDispatcher(
         }
     }
 
-    private static bool RequiresRobotUi(IReadOnlyList<JsonElement> steps) =>
-        steps.Any(step =>
-            step.TryGetProperty("type", out var typeProp) &&
-            string.Equals(typeProp.GetString(), "WAIT_FOR_USER", StringComparison.OrdinalIgnoreCase));
+    private static bool RequiresRobotUi(IReadOnlyList<JsonElement> steps)
+    {
+        foreach (var step in steps)
+        {
+            var stepType = step.ValueKind == JsonValueKind.Object
+                && step.TryGetProperty("type", out var t)
+                && t.ValueKind == JsonValueKind.String
+                    ? t.GetString()?.Trim().ToUpperInvariant()
+                    : null;
+            var parameters = step.ValueKind == JsonValueKind.Object
+                && step.TryGetProperty("params", out var nested)
+                && nested.ValueKind == JsonValueKind.Object
+                    ? nested
+                    : step;
+
+            if (stepType == "DISPLAY") return true;
+            if (stepType != "WAIT") continue;
+            var waitFor = parameters.ValueKind == JsonValueKind.Object
+                && parameters.TryGetProperty("wait_for", out var wf)
+                && wf.ValueKind == JsonValueKind.String
+                    ? wf.GetString()
+                    : null;
+            if (!string.Equals(waitFor, "USER_TOUCH", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!parameters.TryGetProperty("show_ui", out var showUi)
+                || showUi.ValueKind != JsonValueKind.False)
+                return true;
+        }
+        return false;
+    }
 
     private static bool HasStatus(JsonElement payload, string expected) =>
         payload.ValueKind == JsonValueKind.Object &&

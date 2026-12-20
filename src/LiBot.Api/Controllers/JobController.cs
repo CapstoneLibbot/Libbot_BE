@@ -1413,30 +1413,6 @@ public class JobController(
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out var value)
         && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static bool RequiresRobotUi(IReadOnlyList<JsonElement> steps)
-    {
-        foreach (var step in steps)
-        {
-            var stepType = ReadString(step, "type")?.Trim().ToUpperInvariant();
-            var parameters = step.ValueKind == JsonValueKind.Object
-                && step.TryGetProperty("params", out var nestedParameters)
-                && nestedParameters.ValueKind == JsonValueKind.Object
-                    ? nestedParameters
-                    : step;
-
-            if (stepType == "DISPLAY") return true;
-            if (stepType != "WAIT"
-                || !string.Equals(ReadString(parameters, "wait_for"), "USER_TOUCH", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (!parameters.TryGetProperty("show_ui", out var showUi)
-                || showUi.ValueKind != JsonValueKind.False)
-                return true;
-        }
-
-        return false;
-    }
-
     private static int ReadInt(JsonElement element, string propertyName) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out var value)
         && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : 0;
@@ -1518,10 +1494,6 @@ public class JobController(
         && payload.TryGetProperty("status", out var status)
         && status.ValueKind == JsonValueKind.String
         && string.Equals(status.GetString(), expected, StringComparison.OrdinalIgnoreCase);
-
-    private static string? ReadMessage(JsonElement payload) =>
-        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("message", out var message)
-            && message.ValueKind == JsonValueKind.String ? message.GetString() : null;
 
     private static int ParsePriority(string? priority) => priority?.ToUpperInvariant() switch
     {
