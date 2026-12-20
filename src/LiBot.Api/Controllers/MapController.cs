@@ -200,7 +200,7 @@ public sealed class MapController(
     }
 
     [HttpGet("{id:guid}/preview")]
-    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> GetPreview(Guid id, CancellationToken cancellationToken)
     {
         var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);
