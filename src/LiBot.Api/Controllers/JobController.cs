@@ -1185,8 +1185,7 @@ public class JobController(
                 {
                     await FinalizeInventoryAsync(job, false, cancellationToken);
                     terminalStatus = "FAILED";
-                    terminalError = (failure as ObjectResult)?.Value?.GetType().GetProperty("message")?.GetValue((failure as ObjectResult)?.Value)?.ToString()
-                        ?? "Chưa có đầy đủ kết quả kiểm kê sách cho các kệ đã chọn.";
+                    terminalError = "Chưa có đầy đủ kết quả kiểm kê sách cho các kệ đã chọn.";
                     var verifyStep = workflowDocument.Tasks
                         .SelectMany(t => t.Steps)
                         .LastOrDefault(s => !string.Equals(s.Type, "END", StringComparison.OrdinalIgnoreCase));
@@ -1195,7 +1194,7 @@ public class JobController(
                         await jobData.RecordWorkflowStepResultAsync(
                             id,
                             verifyStep.Sequence.ToString(),
-                            "FAILED",
+                            "STEP_FAILED",
                             JsonSerializer.Serialize(new { error = terminalError }),
                             cancellationToken);
                     }
