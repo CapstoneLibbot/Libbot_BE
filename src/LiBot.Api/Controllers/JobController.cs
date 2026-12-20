@@ -298,6 +298,7 @@ public class JobController(
         }
         catch (Exception exception) when (exception is InvalidWorkflowDefinitionException or InvalidOperationException or ArgumentException or JsonException)
         {
+            logger.LogWarning(exception, "Job creation failed for workflow {WorkflowId}.", workflowId);
             return BadRequest(new { message = exception.Message });
         }
     }
@@ -412,17 +413,18 @@ public class JobController(
             var copyEndpoint = (await books.GetCopyStartTargetAsync(bookId.Value, copyId.Value, cancellationToken))?.Endpoint;
             return copyEndpoint is null ? null : (copyEndpoint.X, copyEndpoint.Y, copyEndpoint.Theta);
         }
-        var book = await books.GetBookAsync(bookId.Value, cancellationToken);
         var endpointId = ReadId(context, "endpoint_id", "endpointId");
         var mapId = ReadMapId(context);
-        var selected = endpointId.HasValue
-            ? book?.BookItems.FirstOrDefault(item => item.Location?.Endpoint?.EndpointId == endpointId.Value)
-            : book?.BookItems.FirstOrDefault(item =>
-                string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase)
-                && item.Location?.Endpoint is not null
-                && (!mapId.HasValue || item.Location.Endpoint.MapId == mapId.Value));
-        var selectedEndpoint = selected?.Location?.Endpoint;
-        return selectedEndpoint is null ? null : (selectedEndpoint.X, selectedEndpoint.Y, selectedEndpoint.Theta);
+        if (endpointId.HasValue)
+        {
+            var book = await books.GetBookAsync(bookId.Value, cancellationToken);
+            var selected = book?.BookItems.FirstOrDefault(item => item.Location?.Endpoint?.EndpointId == endpointId.Value);
+            var selectedEndpoint = selected?.Location?.Endpoint;
+            return selectedEndpoint is null ? null : (selectedEndpoint.X, selectedEndpoint.Y, selectedEndpoint.Theta);
+        }
+
+        var targetEndpoint = await books.GetBookTargetEndpointAsync(bookId.Value, mapId, cancellationToken);
+        return targetEndpoint is null ? null : (targetEndpoint.X, targetEndpoint.Y, targetEndpoint.Theta);
     }
 
     private static Guid? ReadMapId(JsonElement? initialContext)

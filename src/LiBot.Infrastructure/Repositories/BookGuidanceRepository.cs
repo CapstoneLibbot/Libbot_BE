@@ -212,7 +212,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
             .Select(copy => new { copy.Id, copy.Barcode, copy.Status })
             .ToListAsync(cancellationToken);
 
-        var locationsByCopyId = await (
+        var locationRows = await (
             from copy in db.BookItems.AsNoTracking()
             join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
@@ -233,7 +233,15 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
                     endpoint == null ? null : new NavigationEndpoint(
                         endpoint.Id, endpoint.MapId, endpoint.Name, endpoint.PositionX, endpoint.PositionY, endpoint.Theta))
             })
-            .ToDictionaryAsync(item => item.Id, item => item.Location, cancellationToken);
+            .ToListAsync(cancellationToken);
+
+        var locationsByCopyId = locationRows
+            .GroupBy(item => item.Id)
+            .ToDictionary(
+                group => group.Key,
+                group => group.Select(item => item.Location)
+                    .OrderByDescending(loc => loc.Endpoint != null)
+                    .First());
 
         var bookItems = copies
             .Select(copy => new BookGuidanceBookItem(
@@ -246,6 +254,31 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
         {
             BookItems = bookItems
         };
+    }
+
+    public async Task<NavigationEndpoint?> GetBookTargetEndpointAsync(
+        Guid bookId,
+        Guid? mapId,
+        CancellationToken cancellationToken)
+    {
+        var query =
+            from copy in db.BookItems.AsNoTracking()
+            where copy.BookId == bookId && copy.Status == BookItemStatus.Available
+            join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
+            join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
+            join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
+            join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
+            where endpoint.IsActive && (!mapId.HasValue || endpoint.MapId == mapId.Value)
+            orderby copy.Barcode
+            select new NavigationEndpoint(
+                endpoint.Id,
+                endpoint.MapId,
+                endpoint.Name,
+                endpoint.PositionX,
+                endpoint.PositionY,
+                endpoint.Theta);
+
+        return await query.FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
