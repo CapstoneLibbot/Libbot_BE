@@ -100,13 +100,6 @@ public sealed class JobTimeoutMonitor(
         var task = await jobData.GetTaskAsync(jobId, tracking: true, cancellationToken);
         if (task is null) return;
 
-        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
-        if (string.Equals(workflow?.Code, SystemWorkflowCodes.RobotReturnAndCharging, StringComparison.OrdinalIgnoreCase))
-        {
-            var steps = await jobData.GetJobStepsWithEventsAsync(jobId, cancellationToken);
-            if (steps.Any(step => step.Events.Any(item => item.EventType == "CHARGING_WORKFLOW_COMPLETED"))) return;
-        }
-
         var state = ParseState(task.ExecutionState);
         var executionStatus = ReadString(state, "status");
         if (string.Equals(executionStatus, "REPORT_PENDING", StringComparison.OrdinalIgnoreCase))
@@ -323,14 +316,10 @@ public sealed class JobTimeoutMonitor(
             }
         }
 
-        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
-        var keepChargingRunning = status == "COMPLETED"
-            && string.Equals(workflow?.Code, SystemWorkflowCodes.RobotReturnAndCharging, StringComparison.OrdinalIgnoreCase);
-        if (keepChargingRunning) await jobData.RecordChargingWorkflowCompletedAsync(job.Id, cancellationToken);
         if (job.Status is not ("Completed" or "Failed" or "Cancelled")) switch (status)
         {
             case "CANCELLED": job.Cancel(); break;
-            case "COMPLETED": if (!keepChargingRunning) job.Complete(); break;
+            case "COMPLETED": job.Complete(); break;
             default: job.Fail(); status = "FAILED"; break;
         }
         else if (!string.Equals(job.Status, status == "COMPLETED" ? "Completed" : status, StringComparison.OrdinalIgnoreCase))
@@ -352,7 +341,7 @@ public sealed class JobTimeoutMonitor(
             _ => "Failed",
         };
         await jobData.SetJobTaskStatusesAsync(job.Id, taskStatus, cancellationToken);
-        if (status == "COMPLETED" && !keepChargingRunning)
+        if (status == "COMPLETED")
             pendingJobs?.RequestDispatch(job.RobotId, "real", string.Empty);
 
         logger.LogInformation("Finalized job {JobId} as {Status} after execution recovery.", job.Id, status);

@@ -981,15 +981,11 @@ public class JobController(
                 : request.Error;
 
             var charging = await IsChargingWorkflowAsync(job, cancellationToken);
-            if (charging && await HasCompletedChargingWorkflowAsync(id, cancellationToken))
-                return Accepted(existingExecutionState ?? new JsonObject { ["jobId"] = id.ToString(), ["status"] = "COMPLETED" });
-            var keepRunning = charging && terminalStatus == "COMPLETED";
-            if (keepRunning) await jobData.RecordChargingWorkflowCompletedAsync(id, cancellationToken);
 
             if (job.Status is not ("Completed" or "Failed" or "Cancelled"))
             {
                 if (terminalStatus == "CANCELLED") job.Cancel();
-                else if (terminalStatus == "COMPLETED") { if (!keepRunning) job.Complete(); }
+                else if (terminalStatus == "COMPLETED") job.Complete();
                 else job.Fail();
             }
             try { task.Complete(); } catch (InvalidOperationException) { }
@@ -1027,8 +1023,8 @@ public class JobController(
                 _ => "Failed",
             };
             await jobData.SetJobTaskStatusesAsync(id, taskStatus, cancellationToken);
-            if (terminalStatus == "COMPLETED" && !keepRunning) QueueNextJob(job, ResolveExecutionRuntimeId(job));
-            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepRunning ? "RUNNING" : terminalStatus }, cancellationToken);
+            if (terminalStatus == "COMPLETED") QueueNextJob(job, ResolveExecutionRuntimeId(job));
+            await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
             await hub.Clients.All.SendAsync("JobStepChanged", terminalState, cancellationToken);
             return Accepted(terminalState);
         }
@@ -1121,10 +1117,6 @@ public class JobController(
             });
         }
 
-        var isCharging = await IsChargingWorkflowAsync(job, cancellationToken);
-        if (isCharging && await HasCompletedChargingWorkflowAsync(id, cancellationToken))
-            return Accepted(ParseExecutionState(task.ExecutionState) ?? new JsonObject { ["jobId"] = id.ToString(), ["status"] = "SUCCEEDED" });
-
         var existingState = ParseExecutionState(task.ExecutionState);
         var cancelForTimeout = string.Equals(ReadStateString(existingState, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase)
             && string.Equals(ReadStateString(existingState, "cancelReason"), "timeout", StringComparison.OrdinalIgnoreCase);
@@ -1169,10 +1161,8 @@ public class JobController(
                 }
             }
         }
-        var keepJobRunning = isCharging && terminalStatus is "SUCCEEDED" or "COMPLETED";
-        if (keepJobRunning) await jobData.RecordChargingWorkflowCompletedAsync(id, cancellationToken);
         if (terminalStatus == "CANCELLED") job.Cancel();
-        else if (terminalStatus is "SUCCEEDED" or "COMPLETED") { if (!keepJobRunning) job.Complete(); }
+        else if (terminalStatus is "SUCCEEDED" or "COMPLETED") job.Complete();
         else job.Fail();
         try { task.Complete(); } catch (InvalidOperationException) { }
         var state = existingState ?? new JsonObject();
@@ -1192,9 +1182,9 @@ public class JobController(
             _ => "Failed"
         };
         await jobData.SetJobTaskStatusesAsync(id, finalTaskStatus, cancellationToken);
-        if (terminalStatus is "SUCCEEDED" or "COMPLETED" && !keepJobRunning)
+        if (terminalStatus is "SUCCEEDED" or "COMPLETED")
             QueueNextJob(job, ResolveExecutionRuntimeId(job));
-        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = keepJobRunning ? "RUNNING" : terminalStatus }, cancellationToken);
+        await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);
     }

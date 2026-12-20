@@ -25,8 +25,8 @@ namespace LiBot.Tests.ZonePolicy;
 public class ChargingCompletionTests
 {
     [Theory]
-    [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "SUCCEEDED", "Running", false)]
-    [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "SUCCEEDED", "Running", true)]
+    [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "SUCCEEDED", "Completed", false)]
+    [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "SUCCEEDED", "Completed", true)]
     [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "FAILED", "Failed", false)]
     [InlineData(SystemWorkflowCodes.RobotReturnAndCharging, "CANCELLED", "Cancelled", true)]
     [InlineData(SystemWorkflowCodes.LibraryPatrol, "SUCCEEDED", "Completed", false)]
@@ -66,34 +66,14 @@ public class ChargingCompletionTests
         Assert.IsType<AcceptedResult>(completion);
         Assert.Equal(expected, job.Status);
         queue.Verify(item => item.RequestDispatch(job.RobotId, "real", It.IsAny<string>()),
-            workflowCode == SystemWorkflowCodes.LibraryPatrol && result == "SUCCEEDED" ? Times.Once : Times.Never);
+            result == "SUCCEEDED" ? Times.Once : Times.Never);
         Assert.Single(await db.JobEvents.ToListAsync(), item => item.EventType == "END");
 
         if (workflowCode == SystemWorkflowCodes.RobotReturnAndCharging && result == "SUCCEEDED")
         {
-            Assert.Null(job.CompletedAtUtc);
+            Assert.NotNull(job.CompletedAtUtc);
             await controller.CompleteExecution(job.Id, new JobExecutionCompletionRequest("SUCCEEDED"), default);
-            Assert.Single(await db.JobEvents.ToListAsync(), item => item.EventType == "CHARGING_WORKFLOW_COMPLETED");
-            Assert.Equal("Running", job.Status);
-
-            // Recreate volatile execution state as after a backend restart, with a stale start time.
-            var restartedTask = new JobTask(job.Id, workflow.Id, 1, "charging");
-            restartedTask.Start(DateTime.UtcNow.AddHours(-2));
-            await data.AddJobTaskAsync(restartedTask, default);
-            var monitor = new JobTimeoutMonitor(Mock.Of<IServiceScopeFactory>(), Mock.Of<IRobotRuntimeService>(),
-                Mock.Of<IRobotCommandClient>(), Mock.Of<ILogger<JobTimeoutMonitor>>());
-            var process = typeof(JobTimeoutMonitor).GetMethod("ProcessJobAsync",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            await (Task)process.Invoke(monitor, [job.Id, data, CancellationToken.None])!;
-            Assert.Equal("Running", job.Status);
-            Assert.Null(restartedTask.ExecutionState);
-
-            var completionAfterConfirmation = await controller.Complete(job.Id, default);
-            Assert.IsType<NoContentResult>(completionAfterConfirmation);
             Assert.Equal("Completed", job.Status);
-            queue.Verify(item => item.RequestDispatch(job.RobotId, "real", It.IsAny<string>()), Times.Once);
-            await controller.Complete(job.Id, default);
-            queue.Verify(item => item.RequestDispatch(job.RobotId, "real", It.IsAny<string>()), Times.Once);
         }
     }
 }
