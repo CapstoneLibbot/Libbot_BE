@@ -11,7 +11,7 @@ namespace LiBot.Api.Controllers;
 
 /// <summary>Quản lý bản đồ thư viện, file SLAM (.pgm/.yaml/preview), readiness và shelf anchors.</summary>
 [ApiController]
-[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+[Authorize]
 [Route("api/maps")]
 [WrapBaseResponse]
 public sealed class MapController(
@@ -196,7 +196,7 @@ public sealed class MapController(
     }
 
     [HttpGet("{id:guid}/preview")]
-    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+    [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<IActionResult> GetPreview(Guid id, CancellationToken cancellationToken)
     {
         var map = await mapRepository.GetByIdAsync(id, tracking: false, cancellationToken);

@@ -20,7 +20,7 @@ namespace LiBot.Api.Controllers;
 /// <summary>Tạo và quản lý job; khởi chạy workflow robot và cung cấp trạng thái thực thi.</summary>
 /// <remarks>Job trên runtime SIM giữ trạng thái thực thi tạm thời; job trên runtime REAL được lưu bền vững.</remarks>
 [ApiController]
-[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
+[Authorize]
 [Route("api/jobs")]
 [WrapBaseResponse]
 public class JobController(
@@ -46,6 +46,7 @@ public class JobController(
 
     /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<ActionResult<JobListResponse>> GetAll(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
@@ -75,6 +76,7 @@ public class JobController(
 
     /// <summary>Lấy thông tin một job theo ID.</summary>
     [HttpGet("{id:guid}")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<ActionResult<JobResponse>> GetById(Guid id, CancellationToken cancellationToken)
     {
         var job = await jobData.GetJobAsync(id, tracking: false, cancellationToken);
@@ -87,6 +89,7 @@ public class JobController(
 
     /// <summary>Lấy các step của job cùng những event gắn với từng step.</summary>
     [HttpGet("{id:guid}/steps")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<ActionResult<JobStepsResponse>> GetJobSteps(Guid id, CancellationToken cancellationToken)
     {
         if (!await jobData.JobExistsAsync(id, cancellationToken)) return NotFound();
@@ -946,6 +949,7 @@ public class JobController(
 
     /// <summary>Lấy trạng thái lần chạy hiện tại, ví dụ QUEUED, RUNNING, WAITING hoặc SUCCEEDED.</summary>
     [HttpGet("{id:guid}/execution")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetExecution(Guid id, CancellationToken cancellationToken)
     {
         var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
@@ -971,6 +975,7 @@ public class JobController(
 
     /// <summary>Lấy lịch sử cập nhật step của lần chạy job.</summary>
     [HttpGet("{id:guid}/execution/events")]
+    [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetExecutionEvents(Guid id, CancellationToken cancellationToken)
     {
         var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
