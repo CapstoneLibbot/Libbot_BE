@@ -56,12 +56,14 @@ async def voice_websocket(websocket: WebSocket) -> None:
     await websocket.accept()
     session_id = uuid.uuid4().hex[:12]
     device_id = websocket.headers.get("device-id", "unknown")
-    logger.info("WebSocket connected session=%s device=%s", session_id, device_id)
+    initial_robot_id = websocket.query_params.get("robot_id") or websocket.headers.get("robot-id")
+    logger.info("WebSocket connected session=%s device=%s robot=%s", session_id, device_id, initial_robot_id)
 
     agent = VoiceSessionAgent(
         settings=app.state.settings,
         mcp_client=app.state.mcp_client,
         llm_client=app.state.llm_client,
+        robot_id=initial_robot_id,
     )
     send_lock = asyncio.Lock()
     active_task: asyncio.Task | None = None
@@ -104,6 +106,9 @@ async def voice_websocket(websocket: WebSocket) -> None:
 
             msg_type = message.get("type")
             if msg_type == "hello":
+                hello_robot_id = message.get("robot_id")
+                if isinstance(hello_robot_id, str) and hello_robot_id.strip():
+                    agent.set_robot_id(hello_robot_id.strip())
                 await send_json_safe(hello_ack(session_id))
                 asyncio.create_task(app.state.mcp_client.warmup())
             elif msg_type == "listen" and message.get("state") == "detect":

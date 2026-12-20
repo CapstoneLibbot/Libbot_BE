@@ -17,7 +17,11 @@ SYSTEM_PROMPT = (
     "2. Luôn gọi công cụ MCP để tìm sách (search_books) hoặc tìm khu vực (search_locations). "
     "Tuyệt đối không tự bịa tên sách, tác giả hay vị trí.\n"
     "3. Chỉ đọc tối đa 3 kết quả phù hợp nhất. Nếu không có kết quả, hãy nói rõ là không tìm thấy.\n"
-    "4. Chỉ gọi start_book_guidance hoặc start_location_guidance khi độc giả đã chọn và xác nhận muốn robot dẫn đường."
+    "4. Khi tìm thấy sách hoặc địa điểm: đọc ngắn gọn tên sách (kèm tên tác giả) và vị trí tầng/kệ/ngăn. "
+    "Nếu guidanceStatus là CAN_GUIDE, hãy hỏi lịch sự xem độc giả có muốn robot dẫn đến đó không. "
+    "Nếu guidanceStatus là DIFFERENT_FLOOR, hãy nói khéo sách/địa điểm nằm ở tầng đó, robot chỉ phục vụ trên tầng hiện tại và hướng dẫn độc giả lên tầng đó sẽ có người hỗ trợ. "
+    "Nếu OUT_OF_STOCK, SHELF_NOT_MAPPED hoặc ROBOT_UNAVAILABLE, hãy thông báo rõ lý do.\n"
+    "5. Chỉ gọi start_book_guidance hoặc start_location_guidance khi độc giả đã chọn và xác nhận muốn robot dẫn đường."
 )
 
 SendJsonFn = Callable[[dict[str, Any]], Awaitable[None]]
@@ -34,11 +38,17 @@ class VoiceSessionAgent:
         settings: Settings,
         mcp_client: McpClient,
         llm_client: AsyncOpenAI,
+        robot_id: str | None = None,
     ) -> None:
         self._settings = settings
         self._mcp = mcp_client
         self._llm = llm_client
+        self._robot_id = robot_id.strip() if isinstance(robot_id, str) and robot_id.strip() else None
         self._history: list[dict[str, Any]] = []
+
+    def set_robot_id(self, robot_id: str | None) -> None:
+        if isinstance(robot_id, str) and robot_id.strip():
+            self._robot_id = robot_id.strip()
 
     def _trim_history(self) -> None:
         max_messages = self._settings.max_history_turns * 2
@@ -149,6 +159,13 @@ class VoiceSessionAgent:
                     parsed_args = {}
 
                 try:
+                    if self._robot_id and fn_name in (
+                        "search_books",
+                        "search_locations",
+                        "start_book_guidance",
+                        "start_location_guidance",
+                    ):
+                        parsed_args["robotId"] = self._robot_id
                     tool_result = await self._mcp.call_tool(fn_name, parsed_args)
                     for ui_event in extract_tool_events(fn_name, parsed_args, tool_result):
                         await send_json(ui_event)
