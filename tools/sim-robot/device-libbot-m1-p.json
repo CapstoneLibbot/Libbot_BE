@@ -1,0 +1,9 @@
+{
+  "robot_id": "b2413e9b-e42b-4033-9b65-d885beb6aa71",
+  "serial_number": "LIBBOT-M1-P",
+  "mqtt_secret": "AsZV7FiWCPMyVzeWdPilwJH4-ubbsa0cTnAlkiU1zv4",
+  "broker_host": "103.72.96.219",
+  "broker_port": 1883,
+  "broker_use_tls": false,
+  "api_base_url": "http://103.72.96.219:5205"
+}
