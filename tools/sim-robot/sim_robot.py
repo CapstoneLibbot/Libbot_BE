@@ -344,7 +344,10 @@ def on_message(client, userdata, msg):
         print(f"[sim_robot] Command parse error: {ex}", flush=True)
 
 
-client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=ROBOT_ID)
+if hasattr(mqtt, "CallbackAPIVersion"):
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=ROBOT_ID)
+else:
+    client = mqtt.Client(client_id=ROBOT_ID)
 client.username_pw_set(ROBOT_ID, SECRET)
 client.will_set(TOPIC_STATUS, json.dumps({"robot_id": ROBOT_ID, "payload": {"status": "offline"}}), qos=1)
 client.on_connect = on_connect
