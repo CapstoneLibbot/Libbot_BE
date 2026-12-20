@@ -305,9 +305,27 @@ public sealed class MapController(
         if (!await maps.ExistsAsync(id, cancellationToken))
             return NotFound(new { message = "Map was not found." });
 
-        var anchors = await db.ShelfAnchors.AsNoTracking()
-            .Where(a => a.MapId == id)
-            .ToListAsync(cancellationToken);
+        var anchors = await (
+            from a in db.ShelfAnchors.AsNoTracking()
+            join s in db.Shelves.AsNoTracking() on a.ShelfId equals s.Id
+            join aisle in db.Aisles.AsNoTracking() on s.AisleId equals aisle.Id
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            join ee in db.Endpoints.AsNoTracking() on a.EndEndpointId equals ee.Id
+            where a.MapId == id
+            orderby aisle.Name, s.Name
+            select new
+            {
+                a.Id,
+                a.ShelfId,
+                a.MapId,
+                a.StartEndpointId,
+                a.EndEndpointId,
+                ShelfName = s.Name,
+                AisleName = aisle.Name,
+                StartEndpointName = se.Name,
+                EndEndpointName = ee.Name
+            }
+        ).ToListAsync(cancellationToken);
         return Ok(anchors);
     }
 
