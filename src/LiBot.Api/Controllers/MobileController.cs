@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -234,8 +235,8 @@ public sealed class MobileController(
     [Authorize(Policy = AuthPolicies.Mobile)]
     public async Task<IActionResult> GetContext(CancellationToken cancellationToken)
     {
-        if (!TryGetMobileRobotId(out var robotId))
-            return Forbid();
+        var (ok, robotId, errorResult) = await ValidateActiveMobileSessionAsync(cancellationToken);
+        if (!ok) return errorResult!;
 
         var robot = await db.Robots.AsNoTracking()
             .Where(r => r.Id == robotId)
@@ -342,13 +343,14 @@ public sealed class MobileController(
     public async Task<IActionResult> GetBooks(
         [FromQuery] string? search = null,
         [FromQuery] Guid? categoryId = null,
+        [FromQuery] string? categoryName = null,
         [FromQuery] bool onlyGuideReady = false,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
     {
-        if (!TryGetMobileRobotId(out var robotId))
-            return Forbid();
+        var (ok, robotId, errorResult) = await ValidateActiveMobileSessionAsync(cancellationToken);
+        if (!ok) return errorResult!;
         if (page < 1) return BadRequest(new { message = "page must be at least 1." });
         if (pageSize is < 1 or > 50) return BadRequest(new { message = "pageSize must be between 1 and 50." });
 
@@ -359,16 +361,14 @@ public sealed class MobileController(
             from cat in cats.DefaultIfEmpty()
             select new { Book = book, CategoryName = cat != null ? cat.Name : null };
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            booksQuery = booksQuery.Where(x =>
-                EF.Functions.Like(x.Book.Title, $"%{term}%") ||
-                EF.Functions.Like(x.Book.Author, $"%{term}%"));
-        }
-
         if (categoryId.HasValue && categoryId.Value != Guid.Empty)
             booksQuery = booksQuery.Where(x => x.Book.CategoryId == categoryId.Value);
+
+        if (!string.IsNullOrWhiteSpace(categoryName) && !string.Equals(categoryName.Trim(), "All", StringComparison.OrdinalIgnoreCase))
+        {
+            var catTerm = categoryName.Trim();
+            booksQuery = booksQuery.Where(x => x.CategoryName != null && x.CategoryName == catTerm);
+        }
 
         if (onlyGuideReady)
         {
@@ -386,20 +386,35 @@ public sealed class MobileController(
                  select copy.Id).Any());
         }
 
-        var totalCount = await booksQuery.CountAsync(cancellationToken);
-        var paged = await booksQuery
+        var allCandidates = await booksQuery
             .OrderBy(x => x.Book.Title)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
             .Select(x => new
             {
                 x.Book.Id,
+                x.Book.Isbn,
                 x.Book.Title,
                 x.Book.Author,
                 x.CategoryName,
                 x.Book.Image,
             })
             .ToListAsync(cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = NormalizeSearchText(search);
+            allCandidates = allCandidates
+                .Where(x =>
+                    NormalizeSearchText(x.Title).Contains(normalizedSearch, StringComparison.Ordinal) ||
+                    NormalizeSearchText(x.Author).Contains(normalizedSearch, StringComparison.Ordinal) ||
+                    NormalizeSearchText(x.Isbn).Contains(normalizedSearch, StringComparison.Ordinal))
+                .ToList();
+        }
+
+        var totalCount = allCandidates.Count;
+        var paged = allCandidates
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
 
         var bookIds = paged.Select(b => b.Id).ToList();
         var locations = bookIds.Count == 0
@@ -459,6 +474,7 @@ public sealed class MobileController(
             return new
             {
                 bookId = b.Id,
+                isbn = b.Isbn,
                 title = b.Title,
                 author = b.Author,
                 categoryName = b.CategoryName,
@@ -494,8 +510,8 @@ public sealed class MobileController(
         [FromQuery] int pageSize = 20,
         CancellationToken cancellationToken = default)
     {
-        if (!TryGetMobileRobotId(out var robotId))
-            return Forbid();
+        var (ok, robotId, errorResult) = await ValidateActiveMobileSessionAsync(cancellationToken);
+        if (!ok) return errorResult!;
         if (page < 1) return BadRequest(new { message = "page must be at least 1." });
         if (pageSize is < 1 or > 50) return BadRequest(new { message = "pageSize must be between 1 and 50." });
 
@@ -564,6 +580,43 @@ public sealed class MobileController(
             totalCount,
             hasMore = page * pageSize < totalCount,
         });
+    }
+
+    private async Task<(bool Ok, Guid RobotId, IActionResult? ErrorResult)> ValidateActiveMobileSessionAsync(
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetMobileRobotId(out var robotId))
+            return (false, Guid.Empty, Forbid());
+
+        if (User.IsInRole(AuthRoles.Mobile))
+        {
+            var deviceIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (!Guid.TryParse(deviceIdClaim, out var deviceId))
+                return (false, Guid.Empty, Unauthorized(new { message = "Phiên thiết bị Mobile không hợp lệ." }));
+
+            var active = await db.MobileDevices.AsNoTracking()
+                .AnyAsync(
+                    d => d.Id == deviceId && d.RobotId == robotId && d.RevokedAtUtc == null && d.PairedAtUtc != null,
+                    cancellationToken);
+            if (!active)
+                return (false, Guid.Empty, Unauthorized(new { message = "Thiết bị Mobile đã bị ngắt kết nối hoặc thu hồi quyền." }));
+        }
+
+        return (true, robotId, null);
+    }
+
+    private static string NormalizeSearchText(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+        var formD = input.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(formD.Length);
+        foreach (var ch in formD)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+                continue;
+            sb.Append(ch == 'đ' ? 'd' : ch);
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 
     private bool TryGetMobileRobotId(out Guid robotId)
