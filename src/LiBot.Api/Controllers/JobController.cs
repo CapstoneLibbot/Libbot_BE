@@ -66,8 +66,8 @@ public class JobController(
         foreach (var job in jobs)
         {
             var task = await jobData.GetTaskAsync(job.Id, tracking: false, cancellationToken);
-            items.Add(new JobListItemResponse(job.Id, job.Name,
-                GetReportedJobStatus(job, task), FormatPriority(job.Priority), job.CreatedAtUtc));
+            items.Add(new JobListItemResponse(job.Id, job.Name, job.Name,
+                GetReportedJobStatus(job, task), FormatPriority(job.Priority), job.RobotId, job.MapId, job.CreatedAtUtc));
         }
         return Ok(new JobListResponse(items, page, pageSize, totalCount,
             (int)Math.Ceiling(totalCount / (double)pageSize)));
@@ -971,6 +971,11 @@ public class JobController(
         }
         else
         {
+            if (request.Status.Equals("RUNNING", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(request.StepId))
+            {
+                await jobData.MarkWorkflowStepRunningAsync(id, request.StepId, cancellationToken);
+            }
             await jobData.SaveChangesAsync(cancellationToken);
         }
         await PublishLibrarianWorkflowNotificationAsync(id, request, stepResult, cancellationToken);

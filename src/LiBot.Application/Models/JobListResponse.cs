@@ -4,10 +4,13 @@ namespace LiBot.Application.Models;
 
 public record JobListItemResponse(
     Guid Id,
+    string Name,
     string WorkflowName,
     string Status,
     string Priority,
-    DateTime CreatedAt);
+    Guid RobotId,
+    Guid? MapId,
+    DateTime CreatedAtUtc);
 
 public record JobListResponse(
     IReadOnlyList<JobListItemResponse> Items,

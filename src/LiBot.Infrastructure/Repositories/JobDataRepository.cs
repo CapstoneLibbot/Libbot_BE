@@ -336,6 +336,36 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(stepId)) return;
+        var steps = await db.JobSteps.Where(step => step.JobId == jobId).ToListAsync(cancellationToken);
+        if (steps.Count == 0) return;
+
+        var target = steps.FirstOrDefault(step =>
+            ReadStepSequence(step.Configuration) == stepId
+            || ReadStepId(step.Configuration) == stepId
+            || step.Sequence.ToString() == stepId);
+        if (target is null) return;
+
+        foreach (var step in steps)
+        {
+            if (step.Id == target.Id)
+            {
+                if (!string.Equals(step.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(step.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+                {
+                    step.UpdateStatus("Running");
+                }
+            }
+            else if (string.Equals(step.Status, "Running", StringComparison.OrdinalIgnoreCase))
+            {
+                step.UpdateStatus("Completed");
+            }
+        }
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task SetJobTaskStatusesAsync(Guid jobId, string status, CancellationToken cancellationToken)
     {
         var reports = await db.InventoryReports.Where(item => item.JobId == jobId).ToListAsync(cancellationToken);
@@ -370,6 +400,19 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         }
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(item => item.Id == jobId, cancellationToken);
         if (job is not null) JobExecutionRuntime.GetOrAdd(job).UpdateStatus(status);
+
+        if (status is "Completed" or "Failed" or "Cancelled")
+        {
+            var steps = await db.JobSteps.Where(step => step.JobId == jobId).ToListAsync(cancellationToken);
+            foreach (var step in steps)
+            {
+                if (string.Equals(step.Status, "Running", StringComparison.OrdinalIgnoreCase))
+                {
+                    step.UpdateStatus(status == "Completed" ? "Completed" : "Failed");
+                }
+            }
+        }
+
         await db.SaveChangesAsync(cancellationToken);
     }
 
