@@ -155,6 +155,8 @@ builder.Services.AddOptions<VoiceToolsOptions>()
     .Validate(options => !string.IsNullOrWhiteSpace(options.ApiToken),
         "VoiceTools:ApiToken must be configured.")
     .ValidateOnStart();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<RobotWorkflowDispatcher>();
 builder.Services.AddScoped<LiBotVoiceTools>();
 builder.Services.AddMcpServer()
     .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)

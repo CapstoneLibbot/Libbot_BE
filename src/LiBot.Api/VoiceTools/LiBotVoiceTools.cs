@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using LiBot.Api.Services;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Workflow;
@@ -21,7 +22,7 @@ public sealed class LiBotVoiceTools(
     IRobotSessionRegistry sessions,
     IBookGuidanceRepository books,
     IJobDataRepository jobData,
-    IRobotCommandClient robotCommands,
+    RobotWorkflowDispatcher workflowDispatcher,
     IOptions<VoiceToolsOptions> options)
 {
     private const int ResultLimit = 3;
@@ -353,30 +354,33 @@ public sealed class LiBotVoiceTools(
             robotId, workflow.Id, priority: (int)JobPriority.High, mapId: mapId);
 
         await jobData.CreateJobAsync(job, document, scopeContext.ToJsonString(), ct);
-        try
-        {
-            await robotCommands.SendAsync(robotId.ToString("D"), new
-            {
-                command = "start_workflow",
-                job_id = job.Id,
-                workflow_id = workflow.Id,
-                workflow_name = workflow.Name,
-                steps = document.Steps,
-                workflow = document,
-                context = JsonSerializer.Deserialize<JsonElement>(scopeContext.ToJsonString()),
-            }, ct, TimeSpan.FromSeconds(4));
+        var robotIdStr = robotId.ToString("D");
 
-            var task = await jobData.GetTaskAsync(job.Id, tracking: true, ct);
-            job.Start();
-            task?.MarkDispatched();
-            await jobData.SetJobTaskStatusesAsync(job.Id, "Running", ct);
-            await jobData.SaveChangesAsync(ct);
-            return (job.Id, true);
-        }
-        catch
+        var preflight = await workflowDispatcher.PreflightAsync(robotIdStr, document, ct);
+        if (!preflight.Ok)
         {
+            job.Fail();
+            await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", ct);
+            await jobData.SaveChangesAsync(ct);
             return (job.Id, false);
         }
+
+        var task = await jobData.GetTaskAsync(job.Id, tracking: true, ct);
+        job.Start();
+        task?.Start();
+        task?.MarkDispatched();
+        await jobData.SaveChangesAsync(ct);
+
+        var dispatch = await workflowDispatcher.StartWorkflowAsync(robotIdStr, job.Id, document, null, ct);
+        if (!dispatch.Ok)
+        {
+            job.Fail();
+            await jobData.SetJobTaskStatusesAsync(job.Id, "Failed", ct);
+            await jobData.SaveChangesAsync(ct);
+            return (job.Id, false);
+        }
+
+        return (job.Id, true);
     }
 
     private async Task<(Guid RobotId, Guid? ActiveMapId, Guid? ActiveFloorId, bool ReadyForNavigation)> ResolveRobotStateAsync(

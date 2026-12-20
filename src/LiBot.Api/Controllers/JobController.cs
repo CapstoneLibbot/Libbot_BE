@@ -36,7 +36,8 @@ public class JobController(
     IWorkflowDataService? workflowData = null,
     IPendingJobDispatcher? pendingJobs = null,
     IdleReturnCoordinator? idleReturn = null,
-    IRobotSessionRegistry? sessions = null) : ControllerBase
+    IRobotSessionRegistry? sessions = null,
+    RobotWorkflowDispatcher? workflowDispatcher = null) : ControllerBase
 {
     internal static readonly SemaphoreSlim StartGate = new(1, 1);
 
@@ -805,29 +806,16 @@ public class JobController(
             return Conflict(new { message = "Job step configurations must use string sequence and must not contain id. Update the workflow and create a new job." });
         var backendBaseUrl = $"{Request.Scheme}://{Request.Host.Value}";
 
-        JsonElement preflightResponse;
-        try
+        var dispatcher = workflowDispatcher ?? new RobotWorkflowDispatcher(robotCommands);
+        var preflightResult = await dispatcher.PreflightAsync(runtimeId, document, cancellationToken);
+        if (!preflightResult.Ok)
         {
-            using var response = await robotCommands.SendAsync(runtimeId, new
-            {
-                command = "preflight_workflow",
-                require_hardware = true,
-                require_robot_ui = RequiresRobotUi(document.Steps)
-            }, cancellationToken);
-            preflightResponse = response.RootElement.Clone();
-        }
-        catch (RobotCommandException exception)
-        {
-            logger.LogWarning(exception, "Workflow preflight failed for job {JobId}.", id);
-            return Conflict(new { message = exception.Message });
-        }
-        if (!HasStatus(preflightResponse, "ok"))
-        {
+            logger.LogWarning("Workflow preflight failed for job {JobId}: {Error}", id, preflightResult.ErrorMessage);
             if (string.Equals(document.Type, SystemWorkflowCodes.LibraryPatrol, StringComparison.OrdinalIgnoreCase)
                 && workflowData is not null)
                 await workflowData.SavePatrolReportAsync(id, new PatrolReportWriteData(PatrolReportStatus.Fail,
                     JsonSerializer.Serialize(new { status = "FAILED", job_id = id, images = Array.Empty<object>() })), cancellationToken);
-            return Conflict(new { message = ReadMessage(preflightResponse) ?? "Robot preflight failed." });
+            return Conflict(new { message = preflightResult.ErrorMessage ?? "Robot preflight failed." });
         }
 
         if (string.Equals(document.Type, "BOOKSHELF_INVENTORY", StringComparison.OrdinalIgnoreCase))
@@ -897,42 +885,13 @@ public class JobController(
             return Conflict(exception.Message);
         }
 
-        try
-        {
-            var robotRequest = new {
-                command = "start_workflow",
-                job_id = id.ToString(),
-                backend_base_url = backendBaseUrl,
-                steps = document.Steps
-            };
-            using var response = await robotCommands.SendAsync(runtimeId, robotRequest, cancellationToken);
-            var payload = response.RootElement.Clone();
-            if (!HasStatus(payload, "accepted"))
-            {
-                var failedState = new
-                {
-                    jobId = id, status = "FAILED",
-                    error = ReadMessage(payload), updatedAt = DateTime.UtcNow
-                };
-                if (UsesLocalInventoryScope(document))
-                {
-                    var failure = await FinalizeInventoryAsync(job, false, cancellationToken);
-                    if (failure is not null) return failure;
-                }
-                job.Fail();
-                jobTask.UpdateExecutionState(JsonSerializer.Serialize(failedState));
-                await jobData.SetJobTaskStatusesAsync(id, "Failed", cancellationToken);
-                await jobData.SaveChangesAsync(cancellationToken);
-                return Conflict(new { message = ReadMessage(payload) ?? "Robot rejected the workflow." });
-            }
-            return Accepted(new { jobId = id, status = "ACCEPTED" });
-        }
-        catch (RobotCommandException exception)
+        var startResult = await dispatcher.StartWorkflowAsync(runtimeId, id, document, backendBaseUrl, cancellationToken);
+        if (!startResult.Ok)
         {
             var failedState = new
             {
                 jobId = id, status = "FAILED",
-                error = exception.Message, updatedAt = DateTime.UtcNow
+                error = startResult.ErrorMessage, updatedAt = DateTime.UtcNow
             };
             if (UsesLocalInventoryScope(document))
             {
@@ -943,8 +902,9 @@ public class JobController(
             jobTask.UpdateExecutionState(JsonSerializer.Serialize(failedState));
             await jobData.SetJobTaskStatusesAsync(id, "Failed", cancellationToken);
             await jobData.SaveChangesAsync(cancellationToken);
-            return Conflict(new { message = exception.Message });
+            return Conflict(new { message = startResult.ErrorMessage ?? "Robot rejected the workflow." });
         }
+        return Accepted(new { jobId = id, status = "ACCEPTED" });
     }
 
     /// <summary>Lấy trạng thái lần chạy hiện tại, ví dụ QUEUED, RUNNING, WAITING hoặc SUCCEEDED.</summary>
