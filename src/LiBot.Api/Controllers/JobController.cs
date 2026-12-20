@@ -272,7 +272,9 @@ public class JobController(
             var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, documents);
             var job = new Job(request.Name ?? workflow.Name, request.Description ?? workflow.Description,
                 robotId, workflowId, priority: ParsePriority(request.Priority),
-                mapId: sessions?.Get(robotId)?.ReportedActiveMapId);
+                mapId: request.MapId is { } explicitMapId && explicitMapId != Guid.Empty
+                    ? explicitMapId
+                    : sessions?.Get(robotId)?.ReportedActiveMapId);
             idleReturn?.CancelIdleReturn(robotId);
             await jobData.CreateJobAsync(job, document, contextNode.ToJsonString(), cancellationToken);
             var robotName = await jobData.GetRobotNameAsync(robotId, cancellationToken);
