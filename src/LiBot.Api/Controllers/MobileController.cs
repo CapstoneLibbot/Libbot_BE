@@ -315,7 +315,7 @@ public sealed class MobileController(
         }
 
         var workflowIds = await db.Workflows.AsNoTracking()
-            .Where(w => w.IsActive && (w.Code == "SEARCH_AND_GUIDE_TO_BOOK" || w.Code == "SEARCH_AND_GUIDE_TO_FACILITY"))
+            .Where(w => w.Status == WorkflowStatus.Active && (w.Code == "SEARCH_AND_GUIDE_TO_BOOK" || w.Code == "SEARCH_AND_GUIDE_TO_FACILITY"))
             .Select(w => new { w.Id, w.Code })
             .ToListAsync(cancellationToken);
 
