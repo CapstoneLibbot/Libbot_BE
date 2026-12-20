@@ -37,6 +37,14 @@ public sealed class BookGuidanceService(
         CancellationToken cancellationToken) =>
         books.SearchTitlesAsync(query, page, pageSize, cancellationToken);
 
+    public Task<DispatchBooksPageResponse> GetDispatchBooksAsync(
+        Guid mapId,
+        string? search,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken) =>
+        books.GetDispatchBooksAsync(mapId, search, page, pageSize, cancellationToken);
+
     public Task<BookGuidanceDetail?> GetBookAsync(
         Guid bookId,
         CancellationToken cancellationToken)

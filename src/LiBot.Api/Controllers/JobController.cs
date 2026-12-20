@@ -398,9 +398,13 @@ public class JobController(
         }
         var book = await books.GetBookAsync(bookId.Value, cancellationToken);
         var endpointId = ReadId(context, "endpoint_id", "endpointId");
+        var mapId = ReadMapId(context);
         var selected = endpointId.HasValue
             ? book?.BookItems.FirstOrDefault(item => item.Location?.Endpoint?.EndpointId == endpointId.Value)
-            : book?.BookItems.FirstOrDefault(item => string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase) && item.Location?.Endpoint is not null);
+            : book?.BookItems.FirstOrDefault(item =>
+                string.Equals(item.Status, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase)
+                && item.Location?.Endpoint is not null
+                && (!mapId.HasValue || item.Location.Endpoint.MapId == mapId.Value));
         var selectedEndpoint = selected?.Location?.Endpoint;
         return selectedEndpoint is null ? null : (selectedEndpoint.X, selectedEndpoint.Y, selectedEndpoint.Theta);
     }
@@ -1229,7 +1233,20 @@ public class JobController(
         };
         await jobData.SetJobTaskStatusesAsync(id, finalTaskStatus, cancellationToken);
         if (terminalStatus is "SUCCEEDED" or "COMPLETED")
+        {
             QueueNextJob(job, ResolveExecutionRuntimeId(job));
+            var charging = await IsChargingWorkflowAsync(job, cancellationToken);
+            if (!charging)
+            {
+                var session = sessions?.Get(job.RobotId);
+                var mapIdForReturn = job.MapId ?? session?.ReportedActiveMapId;
+                if (mapIdForReturn is Guid returnMapId && returnMapId != Guid.Empty)
+                {
+                    var idleSec = session?.EffectiveParams?.IdleReturnParkSec ?? 20;
+                    idleReturn?.ScheduleIdleReturn(job.RobotId, returnMapId, idleSec);
+                }
+            }
+        }
         await hub.Clients.All.SendAsync("JobStatusChanged", new { jobId = id, status = terminalStatus }, cancellationToken);
         await hub.Clients.All.SendAsync("JobStepChanged", state, cancellationToken);
         return Accepted(state);

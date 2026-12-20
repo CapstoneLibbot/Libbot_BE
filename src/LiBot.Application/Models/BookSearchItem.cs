@@ -11,3 +11,19 @@ public sealed record BookSearchItem(
     string? Category,
     int AvailableCopies,
     string? Image);
+
+public sealed record DispatchBookOption(
+    Guid Id,
+    string Title,
+    int AvailableCount,
+    int MappedAvailableCount,
+    string? ShelfName,
+    bool IsReadyOnMap,
+    string? UnavailableReason);
+
+public sealed record DispatchBooksPageResponse(
+    IReadOnlyList<DispatchBookOption> Items,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    bool HasMore);

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace LiBot.Api.Hubs;
 
+[Authorize]
 public class RobotHub(
     IRobotSessionRegistry sessions,
     IRobotCommandClient commandClient) : Hub

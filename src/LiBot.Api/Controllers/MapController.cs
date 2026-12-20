@@ -29,10 +29,6 @@ public sealed class MapController(
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken) =>
         Ok(await maps.GetAllAsync(cancellationToken));
 
-    [HttpGet("/api/robot-runtimes/real/maps")]
-    public async Task<IActionResult> GetRobotMaps(CancellationToken cancellationToken) =>
-        Ok(await maps.GetRobotMapsAsync(cancellationToken));
-
     [HttpGet("{id:guid}")]
     [Authorize(Policy = AuthPolicies.RobotOrLibrarian)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)

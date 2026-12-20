@@ -40,6 +40,22 @@ public sealed class BookGuidanceController(
         return Ok(await service.SearchAsync(query, category, matchMode, page, pageSize, cancellationToken));
     }
 
+    /// <summary>Danh sách đầu sách còn bản khả dụng để giao nhiệm vụ hướng dẫn trên bản đồ.</summary>
+    [HttpGet("dispatch-books")]
+    public async Task<ActionResult<DispatchBooksPageResponse>> GetDispatchBooks(
+        [FromQuery] Guid mapId,
+        [FromQuery] string? search = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        if (mapId == Guid.Empty) return BadRequest("mapId is required.");
+        if (page < 1) return BadRequest("page must be at least 1.");
+        if (pageSize is < 1 or > 50) return BadRequest("pageSize must be between 1 and 50.");
+
+        return Ok(await service.GetDispatchBooksAsync(mapId, search, page, pageSize, cancellationToken));
+    }
+
     /// <summary>Lấy thông tin sách, các bản sách còn sẵn và vị trí trên kệ.</summary>
     [HttpGet("books/{bookId:guid}")]
     [AllowAnonymous]

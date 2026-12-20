@@ -38,6 +38,99 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
             (int)Math.Ceiling(totalCount / (double)pageSize));
     }
 
+    public async Task<DispatchBooksPageResponse> GetDispatchBooksAsync(
+        Guid mapId,
+        string? search,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var mapFloorId = await db.Maps.AsNoTracking()
+            .Where(m => m.Id == mapId)
+            .Select(m => (Guid?)m.FloorId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var booksQuery = db.Books.AsNoTracking()
+            .Where(book => db.BookItems.Any(bi =>
+                bi.BookId == book.Id && bi.Status == BookItemStatus.Available));
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            booksQuery = booksQuery.Where(book => EF.Functions.Like(book.Title, $"%{term}%"));
+        }
+
+        var totalCount = await booksQuery.CountAsync(cancellationToken);
+        var pagedBooks = await booksQuery
+            .OrderBy(book => book.Title)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(book => new { book.Id, book.Title })
+            .ToListAsync(cancellationToken);
+
+        var bookIds = pagedBooks.Select(b => b.Id).ToList();
+        var itemLocations = bookIds.Count == 0
+            ? []
+            : await (
+                from copy in db.BookItems.AsNoTracking()
+                where bookIds.Contains(copy.BookId) && copy.Status == BookItemStatus.Available
+                join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id into levels
+                from level in levels.DefaultIfEmpty()
+                join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
+                from shelf in shelves.DefaultIfEmpty()
+                join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id into aisles
+                from aisle in aisles.DefaultIfEmpty()
+                join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId into anchors
+                from anchor in anchors.DefaultIfEmpty()
+                join endpoint in db.Endpoints.AsNoTracking().Where(ep => ep.IsActive && ep.MapId == mapId)
+                    on anchor.StartEndpointId equals endpoint.Id into endpoints
+                from endpoint in endpoints.DefaultIfEmpty()
+                select new
+                {
+                    copy.BookId,
+                    FloorId = aisle != null ? (Guid?)aisle.FloorId : null,
+                    ShelfName = shelf != null ? shelf.Name : null,
+                    HasMappedEndpoint = endpoint != null
+                })
+                .ToListAsync(cancellationToken);
+
+        var grouped = itemLocations.GroupBy(x => x.BookId).ToDictionary(g => g.Key, g => g.ToList());
+        var items = new List<DispatchBookOption>(pagedBooks.Count);
+        foreach (var b in pagedBooks)
+        {
+            grouped.TryGetValue(b.Id, out var locs);
+            locs ??= [];
+            var mapped = locs.Where(l => l.HasMappedEndpoint).ToList();
+            var onSameFloor = mapFloorId.HasValue
+                ? locs.Any(l => l.FloorId == mapFloorId.Value)
+                : locs.Count > 0;
+            var shelfName = mapped.Select(m => m.ShelfName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n))
+                ?? locs.Select(l => l.ShelfName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            var isReady = mapped.Count > 0;
+            string? reason = isReady
+                ? null
+                : onSameFloor
+                    ? "Kệ chưa gắn bản đồ"
+                    : "Sách ở tầng khác";
+
+            items.Add(new DispatchBookOption(
+                b.Id,
+                b.Title,
+                locs.Count,
+                mapped.Count,
+                shelfName,
+                isReady,
+                reason));
+        }
+
+        return new DispatchBooksPageResponse(
+            items,
+            page,
+            pageSize,
+            totalCount,
+            page * pageSize < totalCount);
+    }
+
     public async Task<BookSearchResponse> SearchAsync(
         string? query,
         string? category,

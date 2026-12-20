@@ -19,6 +19,13 @@ public interface IBookGuidanceService
         int pageSize,
         CancellationToken cancellationToken);
 
+    Task<DispatchBooksPageResponse> GetDispatchBooksAsync(
+        Guid mapId,
+        string? search,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken);
+
     Task<BookGuidanceDetail?> GetBookAsync(
         Guid bookId,
         CancellationToken cancellationToken);

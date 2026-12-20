@@ -119,6 +119,7 @@ public sealed class LowBatteryChargingCoordinator(
             if (battery > batteryThreshold + 5.0)
             {
                 episode.Triggered = false;
+                episode.ParkedWhileWaitingCharger = false;
                 episode.NextAttemptAt = DateTimeOffset.MinValue;
                 episode.LastAlertReason = null;
                 return;
@@ -218,7 +219,6 @@ public sealed class LowBatteryChargingCoordinator(
                 .Where(item => item.MapId == mapId && item.IsActive && item.EndpointType == "CHARGER")
                 .OrderBy(item => item.Name)
                 .Select(item => new { item.Id, item.Name, item.PositionX, item.PositionY, item.Theta })
-                .Take(1)
                 .ToListAsync(cancellationToken);
             if (chargers.Count == 0)
             {
@@ -227,7 +227,71 @@ public sealed class LowBatteryChargingCoordinator(
                     cancellationToken);
                 return;
             }
-            var charger = chargers[0];
+
+            var busyChargerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (chargingWorkflowId is Guid activeChargingWfId)
+            {
+                var otherChargingContexts = await db.Jobs.AsNoTracking()
+                    .Where(j => j.MapId == mapId
+                        && j.RobotId != robotId
+                        && j.WorkflowId == activeChargingWfId
+                        && (j.Status == "Running" || j.Status == "Pending"))
+                    .Select(j => j.ScopeContext)
+                    .ToListAsync(cancellationToken);
+
+                foreach (var ctx in otherChargingContexts)
+                {
+                    if (string.IsNullOrWhiteSpace(ctx)) continue;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(ctx);
+                        if (doc.RootElement.TryGetProperty("charger_endpoint_id", out var cid)
+                            && cid.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrWhiteSpace(cid.GetString()))
+                        {
+                            busyChargerIds.Add(cid.GetString()!);
+                        }
+                    }
+                    catch (JsonException) { }
+                }
+            }
+
+            var charger = chargers.FirstOrDefault(c => !busyChargerIds.Contains(c.Id.ToString()));
+            if (charger is null)
+            {
+                var park = await db.Endpoints.AsNoTracking()
+                    .Where(item => item.MapId == mapId && item.IsActive && item.EndpointType == "PARK")
+                    .OrderBy(item => item.Name)
+                    .Select(item => new { item.Id, item.Name, item.PositionX, item.PositionY, item.Theta })
+                    .FirstOrDefaultAsync(cancellationToken);
+                if (park is not null && !episode.ParkedWhileWaitingCharger)
+                {
+                    episode.ParkedWhileWaitingCharger = true;
+                    try
+                    {
+                        await robotCommands.SendAsync(robotKey, new
+                        {
+                            command = "navigate_to_pose",
+                            robot_id = robotKey,
+                            map_id = mapId,
+                            x = park.PositionX,
+                            y = park.PositionY,
+                            theta = park.Theta
+                        }, cancellationToken, TimeSpan.FromSeconds(5));
+                    }
+                    catch (Exception parkEx)
+                    {
+                        logger.LogWarning(parkEx, "Could not park robot {RobotId} while waiting for charger.", robotId);
+                    }
+                }
+                await NotifyBlockedAsync(episode, robotId, battery,
+                    park is not null
+                        ? $"All CHARGER endpoints are occupied. Robot is waiting at PARK '{park.Name}' until a charger becomes free."
+                        : "All CHARGER endpoints are occupied. Waiting for a charger to become free.",
+                    cancellationToken);
+                return;
+            }
+            episode.ParkedWhileWaitingCharger = false;
 
             // Preempt any non-charging running job on this robot before starting auto-charge.
             var runningNonChargingJobs = await db.Jobs
@@ -516,6 +580,7 @@ public sealed class LowBatteryChargingCoordinator(
     {
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public bool Triggered { get; set; }
+        public bool ParkedWhileWaitingCharger { get; set; }
         public DateTimeOffset NextAttemptAt { get; set; }
         public DateTimeOffset LastAlertAt { get; set; }
         public string? LastAlertReason { get; set; }
