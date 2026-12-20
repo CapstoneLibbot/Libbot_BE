@@ -6,7 +6,6 @@ using LiBot.Api.Authentication;
 using LiBot.Api.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
-using LibraryEndpoint = LiBot.Domain.Library.Endpoint;
 using ShelfDeleteResult = LiBot.Application.Models.Shelf.ShelfDeleteResult;
 
 namespace LiBot.Api.Controllers;
@@ -20,14 +19,6 @@ public sealed class ShelfController(
     IShelfService shelfOperations)
     : LibraryResourceController<Shelf, ShelfDto>(service)
 {
-    [HttpPost]
-    public override Task<IActionResult> Create(ShelfDto dto, CancellationToken cancellationToken) =>
-        base.Create(dto, cancellationToken);
-
-    [HttpPut("{id:guid}")]
-    public override Task<IActionResult> Update(Guid id, ShelfDto dto, CancellationToken cancellationToken) =>
-        base.Update(id, dto, cancellationToken);
-
     [HttpDelete("{id:guid}")]
     public override async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {

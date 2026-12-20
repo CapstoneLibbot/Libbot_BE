@@ -3,7 +3,6 @@ using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Models.Authentication;
 using LiBot.Domain.Enums;
-using LiBot.Domain.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;

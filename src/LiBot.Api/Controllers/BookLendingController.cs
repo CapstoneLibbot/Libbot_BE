@@ -1,5 +1,6 @@
 using LiBot.Application.BookLending.Models;
 using LiBot.Application.BookLending.Ports;
+using LiBot.Application.BookLending.UseCases;
 using LiBot.Application.Models;
 using LiBot.Api.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -13,9 +14,6 @@ namespace LiBot.Api.Controllers;
 [Route("api/book-loans")]
 public sealed class BookLendingController(IBookLendingService bookLending) : ControllerBase
 {
-    private static readonly string[] LoanStatuses =
-        ["Pending", "Borrowed", "PartiallyReturned", "Returned", "Overdue", "Cancelled"];
-
     [HttpGet]
     public async Task<ActionResult<BaseResponse<BookLoanListResponse>>> GetLoans(
         [FromQuery] string? status,
@@ -24,7 +22,7 @@ public sealed class BookLendingController(IBookLendingService bookLending) : Con
         CancellationToken cancellationToken = default) =>
         page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue
             ? BadRequest(Error("page phải lớn hơn hoặc bằng 1 và pageSize phải từ 1 đến 100."))
-            : !string.IsNullOrWhiteSpace(status) && !LoanStatuses.Contains(status.Trim(), StringComparer.OrdinalIgnoreCase)
+            : !string.IsNullOrWhiteSpace(status) && !BookLendingService.LoanStatuses.Contains(status.Trim(), StringComparer.OrdinalIgnoreCase)
                 ? BadRequest(Error("status phải là Pending, Borrowed, PartiallyReturned, Returned, Overdue hoặc Cancelled."))
             : Ok(new BaseResponse<BookLoanListResponse>(
                 await bookLending.GetLoansAsync(status, page, pageSize, cancellationToken)));

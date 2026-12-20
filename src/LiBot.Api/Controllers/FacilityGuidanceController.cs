@@ -15,7 +15,7 @@ public sealed class FacilityGuidanceController(
     IFacilityGuidanceService service,
     IJobDataService jobData,
     IRobotRuntimeService runtimes,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration) : GuidanceControllerBase
 {
     /// <summary>Tìm khu vực hoặc địa điểm theo tên (tùy chọn lọc theo mapId).</summary>
     [HttpGet("search")]
@@ -145,35 +145,15 @@ public sealed class FacilityGuidanceController(
         if (!double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
             return UnprocessableEntity(new { code = GuidanceErrorCodes.InvalidEndpoint, message = "Selected facility has no valid navigation endpoint." });
 
-        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, request.ArmLeaseId);
-        if (runtimeError is not null)
-            return Conflict(new { code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError), message = runtimeError });
-        if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
-            return Conflict(new { code = GuidanceErrorCodes.NoActiveMap, message = "The robot has no active map. Start navigation on the map containing this destination first." });
-        if (activeMapId != facility.Location.MapId)
-            return Conflict(new { code = GuidanceErrorCodes.WrongActiveMap, message = "The selected destination is not on the robot's active map." });
-        if (!await jobData.MapExistsAsync(activeMapId, cancellationToken))
-            return NotFound("The robot's active map was not found.");
-
-        var robotId = request.RobotId;
-        if (robotId == Guid.Empty)
-        {
-            robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, runtime.DisplayName, cancellationToken);
-        }
-        else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
-        {
-            return NotFound("Robot not found.");
-        }
+        var (runtimeErrorResult, robotId) = await ResolveGuidanceRobotAsync(
+            runtimes, jobData, request.ArmLeaseId, facility.Location.MapId, request.RobotId, cancellationToken);
+        if (runtimeErrorResult is not null)
+            return runtimeErrorResult;
 
         var queryName = !string.IsNullOrWhiteSpace(request.Query) ? request.Query.Trim() : facility.Name;
+        var baseUrl = ResolveBackendBaseUrl(request.BackendBaseUrl, configuration);
 
-        var baseUrl = !string.IsNullOrWhiteSpace(request.BackendBaseUrl)
-            ? request.BackendBaseUrl.TrimEnd('/')
-            : configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/')
-                ?? $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
-
-        try
+        return await ExecuteWithGuidanceExceptionHandlingAsync(async () =>
         {
             var normalizedRequest = request with { Query = queryName, RobotId = robotId };
             var result = await service.StartAsync(normalizedRequest, baseUrl, cancellationToken);
@@ -187,95 +167,42 @@ public sealed class FacilityGuidanceController(
             {
                 var message = GetString(result.Robot, "message") ?? GetString(result.Robot, "error")
                     ?? "Robot runtime did not accept the facility guidance workflow.";
-                return UnprocessableEntity(new { code = GuidanceErrorCodes.RobotRejected, message, jobId = result.JobId, robot = result.Robot });
+                return UnprocessableEntity(new
+                {
+                    code = GuidanceErrorCodes.RobotRejected,
+                    message,
+                    jobId = result.JobId,
+                    robot = result.Robot
+                });
             }
 
             return Accepted(new
             {
                 jobId = result.JobId,
-
                 workflowId = result.Workflow.Id,
                 robot = result.Robot
             });
-        }
-        catch (FacilityGuidanceWorkflowConfigurationException exception)
-        {
-            return WorkflowConfigurationProblem(exception.Message);
-        }
-        catch (FacilityGuidanceRobotUnavailableException exception)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "LiBot is unavailable",
-                detail: exception.Message);
-        }
+        });
     }
 
     /// <summary>Gửi sự kiện tương tác cho lần chạy hướng dẫn địa điểm.</summary>
     [HttpPost("events")]
     [AllowAnonymous]
-    public async Task<IActionResult> SubmitEvent(
+    public Task<IActionResult> SubmitEvent(
         FacilityGuidanceEventRequest request,
-        CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest("eventType is required.");
-        if (string.IsNullOrWhiteSpace(request.JobId)) return BadRequest("jobId is required.");
-        try
-        {
-            var response = await service.SubmitEventAsync(request, cancellationToken);
-            var status = GetString(response, "status");
-            if (string.Equals(status, "accepted", StringComparison.OrdinalIgnoreCase))
-                return Accepted(response);
-
-            if (string.Equals(status, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                var code = GetString(response, "code");
-                return code is "INVALID_EVENT_DATA" or "INVALID_NAVIGATION_TARGET"
-                    ? UnprocessableEntity(response)
-                    : Conflict(response);
-            }
-
-            return StatusCode(StatusCodes.Status502BadGateway, response);
-        }
-        catch (FacilityGuidanceRobotUnavailableException exception)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "LiBot is unavailable",
-                detail: exception.Message);
-        }
-        catch (FacilityGuidanceExecutionNotFoundException exception)
-        {
-            return NotFound(new { message = exception.Message });
-        }
-    }
+        CancellationToken cancellationToken) =>
+        HandleSubmitEventAsync(
+            request.EventType,
+            request.JobId,
+            () => service.SubmitEventAsync(request, cancellationToken));
 
     /// <summary>Lấy trạng thái lần chạy hướng dẫn địa điểm.</summary>
     [HttpGet("executions/{jobId}")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetExecution(
+    public Task<IActionResult> GetExecution(
         string jobId,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var response = await service.GetExecutionAsync(jobId, cancellationToken);
-            return string.Equals(GetString(response, "status"), "error", StringComparison.OrdinalIgnoreCase)
-                ? NotFound(response)
-                : Ok(response);
-        }
-        catch (FacilityGuidanceRobotUnavailableException exception)
-        {
-            return Problem(
-                statusCode: StatusCodes.Status503ServiceUnavailable,
-                title: "LiBot is unavailable",
-                detail: exception.Message);
-        }
-        catch (FacilityGuidanceExecutionNotFoundException exception)
-        {
-            return NotFound(new { message = exception.Message });
-        }
-    }
+        CancellationToken cancellationToken) =>
+        HandleGetExecutionAsync(() => service.GetExecutionAsync(jobId, cancellationToken));
 
     /// <summary>Đánh dấu Job hướng dẫn địa điểm hoàn thành hoặc thất bại.</summary>
     [HttpPost("jobs/{jobId:guid}/complete")]
@@ -290,15 +217,14 @@ public sealed class FacilityGuidanceController(
             : NotFound();
     }
 
-    private ObjectResult WorkflowConfigurationProblem(string detail) => Problem(
-        statusCode: StatusCodes.Status500InternalServerError,
-        title: "Facility guidance workflow is not configured correctly",
-        detail: detail);
+    protected override string WorkflowConfigurationProblemTitle =>
+        "Facility guidance workflow is not configured correctly";
 
-    private static string? GetString(JsonElement value, string propertyName) =>
-        value.ValueKind == JsonValueKind.Object &&
-        value.TryGetProperty(propertyName, out var property) &&
-        property.ValueKind == JsonValueKind.String
-            ? property.GetString()
-            : null;
+    protected override IActionResult? MapGuidanceException(Exception exception) => exception switch
+    {
+        FacilityGuidanceWorkflowConfigurationException configEx => WorkflowConfigurationProblem(configEx.Message),
+        FacilityGuidanceRobotUnavailableException unavailableEx => RobotUnavailableProblem(unavailableEx.Message),
+        FacilityGuidanceExecutionNotFoundException notFoundEx => NotFound(new { message = notFoundEx.Message }),
+        _ => null
+    };
 }

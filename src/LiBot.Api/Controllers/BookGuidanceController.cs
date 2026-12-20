@@ -17,7 +17,7 @@ public sealed class BookGuidanceController(
     IJobDataService jobData,
     IRobotRuntimeService runtimes,
     IEndpointService endpoints,
-    IConfiguration configuration) : ControllerBase
+    IConfiguration configuration) : GuidanceControllerBase
 {
     /// <summary>Tìm đầu sách theo tên, ISBN, tác giả hoặc danh mục.</summary>
     [HttpGet("search")]
@@ -178,37 +178,15 @@ public sealed class BookGuidanceController(
             return BadRequest("Either (bookId, bookItemId) or endpointId is required.");
         }
 
-        var runtimeId = RobotRuntimeIds.Default;
-        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, request.ArmLeaseId);
-        if (runtimeError is not null)
-            return Conflict(new { code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError), message = runtimeError });
-        var runtime = runtimes.Get(runtimeId);
-        if (runtime is null) return BadRequest("The robot runtime was not found.");
-        if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
-            return Conflict(new { code = GuidanceErrorCodes.NoActiveMap, message = "The robot has no active map. Start navigation on the map containing this destination first." });
-        if (activeMapId != targetMapId)
-            return Conflict(new { code = GuidanceErrorCodes.WrongActiveMap, message = "The selected destination is not on the robot's active map." });
-        if (!await jobData.MapExistsAsync(activeMapId, cancellationToken))
-            return NotFound("The robot's active map was not found.");
+        var (runtimeErrorResult, robotId) = await ResolveGuidanceRobotAsync(
+            runtimes, jobData, request.ArmLeaseId, targetMapId, request.RobotId, cancellationToken);
+        if (runtimeErrorResult is not null)
+            return runtimeErrorResult;
 
-        var robotId = request.RobotId;
-        if (robotId == Guid.Empty)
-        {
-            robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, runtime.DisplayName, cancellationToken);
-        }
-        else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
-        {
-            return NotFound("Robot not found.");
-        }
         request = request with { Query = queryName, RobotId = robotId, EndpointId = targetEndpointId };
+        var baseUrl = ResolveBackendBaseUrl(request.BackendBaseUrl, configuration);
 
-        var baseUrl = !string.IsNullOrWhiteSpace(request.BackendBaseUrl)
-            ? request.BackendBaseUrl.TrimEnd('/')
-            : configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/')
-                ?? $"{Request.Scheme}://{Request.Host}{Request.PathBase}";
-
-        try
+        return await ExecuteWithGuidanceExceptionHandlingAsync(async () =>
         {
             var result = await service.StartAsync(request, baseUrl, cancellationToken);
             if (result.Workflow is null)
@@ -219,82 +197,38 @@ public sealed class BookGuidanceController(
 
             if (!result.IsAccepted)
             {
-                return UnprocessableEntity(new { code = GuidanceErrorCodes.RobotRejected, message = "Robot runtime did not accept the book guidance workflow.", jobId = result.JobId, robot = result.Robot });
+                return UnprocessableEntity(new
+                {
+                    code = GuidanceErrorCodes.RobotRejected,
+                    message = "Robot runtime did not accept the book guidance workflow.",
+                    jobId = result.JobId,
+                    robot = result.Robot
+                });
             }
 
             return Accepted(new
             {
                 jobId = result.JobId,
-
                 workflowId = result.Workflow.Id,
                 robot = result.Robot
             });
-        }
-        catch (BookGuidanceWorkflowConfigurationException exception)
-        {
-            return WorkflowConfigurationProblem(exception.Message);
-        }
-        catch (BookGuidanceRobotUnavailableException exception)
-        {
-            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "LiBot is unavailable", detail: exception.Message);
-        }
+        });
     }
 
     /// <summary>Gửi câu trả lời hoặc sự kiện tương tác cho một lần chạy hướng dẫn.</summary>
     [HttpPost("events")]
     [AllowAnonymous]
-    public async Task<IActionResult> SubmitEvent(BookGuidanceEventRequest request, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(request.EventType)) return BadRequest("eventType is required.");
-        if (string.IsNullOrWhiteSpace(request.JobId)) return BadRequest("jobId is required.");
-        try
-        {
-            var response = await service.SubmitEventAsync(request, cancellationToken);
-            var status = GetString(response, "status");
-            if (string.Equals(status, "accepted", StringComparison.OrdinalIgnoreCase))
-                return Accepted(response);
-
-            if (string.Equals(status, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                var code = GetString(response, "code");
-                return code is "INVALID_EVENT_DATA" or "INVALID_NAVIGATION_TARGET"
-                    ? UnprocessableEntity(response)
-                    : Conflict(response);
-            }
-
-            return StatusCode(StatusCodes.Status502BadGateway, response);
-        }
-        catch (BookGuidanceRobotUnavailableException exception)
-        {
-            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "LiBot is unavailable", detail: exception.Message);
-        }
-        catch (BookGuidanceExecutionNotFoundException exception)
-        {
-            return NotFound(new { message = exception.Message });
-        }
-    }
+    public Task<IActionResult> SubmitEvent(BookGuidanceEventRequest request, CancellationToken cancellationToken) =>
+        HandleSubmitEventAsync(
+            request.EventType,
+            request.JobId,
+            () => service.SubmitEventAsync(request, cancellationToken));
 
     /// <summary>Lấy trạng thái hiện tại của lần chạy hướng dẫn.</summary>
     [HttpGet("executions/{jobId}")]
     [AllowAnonymous]
-    public async Task<IActionResult> GetExecution(string jobId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var response = await service.GetExecutionAsync(jobId, cancellationToken);
-            return string.Equals(GetString(response, "status"), "error", StringComparison.OrdinalIgnoreCase)
-                ? NotFound(response)
-                : Ok(response);
-        }
-        catch (BookGuidanceRobotUnavailableException exception)
-        {
-            return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "LiBot is unavailable", detail: exception.Message);
-        }
-        catch (BookGuidanceExecutionNotFoundException exception)
-        {
-            return NotFound(new { message = exception.Message });
-        }
-    }
+    public Task<IActionResult> GetExecution(string jobId, CancellationToken cancellationToken) =>
+        HandleGetExecutionAsync(() => service.GetExecutionAsync(jobId, cancellationToken));
 
     /// <summary>Đánh dấu Job hướng dẫn hoàn thành hoặc thất bại.</summary>
     [HttpPost("jobs/{jobId:guid}/complete")]
@@ -306,15 +240,14 @@ public sealed class BookGuidanceController(
             : NotFound();
     }
 
-    private ObjectResult WorkflowConfigurationProblem(string detail) => Problem(
-        statusCode: StatusCodes.Status500InternalServerError,
-        title: "Book guidance workflow is not configured correctly",
-        detail: detail);
+    protected override string WorkflowConfigurationProblemTitle =>
+        "Book guidance workflow is not configured correctly";
 
-    private static string? GetString(System.Text.Json.JsonElement value, string propertyName) =>
-        value.ValueKind == System.Text.Json.JsonValueKind.Object &&
-        value.TryGetProperty(propertyName, out var property) &&
-        property.ValueKind == System.Text.Json.JsonValueKind.String
-            ? property.GetString()
-            : null;
+    protected override IActionResult? MapGuidanceException(Exception exception) => exception switch
+    {
+        BookGuidanceWorkflowConfigurationException configEx => WorkflowConfigurationProblem(configEx.Message),
+        BookGuidanceRobotUnavailableException unavailableEx => RobotUnavailableProblem(unavailableEx.Message),
+        BookGuidanceExecutionNotFoundException notFoundEx => NotFound(new { message = notFoundEx.Message }),
+        _ => null
+    };
 }

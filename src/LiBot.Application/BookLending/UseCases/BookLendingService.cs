@@ -11,7 +11,7 @@ public sealed class BookLendingService(
     IBookLendingRepository repository,
     TimeProvider timeProvider) : IBookLendingService
 {
-    private static readonly string[] LoanStatuses =
+    public static readonly string[] LoanStatuses =
         ["Pending", "Borrowed", "PartiallyReturned", "Returned", "Overdue", "Cancelled"];
 
     public async Task<BookLoanListResponse> GetLoansAsync(
