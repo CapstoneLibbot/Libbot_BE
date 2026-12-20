@@ -16,7 +16,8 @@ public sealed class JobTimeoutMonitor(
     IRobotRuntimeService runtimes,
     IRobotCommandClient robotCommands,
     ILogger<JobTimeoutMonitor> logger,
-    IPendingJobDispatcher? pendingJobs = null) : BackgroundService
+    IPendingJobDispatcher? pendingJobs = null,
+    IRobotSessionRegistry? sessions = null) : BackgroundService
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ProcessDataTimeout = TimeSpan.FromMinutes(2);
@@ -80,6 +81,21 @@ public sealed class JobTimeoutMonitor(
     {
         var job = await jobData.GetJobAsync(jobId, tracking: true, cancellationToken);
         if (job is null || job.Status != "Running") return;
+
+        // Fail running job if dynamic robot has been OFFLINE for > 60 seconds
+        if (job.RobotId != Guid.Empty && sessions?.Get(job.RobotId) is { } session
+            && !string.Equals(session.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase))
+        {
+            var lastSeen = session.LastSeenAtUtc ?? DateTimeOffset.UtcNow;
+            if (DateTimeOffset.UtcNow - lastSeen > TimeSpan.FromSeconds(60))
+            {
+                logger.LogWarning("Robot {RobotId} offline > 60s; failing running job {JobId}.", job.RobotId, jobId);
+                job.Fail();
+                await jobData.SetJobTaskStatusesAsync(jobId, "Failed", cancellationToken);
+                await jobData.SaveChangesAsync(cancellationToken);
+                return;
+            }
+        }
 
         var task = await jobData.GetTaskAsync(jobId, tracking: true, cancellationToken);
         if (task is null) return;

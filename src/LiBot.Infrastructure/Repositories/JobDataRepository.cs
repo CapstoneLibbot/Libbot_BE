@@ -336,6 +336,10 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         await db.SaveChangesAsync(cancellationToken);
     }
 
+    public Task<Job?> GetActiveJobForRobotAsync(Guid robotId, Guid excludeJobId, CancellationToken cancellationToken) =>
+        db.Jobs.AsNoTracking()
+            .FirstOrDefaultAsync(j => j.RobotId == robotId && j.Id != excludeJobId && j.Status == "Running", cancellationToken);
+
     public async Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(stepId)) return;
@@ -406,9 +410,27 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
             var steps = await db.JobSteps.Where(step => step.JobId == jobId).ToListAsync(cancellationToken);
             foreach (var step in steps)
             {
+                var isEnd = string.Equals(step.StepType, "END", StringComparison.OrdinalIgnoreCase);
                 if (string.Equals(step.Status, "Running", StringComparison.OrdinalIgnoreCase))
                 {
                     step.UpdateStatus(status == "Completed" ? "Completed" : "Failed");
+                }
+                else if (string.Equals(step.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (isEnd)
+                    {
+                        var endResult = ReadEndResultStatus(step.Configuration);
+                        if (status == "Completed" && endResult is "SUCCEEDED" or "COMPLETED")
+                            step.UpdateStatus("Completed");
+                        else if (status == "Failed" && endResult == "FAILED")
+                            step.UpdateStatus("Completed");
+                        else
+                            step.UpdateStatus("Skipped");
+                    }
+                    else
+                    {
+                        step.UpdateStatus("Skipped");
+                    }
                 }
             }
         }
@@ -547,6 +569,21 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
                 && id.ValueKind == JsonValueKind.String
                     ? id.GetString()
                     : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static string? ReadEndResultStatus(string? configuration)
+    {
+        if (string.IsNullOrWhiteSpace(configuration)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(configuration);
+            if (doc.RootElement.TryGetProperty("params", out var p)
+                && p.TryGetProperty("result_status", out var r)
+                && r.ValueKind == JsonValueKind.String)
+                return r.GetString()?.Trim().ToUpperInvariant();
+            return null;
         }
         catch (JsonException) { return null; }
     }

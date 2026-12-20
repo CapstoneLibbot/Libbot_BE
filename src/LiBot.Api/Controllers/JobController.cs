@@ -94,6 +94,82 @@ public class JobController(
         return Ok(new JobStepsResponse(id, steps));
     }
 
+    /// <summary>API hợp nhất lấy toàn bộ tiến độ Job + Steps + Input/Output/Events từ DB.</summary>
+    [HttpGet("{id:guid}/progress")]
+    public async Task<IActionResult> GetProgress(Guid id, CancellationToken cancellationToken)
+    {
+        var job = await jobData.GetJobAsync(id, tracking: false, cancellationToken);
+        if (job is null) return NotFound();
+
+        var task = await jobData.GetTaskAsync(id, tracking: false, cancellationToken);
+        var workflow = await jobData.GetWorkflowAsync(job.WorkflowId, tracking: false, cancellationToken);
+        var robotName = await jobData.GetRobotNameAsync(job.RobotId, cancellationToken);
+        var steps = await jobData.GetJobStepsWithEventsAsync(id, cancellationToken);
+        var execState = ParseExecutionState(task?.ExecutionState);
+
+        var runningStep = steps.FirstOrDefault(s => string.Equals(s.Status, "Running", StringComparison.OrdinalIgnoreCase));
+        int? currentStepSequence = runningStep?.Sequence;
+        if (!currentStepSequence.HasValue
+            && int.TryParse(ReadStateString(execState, "currentStep"), out var parsedSeq))
+        {
+            currentStepSequence = parsedSeq;
+        }
+
+        var stepDtos = steps.Select(s =>
+        {
+            JsonElement? inputParams = null;
+            string? stepName = null;
+            if (s.Configuration is { ValueKind: JsonValueKind.Object } cfg)
+            {
+                if (cfg.TryGetProperty("params", out var p)) inputParams = p.Clone();
+                if (cfg.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String) stepName = n.GetString();
+            }
+            var latestEvent = s.Events.LastOrDefault();
+            JsonElement? latestOutput = null;
+            string? stepError = null;
+            if (latestEvent?.Data is { ValueKind: JsonValueKind.Object } evData)
+            {
+                if (evData.TryGetProperty("result", out var res) && res.ValueKind != JsonValueKind.Null)
+                    latestOutput = res.Clone();
+                else
+                    latestOutput = evData.Clone();
+
+                if (evData.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
+                    stepError = err.GetString();
+            }
+
+            return new
+            {
+                id = s.Id,
+                sequence = s.Sequence,
+                name = stepName ?? s.StepType,
+                stepType = s.StepType,
+                status = s.Status.ToUpperInvariant(),
+                input = inputParams,
+                latestOutput,
+                error = stepError,
+                events = s.Events
+            };
+        }).ToList();
+
+        return Ok(new
+        {
+            id = job.Id,
+            name = job.Name,
+            workflowCode = workflow?.Code ?? workflow?.Type,
+            status = GetReportedJobStatus(job, task),
+            robotId = job.RobotId,
+            robotName = robotName ?? "Robot",
+            mapId = job.MapId,
+            currentStepSequence,
+            error = ReadStateString(execState, "error"),
+            createdAtUtc = job.CreatedAtUtc,
+            startedAtUtc = job.StartedAtUtc,
+            completedAtUtc = job.CompletedAtUtc,
+            steps = stepDtos
+        });
+    }
+
     /// <summary>Tạo job gắn với workflow được chọn.</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.LibraryManagement)]
@@ -372,7 +448,7 @@ public class JobController(
     /// <summary>Hủy job đang chạy và gửi lệnh hủy đến runtime robot.</summary>
     [HttpPost("{id:guid}/cancel")]
     [Authorize(Policy = AuthPolicies.LibraryManagement)]
-    public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
+    public async Task<IActionResult> Cancel(Guid id, [FromQuery] bool force = false, CancellationToken cancellationToken = default)
     {
         var job = await jobData.GetJobAsync(id, tracking: true, cancellationToken);
         if (job is null) return NotFound();
@@ -382,7 +458,7 @@ public class JobController(
         if (job.Status is "Completed" or "Failed")
             return Conflict(new { message = "A completed or failed job cannot be cancelled." });
 
-        if (job.Status == "Running" && task is not null)
+        if (job.Status == "Running" && task is not null && !force)
         {
             var state = ParseExecutionState(task.ExecutionState) ?? new JsonObject();
             if (!string.Equals(ReadStateString(state, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
@@ -396,6 +472,19 @@ public class JobController(
                 state["updatedAt"] = now;
                 task.UpdateExecutionState(state.ToJsonString());
                 await jobData.SaveChangesAsync(cancellationToken);
+
+                try
+                {
+                    using var _ = await robotCommands.SendAsync(
+                        ResolveExecutionRuntimeId(job),
+                        new { command = "cancel_workflow", job_id = id.ToString("D") },
+                        cancellationToken,
+                        TimeSpan.FromSeconds(3));
+                }
+                catch (Exception)
+                {
+                    // Robot may be offline or busy; JobTimeoutMonitor / force=true handles cleanup.
+                }
             }
 
             return Accepted(state);
@@ -531,6 +620,13 @@ public class JobController(
             return Conflict("Only queued, failed, or cancelled jobs can start.");
         if (jobTask?.IsDispatched == true && !isRetry)
             return Conflict("Job has already been dispatched.");
+
+        if (job.RobotId != Guid.Empty)
+        {
+            var busyJob = await jobData.GetActiveJobForRobotAsync(job.RobotId, id, cancellationToken);
+            if (busyJob is not null)
+                return Conflict(new { message = $"Robot đang bận thực hiện nhiệm vụ '{busyJob.Name}'." });
+        }
 
         if (isDynamicSessionRobot)
         {
@@ -1253,9 +1349,17 @@ public class JobController(
     {
         if (job.Status == "Running"
             && string.Equals(ReadExecutionStateString(task?.ExecutionState, "status"), "CANCEL_REQUESTED", StringComparison.OrdinalIgnoreCase))
-            return "CANCEL_REQUESTED";
+            return "CANCELLING";
 
-        return job.Status == "Pending" ? "QUEUED" : job.Status.ToUpperInvariant();
+        return job.Status switch
+        {
+            "Pending" => "PENDING",
+            "Running" => "RUNNING",
+            "Completed" => "COMPLETED",
+            "Failed" => "FAILED",
+            "Cancelled" => "CANCELLED",
+            _ => job.Status.ToUpperInvariant()
+        };
     }
 
     private static JsonObject? ParseExecutionState(string? executionState)

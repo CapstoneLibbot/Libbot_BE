@@ -43,6 +43,7 @@ public interface IJobDataRepository
     Task<bool> RecordWorkflowStepResultAsync(Guid jobId, string stepId, string status, string data,
         CancellationToken cancellationToken);
     Task MarkWorkflowStepRunningAsync(Guid jobId, string stepId, CancellationToken cancellationToken);
+    Task<Job?> GetActiveJobForRobotAsync(Guid robotId, Guid excludeJobId, CancellationToken cancellationToken);
     Task PrepareJobForRetryAsync(Guid jobId, CancellationToken cancellationToken);
     Task RecordChargingWorkflowCompletedAsync(Guid jobId, CancellationToken cancellationToken);
     Task<bool> HasCompletedChargingWorkflowAsync(Guid jobId, CancellationToken cancellationToken);
