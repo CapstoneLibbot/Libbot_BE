@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using LiBot.Api.Services;
+using LiBot.Application.Common;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Application.Workflow;
@@ -43,14 +44,21 @@ public sealed class LiBotVoiceTools(
             var ct = timeout.Token;
             var robotState = await ResolveRobotStateAsync(robotId, ct);
 
-            var booksQuery = db.Books.AsNoTracking()
-                .Where(b => EF.Functions.Like(b.Title, $"%{normalizedQuery}%"));
-            var totalMatches = await booksQuery.CountAsync(ct);
-            var matchedBooks = await booksQuery
+            var normalizedSearch = SearchTextNormalizer.Normalize(normalizedQuery);
+            var allBooks = await db.Books.AsNoTracking()
                 .OrderBy(b => b.Title)
-                .Take(ResultLimit)
                 .Select(b => new { b.Id, b.Title, b.Author })
                 .ToListAsync(ct);
+
+            var filteredBooks = allBooks
+                .Where(b =>
+                    SearchTextNormalizer.Normalize(b.Title).Contains(normalizedSearch, StringComparison.Ordinal) ||
+                    SearchTextNormalizer.Normalize(b.Author).Contains(normalizedSearch, StringComparison.Ordinal))
+                .ToList();
+            var totalMatches = filteredBooks.Count;
+            var matchedBooks = filteredBooks
+                .Take(ResultLimit)
+                .ToList();
 
             var bookIds = matchedBooks.Select(b => b.Id).ToList();
             var locations = bookIds.Count == 0
@@ -139,22 +147,26 @@ public sealed class LiBotVoiceTools(
             var ct = timeout.Token;
             var robotState = await ResolveRobotStateAsync(robotId, ct);
 
-            var locationsQuery =
+            var normalizedSearch = SearchTextNormalizer.Normalize(normalizedQuery);
+            var allLocations = await (
                 from ep in db.Endpoints.AsNoTracking()
                 join map in db.Maps.AsNoTracking() on ep.MapId equals map.Id
                 join floor in db.Floors.AsNoTracking() on map.FloorId equals floor.Id
                 where ep.IsActive
                     && ep.EndpointType == "WAYPOINT"
                     && map.Status == MapStatus.READY
-                    && EF.Functions.Like(ep.Name, $"%{normalizedQuery}%")
-                select new { ep.Id, ep.Name, MapId = map.Id, FloorName = floor.Name };
+                select new { ep.Id, ep.Name, MapId = map.Id, FloorName = floor.Name })
+                .ToListAsync(ct);
 
-            var totalMatches = await locationsQuery.CountAsync(ct);
-            var rows = await locationsQuery
+            var matchedLocations = allLocations
+                .Where(x => SearchTextNormalizer.Normalize(x.Name).Contains(normalizedSearch, StringComparison.Ordinal))
+                .ToList();
+            var totalMatches = matchedLocations.Count;
+            var rows = matchedLocations
                 .OrderByDescending(x => robotState.ActiveMapId.HasValue && x.MapId == robotState.ActiveMapId.Value)
                 .ThenBy(x => x.Name)
                 .Take(ResultLimit)
-                .ToListAsync(ct);
+                .ToList();
 
             var items = rows.Select(r =>
             {

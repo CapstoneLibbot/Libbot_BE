@@ -6,6 +6,7 @@ using System.Text;
 using LiBot.Api.Authentication;
 using LiBot.Api.Filters;
 using LiBot.Api.Hubs;
+using LiBot.Application.Common;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models.Authentication;
 using LiBot.Application.Services;
@@ -309,12 +310,12 @@ public sealed class MobileController(
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var normalizedSearch = NormalizeSearchText(search);
+            var normalizedSearch = SearchTextNormalizer.Normalize(search);
             allCandidates = allCandidates
                 .Where(x =>
-                    NormalizeSearchText(x.Title).Contains(normalizedSearch, StringComparison.Ordinal) ||
-                    NormalizeSearchText(x.Author).Contains(normalizedSearch, StringComparison.Ordinal) ||
-                    NormalizeSearchText(x.Isbn).Contains(normalizedSearch, StringComparison.Ordinal))
+                    SearchTextNormalizer.Normalize(x.Title).Contains(normalizedSearch, StringComparison.Ordinal) ||
+                    SearchTextNormalizer.Normalize(x.Author).Contains(normalizedSearch, StringComparison.Ordinal) ||
+                    SearchTextNormalizer.Normalize(x.Isbn).Contains(normalizedSearch, StringComparison.Ordinal))
                 .ToList();
         }
 
@@ -452,20 +453,6 @@ public sealed class MobileController(
         }
 
         return (true, robotId, null);
-    }
-
-    private static string NormalizeSearchText(string? input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
-        var formD = input.Trim().ToLowerInvariant().Normalize(NormalizationForm.FormD);
-        var sb = new StringBuilder(formD.Length);
-        foreach (var ch in formD)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
-                continue;
-            sb.Append(ch == 'đ' ? 'd' : ch);
-        }
-        return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 
     private bool TryGetMobileRobotId(out Guid robotId)

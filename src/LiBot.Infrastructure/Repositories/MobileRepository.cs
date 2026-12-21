@@ -1,3 +1,4 @@
+using LiBot.Application.Common;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
 using LiBot.Domain.Enums;
@@ -210,18 +211,9 @@ public sealed class MobileRepository(LiBotDbContext db) : IMobileRepository
         if (targetFloorId.HasValue && targetFloorId.Value != Guid.Empty)
             query = query.Where(x => x.Floor.Id == targetFloorId.Value);
 
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            query = query.Where(x => EF.Functions.Like(x.Endpoint.Name, $"%{term}%"));
-        }
-
-        var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query
+        var candidates = await query
             .OrderBy(x => x.Floor.FloorNumber)
             .ThenBy(x => x.Endpoint.Name)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
             .Select(x => new MobileFacilityItem(
                 x.Endpoint.Id,
                 x.Endpoint.Name,
@@ -229,6 +221,20 @@ public sealed class MobileRepository(LiBotDbContext db) : IMobileRepository
                 x.Floor.Name,
                 x.Map.Id))
             .ToListAsync(cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var normalizedSearch = SearchTextNormalizer.Normalize(search);
+            candidates = candidates
+                .Where(x => SearchTextNormalizer.Normalize(x.Name).Contains(normalizedSearch, StringComparison.Ordinal))
+                .ToList();
+        }
+
+        var totalCount = candidates.Count;
+        var items = candidates
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .ToList();
 
         return (items, totalCount);
     }
