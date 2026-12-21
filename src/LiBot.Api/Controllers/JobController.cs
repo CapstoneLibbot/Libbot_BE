@@ -26,7 +26,6 @@ namespace LiBot.Api.Controllers;
 public class JobController(
     IJobDataService jobData,
     IRobotCommandClient robotCommands,
-    IRobotRuntimeService runtimes,
     IBookGuidanceRepository books,
     IFacilityGuidanceRepository facilities,
     IHubContext<RobotHub> hub,
@@ -40,10 +39,6 @@ public class JobController(
     RobotWorkflowDispatcher? workflowDispatcher = null) : ControllerBase
 {
     internal static readonly SemaphoreSlim StartGate = new(1, 1);
-
-    // TODO (Phase 2): replace hardcoded default robot/map with dynamic selection per robot.
-    private static readonly Guid DefaultRobotId = Guid.Parse("8D3CE411-B0C6-474C-ABE4-8E312E008F07");
-    private static readonly Guid DefaultMapId = Guid.Parse("520FF4F7-A297-475A-86AD-06D2FA57B711");
 
     /// <summary>Lấy một trang job với thông tin tóm tắt.</summary>
     [HttpGet]
@@ -181,8 +176,9 @@ public class JobController(
     [Authorize(Policy = AuthPolicies.MobileOrRobotOrLibrarian)]
     public async Task<ActionResult<JobResponse>> Create(JobRequest request, CancellationToken cancellationToken)
     {
-        var robotId = request.RobotId is { } rid && rid != Guid.Empty ? rid : DefaultRobotId;
-        var mapId = request.MapId is { } mid && mid != Guid.Empty ? mid : DefaultMapId;
+        if (request.RobotId is not { } robotId || robotId == Guid.Empty)
+            return BadRequest(new { message = "robotId is required." });
+        var mapId = request.MapId is { } mid && mid != Guid.Empty ? mid : (Guid?)null;
         if (!IsMobileReaderAuthorizedForRobot(robotId)) return Forbid();
         if (request.ScopeContext is { } context && context.ValueKind != JsonValueKind.Object)
             return BadRequest(new { message = "scopeContext must be a JSON object." });
@@ -672,22 +668,29 @@ public class JobController(
             }, cancellationToken);
         }
 
-        var runtimeId = RobotRuntimeIds.Default;
         var robotReset = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        runtimes.Disarm(runtimeId);
-        try
+        var onlineRobots = (sessions?.GetAll() ?? [])
+            .Where(s => string.Equals(s.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.RobotId.ToString("D"))
+            .ToArray();
+        foreach (var runtimeId in onlineRobots)
         {
-            using var wfResp = await robotCommands.SendAsync(runtimeId, new { command = "cancel_all_workflows" }, cancellationToken);
-            using var navResp = await robotCommands.SendAsync(runtimeId, new { command = "cancel_navigation" }, cancellationToken);
-            robotReset[runtimeId] = HasStatus(wfResp.RootElement, "accepted") ? "reset" : "acknowledged";
+            try
+            {
+                using var wfResp = await robotCommands.SendAsync(runtimeId, new { command = "cancel_all_workflows" }, cancellationToken);
+                using var navResp = await robotCommands.SendAsync(runtimeId, new { command = "cancel_navigation" }, cancellationToken);
+                robotReset[runtimeId] = HasStatus(wfResp.RootElement, "accepted") ? "reset" : "acknowledged";
+            }
+            catch (RobotCommandException ex)
+            {
+                logger.LogInformation(ex, "Robot '{RuntimeId}' did not respond during reset; DB locks were cleared.", runtimeId);
+                robotReset[runtimeId] = "offline_or_skipped";
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                robotReset[runtimeId] = "timed_out";
+            }
         }
-        catch (RobotCommandException ex)
-        {
-            logger.LogInformation(ex, "Robot '{RuntimeId}' did not respond during reset; DB and runtime locks were cleared.", runtimeId);
-            robotReset[runtimeId] = "offline_or_skipped";
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
             robotReset[runtimeId] = "timeout_skipped";
         }
 
@@ -728,8 +731,7 @@ public class JobController(
         var jobTask = await jobData.GetTaskAsync(id, tracking: true, cancellationToken);
         var isRetry = job.Status is "Failed" or "Cancelled";
         var runtimeId = ResolveExecutionRuntimeId(job);
-        var isDynamicSessionRobot = job.RobotId != Guid.Empty && job.RobotId != DefaultRobotId && sessions is not null;
-        var dynamicSession = isDynamicSessionRobot ? sessions!.Get(job.RobotId) : null;
+        var dynamicSession = job.RobotId != Guid.Empty ? sessions?.Get(job.RobotId) : null;
 
         if (job.Status == "Running" || job.Status == "Completed")
             return Conflict("Only queued, failed, or cancelled jobs can start.");
@@ -743,21 +745,10 @@ public class JobController(
                 return Conflict(new { message = $"Robot đang bận thực hiện nhiệm vụ '{busyJob.Name}'." });
         }
 
-        if (isDynamicSessionRobot)
-        {
-            if (dynamicSession is null || !string.Equals(dynamicSession.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase))
-                return Conflict(new { message = "Robot is offline or has not sent live telemetry yet." });
-            if (!string.Equals(dynamicSession.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
-                return Conflict(new { message = "Robot must be LOCALIZED on the active map before starting a job." });
-        }
-        else
-        {
-            if (runtimes.Get(runtimeId) is null)
-                return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
-
-            var preflightError = runtimes.ValidateGuidanceStart(runtimeId, request?.ArmLeaseId);
-            if (preflightError is not null) return Conflict(new { message = preflightError });
-        }
+        if (dynamicSession is null || !string.Equals(dynamicSession.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase))
+            return Conflict(new { message = "Robot is offline or has not sent live telemetry yet." });
+        if (!string.Equals(dynamicSession.LocalizationState, "LOCALIZED", StringComparison.OrdinalIgnoreCase))
+            return Conflict(new { message = "Robot must be LOCALIZED on the active map before starting a job." });
 
         if (jobTask is null)
             return Conflict(new { message = "Job has no stored task configuration." });
@@ -775,9 +766,7 @@ public class JobController(
                     || !root.TryGetProperty("map_id", out var mapValue) || !Guid.TryParse(mapValue.ToString(), out var mapId)
                     || !root.TryGetProperty("target_shelves", out var shelvesValue) || shelvesValue.ValueKind != JsonValueKind.Array)
                     throw new InvalidOperationException("Stored inventory scope is invalid.");
-                var activeMap = isDynamicSessionRobot
-                    ? dynamicSession?.ReportedActiveMapId?.ToString("D")
-                    : runtimes.Get(runtimeId)?.Telemetry?.ActiveMapId;
+                var activeMap = dynamicSession?.ReportedActiveMapId?.ToString("D");
                 if (!string.IsNullOrWhiteSpace(activeMap) && (!Guid.TryParse(activeMap, out var activeMapId) || activeMapId != mapId))
                     throw new InvalidOperationException("The inventory map is not the active robot map.");
                 var ids = shelvesValue.EnumerateArray().Select(value => Guid.TryParse(value.ToString(), out var id) ? id : Guid.Empty).ToArray();
@@ -1326,10 +1315,7 @@ public class JobController(
         return NoContent();
     }
 
-    private string ResolveExecutionRuntimeId(Job job) =>
-        job.RobotId != Guid.Empty && job.RobotId != DefaultRobotId
-            ? job.RobotId.ToString("D")
-            : RobotRuntimeIds.Default;
+    private string ResolveExecutionRuntimeId(Job job) => job.RobotId.ToString("D");
 
     private void QueueNextJob(Job job, string runtimeId) =>
         pendingJobs?.RequestDispatch(job.RobotId, runtimeId,

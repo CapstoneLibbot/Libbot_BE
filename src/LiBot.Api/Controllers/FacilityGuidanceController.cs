@@ -14,7 +14,7 @@ namespace LiBot.Api.Controllers;
 public sealed class FacilityGuidanceController(
     IFacilityGuidanceService service,
     IJobDataService jobData,
-    IRobotRuntimeService runtimes,
+    IRobotSessionRegistry sessions,
     IConfiguration configuration) : GuidanceControllerBase
 {
     /// <summary>Tìm khu vực hoặc địa điểm theo tên (tùy chọn lọc theo mapId).</summary>
@@ -134,11 +134,6 @@ public sealed class FacilityGuidanceController(
         if (request.FacilityId is null)
             return BadRequest("facilityId is required.");
 
-        var runtimeId = RobotRuntimeIds.Default;
-        var runtime = runtimes.Get(runtimeId);
-        if (runtime is null)
-            return BadRequest(new { message = $"Robot runtime '{runtimeId}' is not configured." });
-
         var facility = await service.GetFacilityAsync(request.FacilityId.Value, cancellationToken);
         if (facility is null) return NotFound("Facility not found.");
         var endpoint = facility.Location.Endpoint;
@@ -146,7 +141,7 @@ public sealed class FacilityGuidanceController(
             return UnprocessableEntity(new { code = GuidanceErrorCodes.InvalidEndpoint, message = "Selected facility has no valid navigation endpoint." });
 
         var (runtimeErrorResult, robotId) = await ResolveGuidanceRobotAsync(
-            runtimes, jobData, request.ArmLeaseId, facility.Location.MapId, request.RobotId, cancellationToken);
+            sessions, jobData, facility.Location.MapId, request.RobotId, cancellationToken);
         if (runtimeErrorResult is not null)
             return runtimeErrorResult;
 

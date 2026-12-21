@@ -15,7 +15,7 @@ namespace LiBot.Api.Controllers;
 public sealed class BookGuidanceController(
     IBookGuidanceService service,
     IJobDataService jobData,
-    IRobotRuntimeService runtimes,
+    IRobotSessionRegistry sessions,
     IEndpointService endpoints,
     IConfiguration configuration) : GuidanceControllerBase
 {
@@ -179,7 +179,7 @@ public sealed class BookGuidanceController(
         }
 
         var (runtimeErrorResult, robotId) = await ResolveGuidanceRobotAsync(
-            runtimes, jobData, request.ArmLeaseId, targetMapId, request.RobotId, cancellationToken);
+            sessions, jobData, targetMapId, request.RobotId, cancellationToken);
         if (runtimeErrorResult is not null)
             return runtimeErrorResult;
 

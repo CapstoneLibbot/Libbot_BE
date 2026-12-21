@@ -176,7 +176,6 @@ builder.Services.AddCors(options => options.AddPolicy("Frontend", policy =>
         ?? ["http://localhost:5173"];
     policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod().AllowCredentials();
 }));
-builder.Services.AddSingleton<IRobotRuntimeEventPublisher, RobotRuntimeHubPublisher>();
 builder.Services.AddScoped<IRobotMqttRpcDispatcher, RobotMqttRpcDispatcher>();
 builder.Services.AddSingleton<IRobotTelemetryUpdatedHandler>(provider =>
     provider.GetRequiredService<LowBatteryChargingCoordinator>());

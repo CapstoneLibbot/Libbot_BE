@@ -17,7 +17,7 @@ namespace LiBot.Api.Controllers;
 [Route("api/workflow-data/patrol/actions")]
 public sealed class PatrolActionsController(
     IWorkflowDataService dataService,
-    IRobotRuntimeService runtimes,
+    IRobotSessionRegistry sessions,
     IPatrolNotificationPublisher patrolNotifications,
     ILogger<PatrolActionsController> logger) : ControllerBase
 {
@@ -114,8 +114,9 @@ public sealed class PatrolActionsController(
         var map = await dataService.GetPatrolMapAsync(mapId, cancellationToken)
             ?? throw new PatrolActionException(StatusCodes.Status400BadRequest, "map_id does not identify a configured library map.");
         EnsureRuntimeMap(mapId);
-        if (!string.Equals(map.Status, "Active", StringComparison.OrdinalIgnoreCase))
-            throw new PatrolActionException(StatusCodes.Status409Conflict, "Patrol map is not active.");
+        if (!string.Equals(map.Status, "READY", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(map.Status, "Active", StringComparison.OrdinalIgnoreCase))
+            throw new PatrolActionException(StatusCodes.Status409Conflict, "Patrol map is not ready.");
 
         var requestedFloorId = OptionalGuid(payload, "floor_id");
         if (requestedFloorId is not null && requestedFloorId != map.FloorId)
@@ -165,9 +166,11 @@ public sealed class PatrolActionsController(
             remainingPaths = [];
         else
         {
+            var activeSession = sessions.GetAll().FirstOrDefault(s =>
+                s.ConnectionState == "ONLINE" && s.ReportedActiveMapId == mapId);
             var pose = TryGet(payload, "current_pose", out var poseValue) && poseValue.ValueKind == JsonValueKind.Object
                 ? poseValue
-                : runtimes.Get(RobotRuntimeIds.Default)?.Telemetry is { } telemetry
+                : activeSession?.LatestTelemetry is { } telemetry
                     ? JsonSerializer.SerializeToElement(new { x = telemetry.Pose.X, y = telemetry.Pose.Y, theta = telemetry.Pose.Yaw })
                     : default;
             if (pose.ValueKind != JsonValueKind.Object && suppliedRemainingPaths)
@@ -467,13 +470,10 @@ public sealed class PatrolActionsController(
 
     private void EnsureRuntimeMap(Guid mapId)
     {
-        var runtime = runtimes.Get(RobotRuntimeIds.Default);
-        if (runtime is null) throw new PatrolActionException(StatusCodes.Status400BadRequest, $"Robot runtime '{RobotRuntimeIds.Default}' is not configured.");
-        var activeMap = runtime.Telemetry?.ActiveMapId;
-        if (string.IsNullOrWhiteSpace(activeMap) || !Guid.TryParse(activeMap, out var activeMapId))
-            throw new PatrolActionException(StatusCodes.Status409Conflict, "Robot runtime has no active map for patrol.");
-        if (activeMapId != mapId)
-            throw new PatrolActionException(StatusCodes.Status409Conflict, "map_id does not match the robot runtime's active map.");
+        var activeSession = sessions.GetAll().FirstOrDefault(s =>
+            s.ConnectionState == "ONLINE" && s.ReportedActiveMapId == mapId);
+        if (activeSession is null)
+            throw new PatrolActionException(StatusCodes.Status409Conflict, "No online robot currently has this map active for patrol.");
     }
 
     private async Task<CachedAction?> FindCachedActionAsync(

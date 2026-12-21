@@ -19,7 +19,6 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly RobotMqttOptions _options;
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly IRobotCameraStreamService _cameraStream;
     private readonly ILogger<RobotMqttClient> _logger;
     private readonly IMqttClient _client;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonDocument>> _pendingCommands = new();
@@ -30,12 +29,10 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
     public RobotMqttClient(
         IOptions<RobotMqttOptions> options,
         IServiceScopeFactory scopeFactory,
-        IRobotCameraStreamService cameraStream,
         ILogger<RobotMqttClient> logger)
     {
         _options = options.Value;
         _scopeFactory = scopeFactory;
-        _cameraStream = cameraStream;
         _logger = logger;
         _client = new MqttClientFactory().CreateMqttClient();
         _client.ApplicationMessageReceivedAsync += HandleMessageAsync;
@@ -303,16 +300,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         {
             var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
             if (registry is not null)
-            {
                 await registry.UpdateTelemetryAsync(robotId, telemetry, CancellationToken.None);
-                return;
-            }
         }
-
-        var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
-        await runtimes.UpdateTelemetryAsync(runtimeId, telemetry, CancellationToken.None);
-        foreach (var handler in scope.ServiceProvider.GetServices<IRobotTelemetryUpdatedHandler>())
-            await handler.OnTelemetryUpdatedAsync(runtimeId, telemetry);
     }
 
     private async Task UpdateMapAsync(string runtimeId, JsonElement payload)
@@ -325,14 +314,8 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
         {
             var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
             if (registry is not null)
-            {
                 await registry.UpdateMapAsync(robotId, map, CancellationToken.None);
-                return;
-            }
         }
-
-        var runtimes = scope.ServiceProvider.GetRequiredService<IRobotRuntimeService>();
-        await runtimes.UpdateMapAsync(runtimeId, map, CancellationToken.None);
     }
 
     private async Task DispatchRpcAsync(string runtimeId, JsonElement root, string operation, JsonElement payload)

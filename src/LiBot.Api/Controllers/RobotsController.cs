@@ -357,6 +357,31 @@ public sealed class RobotsController(
         });
     }
 
+    [HttpPost("{id:guid}/camera/inspect-shelf")]
+    [SkipBaseResponse]
+    public async Task<IActionResult> InspectShelf(
+        Guid id,
+        CancellationToken cancellationToken,
+        [FromQuery] bool withOverlay = true)
+    {
+        var (_, error) = await RequireOnlineRobotAsync(id, requireActive: false, cancellationToken);
+        if (error is not null) return error;
+
+        try
+        {
+            using var response = await commandClient.SendAsync(id.ToString("D"), new
+            {
+                command = "inspect_shelf",
+                with_overlay = withOverlay
+            }, cancellationToken);
+            return Content(response.RootElement.GetRawText(), "application/json");
+        }
+        catch (RobotCommandException exception)
+        {
+            return StatusCode(502, new { message = exception.Message });
+        }
+    }
+
     private DeviceJsonEndpointOptions BuildEndpointOptions()
     {
         var brokerHost = configuration["RobotMqtt:PublicHost"]

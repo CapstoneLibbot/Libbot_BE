@@ -25,9 +25,8 @@ public sealed class RobotMqttRpcDispatcher(
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        var isGuidRobot = Guid.TryParse(runtimeId, out var robotGuid);
-        if (!isGuidRobot && !string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
-            return new RobotMqttRpcResult(403, null, "Unknown robot runtime.");
+        if (!Guid.TryParse(runtimeId, out _))
+            return new RobotMqttRpcResult(403, null, "Unknown robot identity.");
 
         if (operation == "media.upload-token")
         {

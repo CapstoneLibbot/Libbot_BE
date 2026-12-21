@@ -8,7 +8,6 @@ using LiBot.Infrastructure.BackgroundJobs;
 using LiBot.Infrastructure.Persistence;
 using LiBot.Infrastructure.Repositories;
 using LiBot.Infrastructure.Robot;
-using LiBot.Infrastructure.RobotRuntime;
 using LiBot.Infrastructure.Services;
 using LiBot.Infrastructure.Workflow;
 using Microsoft.EntityFrameworkCore;
@@ -63,7 +62,6 @@ public static class DependencyInjection
                 && options.CommandTimeoutSeconds is >= 1 and <= RobotMqttOptions.MaximumCommandTimeoutSeconds,
                 "RobotMqtt host, port, and timeouts must be valid.")
             .ValidateOnStart();
-        services.AddSingleton<IRobotCameraStreamService, RobotCameraStreamService>();
         services.AddSingleton<RobotMqttClient>();
         services.AddSingleton<IRobotCommandClient, RobotCommandClient>();
         services.AddHostedService(provider => provider.GetRequiredService<RobotMqttClient>());
@@ -72,9 +70,6 @@ public static class DependencyInjection
         services.AddScoped<IBookGuidanceService, BookGuidanceService>();
         services.AddScoped<IFacilityGuidanceService, FacilityGuidanceService>();
         services.AddScoped<IWorkflowDocumentRepository, WorkflowDocumentRepository>();
-        services.AddSingleton<RobotRuntimeService>();
-        services.AddSingleton<IRobotRuntimeService>(provider => provider.GetRequiredService<RobotRuntimeService>());
-        services.AddHostedService(provider => provider.GetRequiredService<RobotRuntimeService>());
         services.AddHostedService<JobTimeoutMonitor>();
 
         return services;

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using LiBot.Application.Interfaces;
-using LiBot.Infrastructure.RobotRuntime;
+using LiBot.Domain.Robot;
 using Microsoft.AspNetCore.Mvc;
 
 namespace LiBot.Api.Controllers;
@@ -9,34 +9,51 @@ namespace LiBot.Api.Controllers;
 public abstract class GuidanceControllerBase : ControllerBase
 {
     protected async Task<(IActionResult? Error, Guid RobotId)> ResolveGuidanceRobotAsync(
-        IRobotRuntimeService runtimes,
+        IRobotSessionRegistry sessions,
         IJobDataService jobData,
-        string? armLeaseId,
         Guid targetMapId,
         Guid requestedRobotId,
         CancellationToken cancellationToken)
     {
-        var runtimeId = RobotRuntimeIds.Default;
-        var runtimeError = runtimes.ValidateGuidanceStart(runtimeId, armLeaseId);
-        if (runtimeError is not null)
+        RobotSessionSnapshot? session;
+        if (requestedRobotId != Guid.Empty)
         {
-            return (Conflict(new
+            if (!await jobData.RobotExistsAsync(requestedRobotId, cancellationToken))
+                return (NotFound("Robot not found."), Guid.Empty);
+
+            session = sessions.Get(requestedRobotId);
+            if (session is null || session.ConnectionState != RobotConnectionStates.Online)
             {
-                code = GuidanceErrorCodes.FromRuntimeValidation(runtimeError),
-                message = runtimeError
-            }), Guid.Empty);
+                return (Conflict(new
+                {
+                    code = GuidanceErrorCodes.FromRuntimeValidation("Robot is offline."),
+                    message = "Selected robot is offline."
+                }), Guid.Empty);
+            }
+        }
+        else
+        {
+            session = sessions.GetAll().FirstOrDefault(s =>
+                s.ConnectionState == RobotConnectionStates.Online
+                && s.LocalizationState == RobotLocalizationStates.Localized
+                && s.ReportedActiveMapId == targetMapId);
+
+            if (session is null)
+            {
+                return (Conflict(new
+                {
+                    code = GuidanceErrorCodes.NoActiveMap,
+                    message = "No online, localized robot is currently active on this map."
+                }), Guid.Empty);
+            }
         }
 
-        var runtime = runtimes.Get(runtimeId);
-        if (runtime is null)
-            return (BadRequest("The robot runtime was not found."), Guid.Empty);
-
-        if (!Guid.TryParse(runtime.Telemetry?.ActiveMapId, out var activeMapId))
+        if (session.ReportedActiveMapId is not Guid activeMapId)
         {
             return (Conflict(new
             {
                 code = GuidanceErrorCodes.NoActiveMap,
-                message = "The robot has no active map. Start navigation on the map containing this destination first."
+                message = "The robot has no active map. Activate the map containing this destination first."
             }), Guid.Empty);
         }
 
@@ -49,21 +66,19 @@ public abstract class GuidanceControllerBase : ControllerBase
             }), Guid.Empty);
         }
 
+        if (session.LocalizationState != RobotLocalizationStates.Localized)
+        {
+            return (Conflict(new
+            {
+                code = GuidanceErrorCodes.FromRuntimeValidation("Robot is not localized."),
+                message = "Robot must be LOCALIZED before starting guidance."
+            }), Guid.Empty);
+        }
+
         if (!await jobData.MapExistsAsync(activeMapId, cancellationToken))
             return (NotFound("The robot's active map was not found."), Guid.Empty);
 
-        var robotId = requestedRobotId;
-        if (robotId == Guid.Empty)
-        {
-            robotId = await jobData.GetOrCreateRobotIdForMapAsync(
-                activeMapId, runtime.DisplayName, cancellationToken);
-        }
-        else if (!await jobData.RobotExistsAsync(robotId, cancellationToken))
-        {
-            return (NotFound("Robot not found."), Guid.Empty);
-        }
-
-        return (null, robotId);
+        return (null, session.RobotId);
     }
 
     protected string ResolveBackendBaseUrl(string? requestedBaseUrl, IConfiguration configuration) =>

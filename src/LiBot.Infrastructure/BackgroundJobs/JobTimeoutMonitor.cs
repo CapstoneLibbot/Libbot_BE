@@ -13,7 +13,6 @@ namespace LiBot.Infrastructure.BackgroundJobs;
 
 public sealed class JobTimeoutMonitor(
     IServiceScopeFactory scopeFactory,
-    IRobotRuntimeService runtimes,
     IRobotCommandClient robotCommands,
     ILogger<JobTimeoutMonitor> logger,
     IPendingJobDispatcher? pendingJobs = null,
@@ -341,8 +340,8 @@ public sealed class JobTimeoutMonitor(
             _ => "Failed",
         };
         await jobData.SetJobTaskStatusesAsync(job.Id, taskStatus, cancellationToken);
-        if (status == "COMPLETED")
-            pendingJobs?.RequestDispatch(job.RobotId, "real", string.Empty);
+        if (status == "COMPLETED" && job.RobotId != Guid.Empty)
+            pendingJobs?.RequestDispatch(job.RobotId, job.RobotId.ToString("D"), string.Empty);
 
         logger.LogInformation("Finalized job {JobId} as {Status} after execution recovery.", job.Id, status);
     }

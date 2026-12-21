@@ -1,10 +1,11 @@
-# Tổng quan triển khai hệ thống LiBot trên Azure VM
+# Tổng quan triển khai hệ thống LiBot (`LIBBOT`) trên VM
 
-Tài liệu này tổng hợp bức tranh triển khai thực tế của toàn bộ hệ thống **LiBot** trên Azure VM (`20.239.60.50`), bao gồm **Backend (.NET 8)**, **MQTT Broker (Mosquitto TLS)**, **AI Voice Agent (FastAPI + DeepSeek + MCP)**, cũng như cách **Robot**, **Web Admin (`Libbot_FE`)** và **Mobile Kiosk (`Libbot_Mobile`)** kết nối vào VM.
+Tài liệu này mô tả kiến trúc triển khai thực tế của toàn bộ hệ thống **LiBot (`LIBBOT`)** trên VM (`103.72.96.219`, SSH port `24700`), đồng bộ theo [libbot_architecture_review.md](libbot_architecture_review.md) và `docker/docker-compose.yml`.
 
-Xem thêm tài liệu chi tiết từng phần:
-- [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md) — Quy trình build, biến môi trường, GitHub Actions/GHCR và deploy script trên VM.
-- [MQTT.md](MQTT.md) — Hợp đồng topic MQTT, ACL, RPC operations và thiết lập Private CA.
+Xem thêm tài liệu liên quan:
+- [libbot_architecture_review.md](libbot_architecture_review.md) — Single Source of Truth kiến trúc Production (`P1 → P5`).
+- [DOCKER_DEPLOYMENT.md](DOCKER_DEPLOYMENT.md) — Quy trình build, biến môi trường và triển khai Docker.
+- [MQTT.md](MQTT.md) — Hợp đồng topic MQTT `libot/v1/robots/{robot_id}/#` và command/telemetry.
 - [architecture.md](architecture.md) — Kiến trúc Clean Architecture của `Libbot_BE`.
 
 ---
@@ -14,97 +15,95 @@ Xem thêm tài liệu chi tiết từng phần:
 ```mermaid
 flowchart LR
     FE["Web Admin (Libbot_FE)"] -->|HTTP / SignalR :5205| API
+    FE -->|WebRTC WHEP :8889| MTX["libot-mediamtx (MediaMTX)"]
     Mobile["Mobile Kiosk (Libbot_Mobile)"] -->|HTTP / SignalR :5205| API
-    Mobile -->|WebSocket :8000 /ws/voice| VA["voice-agent (FastAPI :8000)"]
+    Mobile -->|WebSocket :8000 /ws/voice| VA["libot-voice-agent (FastAPI :8000)"]
 
     VA -->|MCP HTTP /mcp/voice-tools| API["libbot-api (.NET 8 :5205 -> 8080)"]
     VA -->|HTTPS| DeepSeek["DeepSeek API"]
 
-    API <-->|MQTTS :8883 (user: backend)| MQTT["mqtt-broker (Mosquitto TLS :8883)"]
-    Robot["Libbot_Robot (real / sim)"] <-->|MQTTS :8883 (user: real / sim)| MQTT
-    Robot -->|HTTP :5205 (camera & evidence upload)| API
+    API <-->|MQTT :1883/:8883| EMQX["libot-emqx (EMQX 5.8)"]
+    EMQX -->|HTTP Auth/ACL /api/internal/mqtt/*| API
+    MTX -->|HTTP Auth /api/internal/mediamtx/auth| API
 
-    API -->|host.docker.internal,1433| SQL["SQL Server (Host VM, private :1433)"]
+    Robot["Libbot_Robot (robot_id)"] <-->|MQTT :1883/:8883| EMQX
+    Robot -->|HTTP :5205 (device/config, maps, evidence)| API
+    Robot -->|RTSP/H.264 :8554| MTX
+
+    API -->|HTTP :8001 /inspect| IV["libot-inventory-vision (ONNX + QR)"]
+    API -->|TCP :1433| SQL["libot-sqlserver (MSSQL 2025)"]
 ```
 
 ---
 
-## 2. Các dịch vụ chạy trên VM (`20.239.60.50`)
+## 2. Các dịch vụ chạy trên VM (`103.72.96.219`)
 
-Stack Docker tập trung được định nghĩa tại `docker/docker-compose.yml` trên mạng Docker `libot-network`:
+Stack Docker tập trung đặt tại `/root/Libbot_BE/docker/docker-compose.yml` trên mạng Docker `libot-network`:
 
-| Service | Container | Cổng public trên VM | Chức năng chính |
-| :--- | :--- | :--- | :--- |
-| **`libbot-api`** | `libbot-api` (hoặc `libot-api`) | `5205` (`-> 8080`) | REST API (`.NET 8`), Swagger, SignalR (`/robotHub`), MCP Server (`/mcp/voice-tools`). |
-| **`mqtt-broker`** | `libot-mqtt` | `8883` | Mosquitto MQTT 3.1.1 over TLS, xác thực bằng `mosquitto.conf` & `acl.conf` cho 3 user: `backend`, `real`, `sim`. |
-| **`voice-agent`** | `libot-voice-agent` | `8000` | FastAPI WebSocket server (`/ws/voice`) nhận STT text từ Mobile Kiosk, gọi DeepSeek + MCP tools của Backend, stream câu TTS trả về. |
-| **SQL Server** | Chạy trực tiếp trên host VM | *Private (`1433`)* | Lưu trữ `LiBotDb`. Không public cổng `1433` ra ngoài; container truy cập qua `host.docker.internal,1433`. |
+| Service | Container | Image | Cổng trên VM | Chức năng chính |
+|---|---|---|---|---|
+| **`libbot-api`** | `libbot-api` | `libbot-api:latest` | `5205` (`-> 8080`) | REST API (`.NET 8`), Swagger, SignalR (`/robotHub`), Internal Auth cho EMQX/MediaMTX, MCP Server (`/mcp/voice-tools`), lưu trữ file map `.pgm`/`.yaml`/`.png` tại volume `libbot_maps` (`/var/lib/libbot/maps`). |
+| **`mqtt-broker`** | `libot-emqx` | `emqx/emqx:5.8` | `1883`, `8883`, `18083` | EMQX Open Source (`EMQX_NODE_NAME=emqx@emqx.local`). Xác thực động qua HTTP Auth/ACL (`POST /api/internal/mqtt/{auth,acl}`) đối chiếu `ROBOT_CREDENTIAL` và cô lập topic `libot/v1/robots/{robot_id}/#`. |
+| **`mediamtx`** | `libot-mediamtx` | `bluenviron/mediamtx:latest` | `8554` (RTSP), `8889` (WHEP), `8189/udp` | MediaMTX WebRTC server tách luồng camera H.264 khỏi MQTT. Xác thực `publish` (Robot) & `read` (`stream_token` từ FE) qua `POST /api/internal/mediamtx/auth`. |
+| **`inventory-vision`** | `libot-inventory-vision` | `libot-inventory-vision:latest` | `8001` | Sidecar AI kiểm kê local (`books_v1.onnx` + `qr_code_reader.py`), phân tầng kệ, phát hiện sách nghiêng (`is_tilted`) và đọc QR. |
+| **`voice-agent`** | `libot-voice-agent` | `libot-voice-agent:latest` | `8000` | FastAPI WebSocket (`/ws/voice`) nhận STT từ Mobile Kiosk, gọi DeepSeek + MCP tools của `libbot-api`, trả TTS. |
+| **`sqlserver`** | `libot-sqlserver` | `mcr.microsoft.com/mssql/server:2025-latest` | `1433` | SQL Server trong container (`sqlserver_data`), chứa `LiBotDb` (production stack) và `LiBotDb_Dev` (môi trường dev/refactor). |
 
 ---
 
-## 3. Endpoints & cấu hình client
+## 3. Endpoints & Cấu hình kết nối
 
-### Backend (`http://20.239.60.50:5205`)
-- **Liveness health check:** `GET http://20.239.60.50:5205/api/health` (liveness check, không query SQL Server).
-- **Swagger UI / JSON:** `http://20.239.60.50:5205/swagger/index.html` và `/swagger/v1/swagger.json`.
-- **SignalR Hub:** `http://20.239.60.50:5205/robotHub` (`POST /robotHub/negotiate?negotiateVersion=1`).
-- **MCP Voice Tools:** `http://libbot-api:8080/mcp/voice-tools` (gọi nội bộ từ `voice-agent` qua `libot-network`, bảo vệ bằng Bearer token `VoiceTools__ApiToken`).
+### Backend (`http://103.72.96.219:5205`)
+- **Health check:** `GET http://103.72.96.219:5205/api/health`
+- **Swagger UI:** `http://103.72.96.219:5205/swagger/index.html`
+- **SignalR Hub:** `http://103.72.96.219:5205/robotHub`
+- **Internal Auth APIs (nội bộ `libot-network`):**
+  - `POST http://libbot-api:8080/api/internal/mqtt/auth` & `/acl`
+  - `POST http://libbot-api:8080/api/internal/mediamtx/auth`
 
-### AI Voice Agent (`http://20.239.60.50:8000`)
-- **Health check:** `GET http://20.239.60.50:8000/health` (trả về trạng thái service, model DeepSeek và `mcp_ready`).
-- **WebSocket:** `ws://20.239.60.50:8000/ws/voice` (yêu cầu header `device-id`, `client-id`).
+### EMQX & MediaMTX
+- **EMQX Broker:** `103.72.96.219:1883` (MQTT) / `8883` (MQTTS), Dashboard `:18083`.
+- **MediaMTX:** `8554` (RTSP push từ robot), `8889` (WebRTC WHEP từ trình duyệt FE qua `whepUrl` có `?token=...`).
 
-### MQTT Broker (`20.239.60.50:8883`)
-- **Giao thức:** MQTTS (TLS), chứng chỉ cấp bởi `LiBot MQTT Private CA` với SAN chứa IP VM `20.239.60.50` và DNS nội bộ `mqtt-broker`.
-- **Client phía Robot (`Libbot_Robot`):**
-  - Cần cấu hình `LIBOT_MQTT_HOST=20.239.60.50`, `LIBOT_MQTT_PORT=8883`, `LIBOT_MQTT_TLS=true`, `LIBOT_BACKEND_URL=http://20.239.60.50:5205`.
-  - Dùng tài khoản `real` (robot thật) hoặc `sim` (mô phỏng) và file `mqtt-ca.crt` khớp với CA trên VM.
-
-### Frontend & Mobile
-- **`Libbot_FE/.env`:** `VITE_API_BASE_URL=http://20.239.60.50:5205/api`
+### Client (`Libbot_Robot`, `Libbot_FE`, `Libbot_Mobile`)
+- **`Libbot_Robot`:** Không dùng user tĩnh `real`/`sim`. Mỗi robot dùng file `/etc/libot/device.json` (`robot_id`, `serial_number`, `mqtt_secret`, `broker_host`, `broker_port`, `api_base_url`) cấp từ `POST /api/robots` hoặc `reissue-credentials`.
+- **`Libbot_FE/.env`:** `VITE_API_BASE_URL=http://103.72.96.219:5205/api`
 - **`Libbot_Mobile/.env`:**
-  - `EXPO_PUBLIC_API_BASE_URL=http://20.239.60.50:5205/api`
-  - `EXPO_PUBLIC_SIGNALR_URL=http://20.239.60.50:5205/robotHub`
-  - `EXPO_PUBLIC_VOICE_WS_URL=ws://20.239.60.50:8000/ws/voice`
+  - `EXPO_PUBLIC_API_BASE_URL=http://103.72.96.219:5205/api`
+  - `EXPO_PUBLIC_SIGNALR_URL=http://103.72.96.219:5205/robotHub`
+  - `EXPO_PUBLIC_VOICE_WS_URL=ws://103.72.96.219:8000/ws/voice`
 
 ---
 
-## 4. Lệnh kiểm tra nhanh (Smoke Check)
+## 4. Lệnh kiểm tra & Cập nhật nhanh trên VM
 
 ### Kiểm tra từ máy ngoài (không cần SSH)
 ```bash
-# 1. Backend API & Swagger
-curl -i http://20.239.60.50:5205/api/health
-curl -s -o /dev/null -w "%{http_code}\n" http://20.239.60.50:5205/swagger/index.html
-
-# 2. SignalR negotiate
-curl -s -X POST "http://20.239.60.50:5205/robotHub/negotiate?negotiateVersion=1"
-
-# 3. AI Voice Agent health & MCP readiness
-curl -i http://20.239.60.50:8000/health
-
-# 4. MQTT TLS handshake & thông tin certificate
-echo | openssl s_client -connect 20.239.60.50:8883 -servername 20.239.60.50 2>/dev/null \
-  | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
+curl -i http://103.72.96.219:5205/api/health
+curl -i http://103.72.96.219:8000/health
+curl -i http://103.72.96.219:8001/health
+curl -s -X POST "http://103.72.96.219:5205/robotHub/negotiate?negotiateVersion=1"
 ```
 
-### Kiểm tra trực tiếp trên VM (sau khi SSH)
+### SSH vào VM & Cập nhật `libbot-api`
 ```bash
+ssh -i ~/.ssh/team-server.pem -p 24700 root@103.72.96.219
+
+# Kiểm tra container & logs
 docker ps
 docker logs --tail 100 libbot-api
-docker logs --tail 100 libot-mqtt
-docker logs --tail 100 libot-voice-agent
+docker logs --tail 100 libot-emqx
+docker logs --tail 100 libot-mediamtx
+
+# Pull & rebuild libbot-api sau khi push code BE
+git -C /root/Libbot_BE pull --ff-only origin fix/robot
+cd /root/Libbot_BE/docker && docker compose up -d --build libbot-api
 ```
 
 ---
 
 ## 5. Lưu ý vận hành quan trọng
 
-1. **Bắt buộc đồng bộ `ca.crt` từ VM cho Robot:**
-   - Bộ chứng chỉ sinh trên VM (`/var/www/libbot-api/.mqtt/certs/ca.crt` hoặc thư mục `.mqtt/certs/ca.crt` của stack) là Private CA riêng của VM.
-   - Không dùng file `.mqtt/certs/ca.crt` sinh ở máy local để kết nối lên VM; hãy copy đúng `ca.crt` từ VM sang `Libbot_Robot/mqtt-ca.crt` (nếu chạy Docker ở robot, `compose.yaml` mount `../mqtt-ca.crt:/mqtt-certs/ca.crt:ro`).
-   - Tuyệt đối không copy `ca.key`, `server.key` hay `passwords` ra ngoài VM hoặc commit lên Git.
-2. **Nguồn code `voice-agent` chuẩn:**
-   - `Libbot_BE/docker/voice-agent` là bản được gắn trực tiếp trong stack `Libbot_BE/docker/docker-compose.yml` (có phần xử lý fallback `startStatus` và `destinationName` trong `app/protocol.py`). Khi cập nhật Voice Agent lên VM, cần build từ `Libbot_BE/docker/voice-agent` và giữ đồng bộ nếu còn bản tham chiếu ở `Libbot_Mobile/docker/voice-agent`.
-3. **Database & Migration trên VM:**
-   - Khi deploy qua Docker trên VM, `Database__ApplyMigrations` được giữ là `false` để tránh container tự ý thay đổi schema `LiBotDb`. Mọi migration (nếu có) cần backup DB và chạy chủ động trước khi khởi động bản API mới.
+1. **Không tự seed dữ liệu mẫu:** `LiBotDatabaseInitializer` chỉ chạy `MigrateAsync()` và `EnsureDefaultRobotModelAsync()` (`LIBBOT-M1`); đã gỡ bỏ hoàn toàn `SeedLibraryReferenceDataAsync` để tránh đẻ lại dữ liệu mẫu (`Thư viện chính - Tầng 1`, `LIB-A3-*`).
+2. **File cấu hình EMQX trên VM:** `/root/Libbot_BE/docker/emqx/emqx.conf` được cấu hình riêng trên VM (mount `:ro` vào `libot-emqx`); giữ nguyên khi `git pull`.
+3. **Lưu trữ Map:** File `.pgm`/`.yaml`/`.png` lưu trên volume `libbot_maps` (`/var/lib/libbot/maps`), không lưu JSON grid trong SQL Server.
