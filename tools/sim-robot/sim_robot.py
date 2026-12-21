@@ -53,6 +53,26 @@ state = {
 }
 
 
+def set_navigation_goal_locked(tx: float, ty: float, tyaw: float | None, goal_id: str | None = None):
+    """Set navigation goal and planned path; caller must hold state_lock."""
+    state["active_goal_id"] = goal_id
+    state["goal_target"] = (tx, ty, tyaw)
+    state["planned_path"] = [
+        {"x": round(state["x"], 3), "y": round(state["y"], 3)},
+        {"x": round((state["x"] + tx) / 2, 3), "y": round((state["y"] + ty) / 2, 3)},
+        {"x": round(tx, 3), "y": round(ty, 3)},
+    ]
+    state["navigation_state"] = "NAVIGATING"
+
+
+def clear_navigation_goal_locked():
+    """Clear active goal, planned path, and reset navigation state to IDLE; caller must hold state_lock."""
+    state["goal_target"] = None
+    state["planned_path"] = None
+    state["active_goal_id"] = None
+    state["navigation_state"] = "IDLE"
+
+
 def fetch_device_config():
     req = urllib.request.Request(
         f"{API_BASE}/api/device/config",
@@ -206,14 +226,11 @@ def run_workflow_async(job_id: str, steps: list):
                 tyaw = target.get("theta", target.get("yaw"))
                 tyaw = float(tyaw) if tyaw is not None else None
                 with state_lock:
-                    state["goal_target"] = (tx, ty, tyaw)
-                    state["navigation_state"] = "NAVIGATING"
+                    set_navigation_goal_locked(tx, ty, tyaw, goal_id=f"{job_id}:{seq}")
                 for _ in range(40):
                     if job_id in cancel_requested_jobs:
                         with state_lock:
-                            state["goal_target"] = None
-                            state["planned_path"] = None
-                            state["navigation_state"] = "IDLE"
+                            clear_navigation_goal_locked()
                         post_job_callback(
                             f"/api/jobs/{job_id}/execution/completed",
                             {"status": "CANCELLED", "message": "Robot đã dừng theo yêu cầu hủy."},
@@ -308,10 +325,7 @@ def handle_command(envelope: dict):
         with state_lock:
             state["vx"] = 0.0
             state["az"] = 0.0
-            state["goal_target"] = None
-            state["planned_path"] = None
-            state["active_goal_id"] = None
-            state["navigation_state"] = "IDLE"
+            clear_navigation_goal_locked()
     elif cmd == "set_initial_pose":
         pose = data.get("pose") or data
         with state_lock:
@@ -328,14 +342,7 @@ def handle_command(envelope: dict):
         tyaw = target.get("theta", target.get("yaw"))
         tyaw = float(tyaw) if tyaw is not None else None
         with state_lock:
-            state["active_goal_id"] = cmd_id
-            state["goal_target"] = (tx, ty, tyaw)
-            state["planned_path"] = [
-                {"x": state["x"], "y": state["y"]},
-                {"x": (state["x"] + tx) / 2, "y": (state["y"] + ty) / 2},
-                {"x": tx, "y": ty},
-            ]
-            state["navigation_state"] = "NAVIGATING"
+            set_navigation_goal_locked(tx, ty, tyaw, goal_id=cmd_id)
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):
@@ -385,15 +392,9 @@ try:
                             state["yaw"] += rot_step if diff > 0 else -rot_step
                         else:
                             state["yaw"] = tyaw
-                            state["goal_target"] = None
-                            state["planned_path"] = None
-                            state["active_goal_id"] = None
-                            state["navigation_state"] = "IDLE"
+                            clear_navigation_goal_locked()
                     else:
-                        state["goal_target"] = None
-                        state["planned_path"] = None
-                        state["active_goal_id"] = None
-                        state["navigation_state"] = "IDLE"
+                        clear_navigation_goal_locked()
                 else:
                     step = min(0.25, dist)
                     state["yaw"] = math.atan2(dy, dx)
