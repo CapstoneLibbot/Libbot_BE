@@ -53,7 +53,8 @@ public class RobotHub(
             {
                 linear_x = clampedLx,
                 linear_y = clampedLy,
-                angular_z = clampedAz
+                angular_z = clampedAz,
+                max_wheel_speed_mm_s = Math.Round(maxLinear * 1000.0)
             },
             1,
             Context.ConnectionAborted);
