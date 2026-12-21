@@ -149,7 +149,7 @@ public sealed class BookGuidanceService(
         var job = new Job("Search & Guide to Book", $"Reader search: {(string.IsNullOrEmpty(queryText) ? "Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var runtimeId = RobotRuntimeIds.Default;
+        var runtimeId = request.RobotId.ToString("D");
         RobotWorkflowDocument workflowDocument;
         try
         {

@@ -178,7 +178,8 @@ public class JobController(
     {
         if (request.RobotId is not { } robotId || robotId == Guid.Empty)
             return BadRequest(new { message = "robotId is required." });
-        var mapId = request.MapId is { } mid && mid != Guid.Empty ? mid : (Guid?)null;
+        if (request.MapId is not { } mapId || mapId == Guid.Empty)
+            return BadRequest(new { message = "mapId is required." });
         if (!IsMobileReaderAuthorizedForRobot(robotId)) return Forbid();
         if (request.ScopeContext is { } context && context.ValueKind != JsonValueKind.Object)
             return BadRequest(new { message = "scopeContext must be a JSON object." });
@@ -192,8 +193,8 @@ public class JobController(
             && (workflow.Code ?? workflow.Type) is not ("SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY"))
             return Forbid();
         if (!workflow.IsActive) return Conflict("The workflow is inactive.");
-        if (!await jobData.RobotExistsAsync(robotId, cancellationToken)) return NotFound("Default robot not found.");
-        if (!await jobData.MapExistsAsync(mapId, cancellationToken)) return NotFound("Default map not found.");
+        if (!await jobData.RobotExistsAsync(robotId, cancellationToken)) return NotFound("Robot not found.");
+        if (!await jobData.MapExistsAsync(mapId, cancellationToken)) return NotFound("Map not found.");
         try
         {
             var contextNode = request.ScopeContext is { } supplied
@@ -690,8 +691,6 @@ public class JobController(
             {
                 robotReset[runtimeId] = "timed_out";
             }
-        }
-            robotReset[runtimeId] = "timeout_skipped";
         }
 
         return Ok(new

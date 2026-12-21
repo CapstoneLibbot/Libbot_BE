@@ -131,7 +131,7 @@ public sealed class FacilityGuidanceService(
         var job = new Job("Search & Guide to Facility", $"Reader facility search: {(string.IsNullOrEmpty(queryText) ? "Facility Guidance" : queryText)}",
             request.RobotId, loadedWorkflow.Id);
         job.Start();
-        var runtimeId = RobotRuntimeIds.Default;
+        var runtimeId = request.RobotId.ToString("D");
         RobotWorkflowDocument workflowDocument;
         try
         {

@@ -199,12 +199,6 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
             runtimeId = parsedRobotId.ToString("D");
             channel = topicParts[4] + "/" + topicParts[5];
         }
-        else if (topicParts.Length == 5 && topicParts[0] == "libot" && topicParts[1] == "v1")
-        {
-            runtimeId = topicParts[2].ToLowerInvariant();
-            if (runtimeId != RobotRuntimeIds.Default) return;
-            channel = topicParts[3] + "/" + topicParts[4];
-        }
         else
         {
             return;
@@ -252,10 +246,6 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
                         var registry = scope.ServiceProvider.GetService<IRobotSessionRegistry>();
                         if (registry is not null)
                             await registry.UpdateStatusAsync(statusRobotId, statusText ?? "offline", CancellationToken.None);
-                    }
-                    else if (string.Equals(statusText, "online", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _cameraStream.EnsureStreamingIfNeeded(runtimeId);
                     }
                     break;
             }
@@ -453,8 +443,7 @@ public sealed class RobotMqttClient : BackgroundService, IRobotCommandClient
 
     private static void ValidateRuntimeId(string runtimeId)
     {
-        if (!Guid.TryParse(runtimeId, out _)
-            && !string.Equals(runtimeId, RobotRuntimeIds.Default, StringComparison.Ordinal))
-            throw new ArgumentException($"Runtime id must be a valid robot GUID or '{RobotRuntimeIds.Default}'.", nameof(runtimeId));
+        if (!Guid.TryParse(runtimeId, out _))
+            throw new ArgumentException("Runtime id must be a valid robot GUID.", nameof(runtimeId));
     }
 }

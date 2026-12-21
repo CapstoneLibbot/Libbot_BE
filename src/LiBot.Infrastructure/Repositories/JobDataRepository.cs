@@ -108,7 +108,7 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         if (existingId.HasValue)
             return existingId.Value;
 
-        var serialNumber = $"RUNTIME-{RobotRuntimeIds.Default.ToUpperInvariant()}";
+        var serialNumber = "RUNTIME-REAL";
         var robot = await db.Robots.FirstOrDefaultAsync(
             item => item.SerialNumber == serialNumber,
             cancellationToken);

@@ -164,16 +164,17 @@ public sealed class JobTimeoutMonitor(
                     ? ProcessDataTimeout
                     : GeneralStepTimeout;
 
-        var runtime = runtimes.Get(RobotRuntimeIds.Default);
-        if (runtime is null || !runtime.Connected || runtime.Stale)
+        var session = job.RobotId != Guid.Empty ? sessions?.Get(job.RobotId) : null;
+        var isRobotOnline = session is not null && string.Equals(session.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase);
+        if (!isRobotOnline)
             timeout = TimeSpan.FromMinutes(2);
 
         var age = DateTimeOffset.UtcNow - lastUpdatedAt.Value;
         if (age < timeout) return null;
 
         var step = ReadString(state, "currentStepName") ?? ReadString(state, "currentStep") ?? "current step";
-        if (runtime is null || !runtime.Connected || runtime.Stale)
-            return $"Robot '{RobotRuntimeIds.Default}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
+        if (!isRobotOnline)
+            return $"Robot '{job.RobotId:D}' disconnected while job was at {step}; progress was not reported for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
 
         return $"No execution progress was reported at {step} for {Math.Max(1, (int)age.TotalMinutes)} minute(s).";
     }
@@ -185,13 +186,15 @@ public sealed class JobTimeoutMonitor(
         IJobDataService jobData,
         CancellationToken cancellationToken)
     {
-        var runtime = runtimes.Get(RobotRuntimeIds.Default);
-        if (runtime is null || !runtime.Connected || runtime.Stale) return;
+        if (job.RobotId == Guid.Empty) return;
+        var session = sessions?.Get(job.RobotId);
+        if (session is null || !string.Equals(session.ConnectionState, "ONLINE", StringComparison.OrdinalIgnoreCase)) return;
 
+        var robotIdStr = job.RobotId.ToString("D");
         try
         {
             var cancelRequest = new { command = "cancel_workflow", job_id = job.Id.ToString() };
-            using var response = await robotCommands.SendAsync(RobotRuntimeIds.Default, cancelRequest, cancellationToken, RobotCommandTimeout);
+            using var response = await robotCommands.SendAsync(robotIdStr, cancelRequest, cancellationToken, RobotCommandTimeout);
 
             if (HasStatus(response.RootElement, "accepted"))
             {
@@ -203,7 +206,7 @@ public sealed class JobTimeoutMonitor(
                 return;
             }
 
-            var robotState = await ReadRobotExecutionAsync(RobotRuntimeIds.Default, job.Id.ToString(), cancellationToken);
+            var robotState = await ReadRobotExecutionAsync(robotIdStr, job.Id.ToString(), cancellationToken);
             if (robotState is null) return;
 
             var robotExecution = robotState.Value.TryGetProperty("execution", out var nestedExecution)

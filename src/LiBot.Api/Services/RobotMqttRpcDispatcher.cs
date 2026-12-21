@@ -110,7 +110,6 @@ public sealed class RobotMqttRpcDispatcher(
 
         switch (operation)
         {
-            case "maps.latest": path = $"/api/robot-runtimes/{RobotRuntimeIds.Default}/maps/latest"; return true;
             case "maps.get" when id is not null: path = $"/api/maps/{Segment(id)}"; return true;
             case "maps.zones" when id is not null: path = $"/api/maps/{Segment(id)}/zones"; return true;
             case "maps.endpoints" when id is not null: path = $"/api/maps/{Segment(id)}/endpoints"; return true;
