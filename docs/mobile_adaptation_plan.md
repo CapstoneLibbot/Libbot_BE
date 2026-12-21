@@ -110,8 +110,10 @@
    - **Web Admin (`RobotMobilePairingCard`)**: Lắng nghe `MobileDeviceStatusChanged` để tự chuyển ngay từ màn hình mã 6 số đếm ngược sang **"Đã kết nối"** mà không cần reload.
    - **Mobile (`/(mobile)/_layout.tsx`)**: Lắng nghe `MobileDeviceStatusChanged`; nếu bị thu hồi hoặc bị thiết bị mới thay thế thì chuyển ngay sang `"revoked"` → `/pairing`.
 
-3. **Bảo vệ khu vực Cài đặt**:
-   - Khi đã `"paired"`, thao tác mở Cài đặt trên Mobile được bảo vệ bởi **mã PIN kỹ thuật** (tránh độc giả bấm nhầm ngắt kết nối). Chỉ khi `"unpaired"` / `"revoked"`, người dùng mới ở màn hình nhập mã 6 số toàn màn hình (kèm nút nhỏ mở cấu hình máy chủ nếu cần).
+3. **Bảo vệ khu vực Cài đặt & Tinh gọn cấu hình**:
+   - **Xóa hoàn toàn nút "Cài đặt"** khỏi menu công cộng của độc giả (`LiBotActionMenu` chỉ còn *Tìm sách* và *Tìm địa điểm*).
+   - Lối vào Cài đặt cho kỹ thuật viên được ẩn bằng thao tác **nhấn giữ khuôn mặt robot trên màn hình chờ 3 giây** → nhập **mã PIN kỹ thuật** → mở `SettingsScreen` (chỉ còn: trạng thái ghép nối Robot, **1 ô `serverUrl` duy nhất** tự suy ra `/api`, `/robotHub`, `ws://<host>:8000/ws/voice`, và 4 ô thời gian chờ). Xóa bỏ `voiceKioskId`, `signalRUrl`, `voiceWsUrl` riêng lẻ.
+   - Khi `"unpaired"` / `"revoked"`, màn hình `/pairing` hiện toàn màn hình với link nhỏ *"Cấu hình địa chỉ máy chủ"* ở góc dưới.
 
 ---
 
