@@ -114,3 +114,23 @@
   3. Gán map mới (`activate_map`) → Auto-Localization 4 lớp (hoặc chấm `InitialPose`) → `LOCALIZED` + `NavigationReady = true`.
   4. Bật Camera WebRTC (`MediaMTX`), lái tay `/operations`, thêm/sửa `Zone` khi robot đang chạy (tự replan).
   5. Chạy đủ 5 luồng nhiệm vụ (**Dẫn đường**, **Kiểm kê**, **Tuần tra** có `CAPTURE_IMAGE`, **Sạc pin**, **Idle Return to `PARK`**) không lỗi `NameError`, `401`, hay kẹt state.
+
+---
+
+### P7 — Đánh giá Khách quan & Kế hoạch Dọn sạch Logic cũ 100% (`Zero-Legacy Cleanup Plan`)
+
+#### 1. Đánh giá khách quan hiện trạng `Libbot_Robot/robot_app`
+- **Vấn đề thực tế:** Mặc dù luồng vận hành chính (`device.json`, MQTT `robot_id`, `activate_map`, `start_mapping`, `MediaMTX`) đã chạy theo kiến trúc mới, phần tầng `workflow` / `steps` / `hardware` vẫn bị **trộn lẫn giữa logic cũ và mới** (~65 dòng còn dính `execution_mode`, `"sim"`, `"real"`, `simulation_shelf_items`), gây khó đọc và dễ phát sinh lỗi ngầm (như vụ `NameError: execution_mode` ở `camera.py` vừa gặp).
+- **Phân loại mức độ an toàn khi dọn:**
+  - **Nhóm A — Dọn NGAY 100%, không ảnh hưởng BE/xe thật:** Toàn bộ `execution_mode`, `"sim"`, `"real"`, `simulation_shelf_items`, `"simulated"` (vì BE đã chạy migration `RemoveExecutionMode` và `sim` đã bị xóa khỏi repo).
+  - **Nhóm B — Dọn có điều kiện (cần khớp BE trước):** `mqtt_transport.request_http` (`robot/rpc-request`) và `media.upload-token`. Hiện tại BE vẫn giữ `RobotMqttRpcDispatcher` và các route `/api/workflow-data/*` đang dùng `[Authorize(Policy = AuthPolicies.RobotOrLibrarian)]` (JWT) chứ chưa mở auth bằng header `X-Robot-Id`/`X-Robot-Secret`. Nếu xóa `request_http` / `media_access_token` ngay khi BE chưa mở auth cho robot trên các route này thì Job Kiểm kê/Tuần tra/Dẫn đường sẽ bị `401`.
+
+#### 2. Kế hoạch dọn sạch chi tiết theo từng bước
+
+| Bước | Phạm vi file | Công việc cụ thể | Tiêu chí xong (`Done`) |
+|---|---|---|---|
+| **C1 — Gỡ `execution_mode` khỏi lớp Hardware & Evidence** | `hardware/patrol_evidence.py`, `hardware/patrol_obstacle_monitor.py`, `hardware/inventory_detection.py` | - Xóa tham số `execution_mode` khỏi `__init__` của `PatrolEvidenceUploader` & `PatrolObstacleMonitor`.<br/>- Xóa field `"execution_mode"` khỏi mọi JSON payload gửi lên `patrol/evidence`, `inventory/visual-checks`, `inventory/evidence`. | Không còn bất kỳ chữ `execution_mode` / `"real"` nào trong `robot_app/hardware/`. |
+| **C2 — Gỡ sạch nhánh `sim`/`real` khỏi các Steps** | `steps/scan.py`, `steps/process_data.py`, `steps/inventory_actions.py`, `steps/move.py`, `steps/camera.py` | - **`steps/scan.py`:** Xóa toàn bộ nhánh `if execution_mode == "sim"`, `simulation_shelf_items`, `"source": "simulated"`, và field `"execution_mode"`.<br/>- **`steps/process_data.py` & `steps/inventory_actions.py`:** Xóa tham số `execution_mode` khỏi mọi hàm `_op_*` / `execute` và bỏ `"execution_mode"` khỏi payload.<br/>- **`steps/move.py` & `steps/camera.py`:** Bỏ điều kiện `execution_mode == "real"` và bỏ truyền `execution_mode` vào `PatrolObstacleMonitor` / `PatrolEvidenceUploader`. | Không còn `execution_mode`, `"sim"`, `"real"`, `simulation` trong `robot_app/steps/`. |
+| **C3 — Dọn `core/` (`mqtt_transport.py` & `workflow_engine.py`)** | `core/mqtt_transport.py`, `core/workflow_engine.py` | - **`mqtt_transport.py`:** Bỏ tham số `execution_mode` trong `__init__`, bỏ `self.execution_mode`, bỏ `"execution_mode"` khỏi `robot/status` và `robot/command-reply`.<br/>- **`workflow_engine.py`:** Bỏ `_execution_mode`, bỏ `"execution_mode"` khỏi `executions`, `runtime_context`, và `job.execution.state`. | `grep -rnE "execution_mode\|\"sim\"\|\"real\"\|simulated" robot_app/` trả về **0 kết quả**. |
+| **C4 — Kiểm thử & Đồng bộ lại Unit Test** | `tests/` | - Sửa các mock test bị lệch chữ ký hàm (như `test_patrol_obstacle_monitor.py`, `test_workflow_execution.py`, `test_flow_1.py`, `test_scan_wait.py`).<br/>- Đảm bảo `pytest tests` xanh 100%. | Toàn bộ suite `pytest tests` pass 100% không fail. |
+| **C5 — Chuẩn hóa REST trực tiếp (sau khi BE mở Robot Auth)** | `LiBot.Api` + `core/mqtt_transport.py`, `steps/process_data.py` | - BE cho phép xác thực `X-Robot-Id` + `X-Robot-Secret` (hoặc Robot JWT từ `/api/device/token`) trên `/api/workflow-data/*` và `/api/book-guidance/*`.<br/>- Robot thay `mqtt_transport.request_http` & `media.upload-token` bằng 1 HTTP client chuẩn gắn Robot Auth, rồi xóa hẳn `robot/rpc-request` ở cả BE và Robot. | Không còn `robot/rpc-request` trong toàn hệ thống. |
