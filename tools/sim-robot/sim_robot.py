@@ -226,13 +226,21 @@ def run_workflow_async(job_id: str, steps: list):
             else:
                 time.sleep(0.8)
 
+            step_result = {"pose": {"x": state["x"], "y": state["y"], "yaw": state["yaw"]}}
+            if stype == "NOTIFY":
+                notify_content = params.get("content") or params.get("message")
+                notify_channel = params.get("channel") or "SPEAKER_TTS"
+                if notify_content:
+                    step_result["message"] = str(notify_content)
+                    step_result["channel"] = str(notify_channel)
+
             post_job_callback(
                 f"/api/jobs/{job_id}/execution/events/state",
                 {
                     "status": "STEP_COMPLETED",
                     "stepId": str(seq),
                     "stepType": stype,
-                    "result": {"pose": {"x": state["x"], "y": state["y"], "yaw": state["yaw"]}},
+                    "result": step_result,
                 },
             )
             if stype == "END":
