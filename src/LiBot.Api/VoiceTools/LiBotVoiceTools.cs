@@ -56,16 +56,12 @@ public sealed class LiBotVoiceTools(
                     SearchTextNormalizer.Normalize(b.Author).Contains(normalizedSearch, StringComparison.Ordinal))
                 .ToList();
             var totalMatches = filteredBooks.Count;
-            var matchedBooks = filteredBooks
-                .Take(ResultLimit)
-                .ToList();
-
-            var bookIds = matchedBooks.Select(b => b.Id).ToList();
-            var locations = bookIds.Count == 0
+            var matchedBookIds = filteredBooks.Select(b => b.Id).ToList();
+            var locations = matchedBookIds.Count == 0
                 ? []
                 : await (
                     from copy in db.BookItems.AsNoTracking()
-                    where bookIds.Contains(copy.BookId) && copy.Status == BookItemStatus.Available
+                    where matchedBookIds.Contains(copy.BookId) && copy.Status == BookItemStatus.Available
                     join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id into levels
                     from level in levels.DefaultIfEmpty()
                     join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id into shelves
@@ -91,7 +87,7 @@ public sealed class LiBotVoiceTools(
                     .ToListAsync(ct);
 
             var byBook = locations.GroupBy(l => l.BookId).ToDictionary(g => g.Key, g => g.ToList());
-            var items = matchedBooks.Select(b =>
+            var items = filteredBooks.Select(b =>
             {
                 byBook.TryGetValue(b.Id, out var locs);
                 locs ??= [];
@@ -104,25 +100,47 @@ public sealed class LiBotVoiceTools(
                 var chosen = onActiveMap ?? onCurrentFloor ?? locs.FirstOrDefault();
 
                 string guidanceStatus;
+                int priority;
                 if (locs.Count == 0)
+                {
                     guidanceStatus = "OUT_OF_STOCK";
+                    priority = 4;
+                }
                 else if (onActiveMap is not null)
+                {
                     guidanceStatus = robotState.ReadyForNavigation ? "CAN_GUIDE" : "ROBOT_UNAVAILABLE";
+                    priority = robotState.ReadyForNavigation ? 0 : 1;
+                }
                 else if (onCurrentFloor is not null)
-                    guidanceStatus = "SHELF_NOT_MAPPED";
+                {
+                    guidanceStatus = onCurrentFloor.EndpointMapId.HasValue ? "DIFFERENT_MAP" : "SHELF_NOT_MAPPED";
+                    priority = 2;
+                }
                 else
+                {
                     guidanceStatus = "DIFFERENT_FLOOR";
+                    priority = 3;
+                }
 
-                return new VoiceBookSearchItem(
-                    b.Id,
-                    b.Title,
-                    b.Author,
-                    chosen?.FloorName,
-                    chosen?.ShelfName,
-                    chosen?.LevelNumber,
-                    guidanceStatus,
-                    guidanceStatus == "CAN_GUIDE");
-            }).ToList();
+                return new
+                {
+                    Priority = priority,
+                    Item = new VoiceBookSearchItem(
+                        b.Id,
+                        b.Title,
+                        b.Author,
+                        chosen?.FloorName,
+                        chosen?.ShelfName,
+                        chosen?.LevelNumber,
+                        guidanceStatus,
+                        guidanceStatus == "CAN_GUIDE"),
+                };
+            })
+            .OrderBy(x => x.Priority)
+            .ThenBy(x => x.Item.Title)
+            .Take(ResultLimit)
+            .Select(x => x.Item)
+            .ToList();
 
             return new VoiceBookSearchResult(string.Empty, totalMatches, items);
         }
@@ -155,7 +173,7 @@ public sealed class LiBotVoiceTools(
                 where ep.IsActive
                     && ep.EndpointType == "WAYPOINT"
                     && map.Status == MapStatus.READY
-                select new { ep.Id, ep.Name, MapId = map.Id, FloorName = floor.Name })
+                select new { ep.Id, ep.Name, MapId = map.Id, FloorId = floor.Id, FloorName = floor.Name })
                 .ToListAsync(ct);
 
             var matchedLocations = allLocations
@@ -164,6 +182,7 @@ public sealed class LiBotVoiceTools(
             var totalMatches = matchedLocations.Count;
             var rows = matchedLocations
                 .OrderByDescending(x => robotState.ActiveMapId.HasValue && x.MapId == robotState.ActiveMapId.Value)
+                .ThenByDescending(x => robotState.ActiveFloorId.HasValue && x.FloorId == robotState.ActiveFloorId.Value)
                 .ThenBy(x => x.Name)
                 .Take(ResultLimit)
                 .ToList();
@@ -171,11 +190,12 @@ public sealed class LiBotVoiceTools(
             var items = rows.Select(r =>
             {
                 var sameMap = robotState.ActiveMapId.HasValue && r.MapId == robotState.ActiveMapId.Value;
-                var guidanceStatus = !sameMap
-                    ? "DIFFERENT_FLOOR"
-                    : robotState.ReadyForNavigation
-                        ? "CAN_GUIDE"
-                        : "ROBOT_UNAVAILABLE";
+                var sameFloor = robotState.ActiveFloorId.HasValue && r.FloorId == robotState.ActiveFloorId.Value;
+                var guidanceStatus = sameMap
+                    ? (robotState.ReadyForNavigation ? "CAN_GUIDE" : "ROBOT_UNAVAILABLE")
+                    : sameFloor
+                        ? "DIFFERENT_MAP"
+                        : "DIFFERENT_FLOOR";
                 return new VoiceLocationSearchItem(
                     r.Id,
                     r.Name,

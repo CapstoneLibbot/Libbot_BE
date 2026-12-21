@@ -349,7 +349,7 @@ public sealed class MobileController(
             else if (onActiveMap is not null)
                 guidanceStatus = state.RobotReadyForNavigation ? "CAN_GUIDE" : "ROBOT_UNAVAILABLE";
             else if (onCurrentFloor is not null)
-                guidanceStatus = "SHELF_NOT_MAPPED";
+                guidanceStatus = onCurrentFloor.EndpointMapId.HasValue ? "DIFFERENT_MAP" : "SHELF_NOT_MAPPED";
             else
                 guidanceStatus = "DIFFERENT_FLOOR";
 
@@ -404,12 +404,13 @@ public sealed class MobileController(
 
         var items = rawItems.Select(x =>
         {
+            var isCurrentFloor = state.ActiveFloorId.HasValue && x.FloorId == state.ActiveFloorId.Value;
             var isCurrentMap = state.ActiveMapId.HasValue && x.MapId == state.ActiveMapId.Value;
-            var guidanceStatus = !isCurrentMap
-                ? "DIFFERENT_FLOOR"
-                : state.RobotReadyForNavigation
-                    ? "CAN_GUIDE"
-                    : "ROBOT_UNAVAILABLE";
+            var guidanceStatus = isCurrentMap
+                ? (state.RobotReadyForNavigation ? "CAN_GUIDE" : "ROBOT_UNAVAILABLE")
+                : isCurrentFloor
+                    ? "DIFFERENT_MAP"
+                    : "DIFFERENT_FLOOR";
             return new
             {
                 facilityId = x.EndpointId,

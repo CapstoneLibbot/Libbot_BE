@@ -20,6 +20,7 @@ SYSTEM_PROMPT = (
     "4. Khi tìm thấy sách hoặc địa điểm: đọc ngắn gọn tên sách (kèm tên tác giả) và vị trí tầng/kệ/ngăn. "
     "Nếu guidanceStatus là CAN_GUIDE, hãy hỏi lịch sự xem độc giả có muốn robot dẫn đến đó không. "
     "Nếu guidanceStatus là DIFFERENT_FLOOR, hãy nói khéo sách/địa điểm nằm ở tầng đó, robot chỉ phục vụ trên tầng hiện tại và hướng dẫn độc giả lên tầng đó sẽ có người hỗ trợ. "
+    "Nếu guidanceStatus là DIFFERENT_MAP, hãy nói khéo sách/địa điểm nằm ở khu vực bản đồ khác với robot đang chạy nên robot không thể dẫn trực tiếp tới đó. "
     "Nếu OUT_OF_STOCK, SHELF_NOT_MAPPED hoặc ROBOT_UNAVAILABLE, hãy thông báo rõ lý do.\n"
     "5. Chỉ gọi start_book_guidance hoặc start_location_guidance khi độc giả đã chọn và xác nhận muốn robot dẫn đường."
 )
