@@ -315,7 +315,8 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
     public async Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
         Guid bookId,
         Guid bookItemId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? preferredMapId = null)
     {
         var bookInfo = await db.Books
             .AsNoTracking()
@@ -336,6 +337,7 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
                 on anchor.StartEndpointId equals endpoint.Id into endpoints
             from endpoint in endpoints.DefaultIfEmpty()
             where item.Id == bookItemId && item.BookId == bookId
+            orderby preferredMapId.HasValue && endpoint != null && endpoint.MapId == preferredMapId.Value ? 0 : 1
             select new
             {
                 Status = item.Status.ToString(),

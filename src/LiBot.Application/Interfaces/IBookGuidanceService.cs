@@ -33,7 +33,8 @@ public interface IBookGuidanceService
     Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
         Guid bookId,
         Guid bookItemId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        Guid? preferredMapId = null);
 
     Task<FeedbackResponse?> SaveFeedbackAsync(
         FeedbackRequest request,

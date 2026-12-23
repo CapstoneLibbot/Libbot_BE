@@ -144,10 +144,14 @@ public sealed class BookGuidanceController(
 
         if (request.BookId.HasValue && request.BookItemId.HasValue)
         {
+            var preferredMapId = request.RobotId != Guid.Empty
+                ? sessions.Get(request.RobotId)?.ReportedActiveMapId
+                : null;
             var target = await service.GetCopyStartTargetAsync(
                 request.BookId.Value,
                 request.BookItemId.Value,
-                cancellationToken);
+                cancellationToken,
+                preferredMapId);
             if (target is null) return NotFound("Book not found.");
             if (target.CopyStatus is null) return NotFound("Selected book copy was not found.");
             if (!string.Equals(target.CopyStatus, nameof(BookItemStatus.Available), StringComparison.OrdinalIgnoreCase))

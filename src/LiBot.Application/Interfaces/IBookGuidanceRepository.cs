@@ -33,7 +33,7 @@ public interface IBookGuidanceRepository
         CancellationToken cancellationToken,
         double? robotX = null,
         double? robotY = null);
-    Task<BookCopyStartTarget?> GetCopyStartTargetAsync(Guid bookId, Guid bookItemId, CancellationToken cancellationToken);
+    Task<BookCopyStartTarget?> GetCopyStartTargetAsync(Guid bookId, Guid bookItemId, CancellationToken cancellationToken, Guid? preferredMapId = null);
     Task<FeedbackResponse?> SaveFeedbackAsync(FeedbackRequest request, CancellationToken cancellationToken);
     Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken);
     Task<FeedbackResponse?> GetFeedbackByIdAsync(Guid feedbackId, CancellationToken cancellationToken);

@@ -67,8 +67,9 @@ public sealed class BookGuidanceService(
     public Task<BookCopyStartTarget?> GetCopyStartTargetAsync(
         Guid bookId,
         Guid bookItemId,
-        CancellationToken cancellationToken)
-        => books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken);
+        CancellationToken cancellationToken,
+        Guid? preferredMapId = null)
+        => books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken, preferredMapId);
 
     public Task<FeedbackResponse?> SaveFeedbackAsync(
         FeedbackRequest request,
