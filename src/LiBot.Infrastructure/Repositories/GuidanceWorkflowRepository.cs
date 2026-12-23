@@ -53,12 +53,26 @@ public sealed class GuidanceWorkflowRepository(LiBotDbContext db) : IGuidanceWor
         if (workflowDocument.Tasks.Count == 0 || workflowDocument.Tasks.Any(task => task.Steps.Count == 0))
             throw new InvalidOperationException("A guidance workflow must have at least one step in every task.");
 
+        var templateSteps = await db.TaskSteps.AsNoTracking()
+            .Where(item => item.WorkflowId == job.WorkflowId)
+            .OrderBy(item => item.SequenceNo)
+            .Select(item => new { item.Id, item.StepType })
+            .ToListAsync(cancellationToken);
+        var validStepIds = templateSteps.Select(item => item.Id).ToHashSet();
+
         var stepSequence = 0;
         foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
         {
             foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
-                db.JobSteps.Add(new JobStep(job.Id, step.TaskStepId, ++stepSequence, step.Type,
+            {
+                var fkStepId = validStepIds.Contains(step.TaskStepId)
+                    ? step.TaskStepId
+                    : templateSteps.FirstOrDefault(item => string.Equals(item.StepType, step.Type, StringComparison.OrdinalIgnoreCase))?.Id
+                      ?? templateSteps.FirstOrDefault()?.Id
+                      ?? step.TaskStepId;
+                db.JobSteps.Add(new JobStep(job.Id, fkStepId, ++stepSequence, step.Type,
                     step.Configuration.GetRawText()));
+            }
         }
 
         await db.SaveChangesAsync(cancellationToken);
