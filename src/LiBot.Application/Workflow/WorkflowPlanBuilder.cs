@@ -59,7 +59,9 @@ public sealed record BuiltWorkflowStep(
             ["type"] = Type,
             ["name"] = Name,
             ["params"] = Params,
-            ["transitions"] = Transitions ?? new Dictionary<string, string>()
+            ["output_mapping"] = Outputs ?? new Dictionary<string, string>(),
+            ["transitions"] = Transitions ?? new Dictionary<string, string>(),
+            ["policy"] = new Dictionary<string, object?>()
         };
         if (Outputs is { Count: > 0 })
             envelope["outputs"] = Outputs;
