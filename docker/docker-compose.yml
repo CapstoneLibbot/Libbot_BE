@@ -149,6 +149,7 @@ services:
       MTX_AUTHHTTPADDRESS: http://libbot-api:8080/api/internal/mediamtx/auth
       MTX_WEBRTC: "yes"
       MTX_WEBRTCADDRESS: ":8889"
+      MTX_WEBRTCADDITIONALHOSTS: ${MEDIAMTX_PUBLIC_HOST:-}
       MTX_RTSPADDRESS: ":8554"
     depends_on:
       libbot-api:
