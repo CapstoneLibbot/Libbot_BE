@@ -255,7 +255,8 @@ public sealed class BookGuidanceService(
 
         if (request.BookItemId is { } bookItemId)
         {
-            var copyTarget = await books.GetCopyStartTargetAsync(bookId, bookItemId, cancellationToken);
+            var copyTarget = await books.GetCopyStartTargetAsync(
+                bookId, bookItemId, cancellationToken, preferredEndpointId: request.EndpointId);
             if (copyTarget?.Endpoint is { } copyEndpoint
                 && double.IsFinite(copyEndpoint.X) && double.IsFinite(copyEndpoint.Y) && double.IsFinite(copyEndpoint.Theta))
             {
