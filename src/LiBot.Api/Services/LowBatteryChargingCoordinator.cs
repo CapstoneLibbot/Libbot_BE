@@ -22,7 +22,6 @@ namespace LiBot.Api.Services;
 public sealed class LowBatteryChargingCoordinator(
     IServiceScopeFactory scopeFactory,
     IRobotCommandClient robotCommands,
-    IdleReturnCoordinator idleReturn,
     IHubContext<RobotHub> hub,
     IConfiguration configuration,
     ILogger<LowBatteryChargingCoordinator> logger) : BackgroundService, IRobotTelemetryUpdatedHandler
@@ -370,7 +369,7 @@ public sealed class LowBatteryChargingCoordinator(
             if (battery > batteryThreshold)
                 return;
 
-            idleReturn.CancelIdleReturn(robotId);
+            scope.ServiceProvider.GetRequiredService<IdleReturnCoordinator>().CancelIdleReturn(robotId);
 
             var templateSteps = await db.TaskSteps.AsNoTracking()
                 .Where(s => s.WorkflowId == workflow.Id)
