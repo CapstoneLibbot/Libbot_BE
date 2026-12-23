@@ -240,7 +240,8 @@ public class JobController(
                 if (step.Configuration is not { ValueKind: JsonValueKind.Object } config)
                     throw new InvalidOperationException($"Workflow step {step.Sequence} configuration must be a JSON object.");
                 var updated = config;
-                if (step.Sequence == 1 && code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY")
+                if (step.Type.Equals("MOVE", StringComparison.OrdinalIgnoreCase)
+                    && code is "SEARCH_AND_GUIDE_TO_BOOK" or "SEARCH_AND_GUIDE_TO_FACILITY")
                 {
                     var node = JsonNode.Parse(config.GetRawText())!.AsObject();
                     if (contextNode["target"] is null)
@@ -262,7 +263,7 @@ public class JobController(
                     Parameters(node)["target"] = ReadTarget(contextNode["target"], "scopeContext.target");
                     updated = JsonSerializer.SerializeToElement(node);
                 }
-                else if (step.Sequence == 2 && code == "SEARCH_AND_GUIDE_TO_BOOK"
+                else if (step.Sequence > 1 && code == "SEARCH_AND_GUIDE_TO_BOOK"
                     && step.Type.Equals("NOTIFY", StringComparison.OrdinalIgnoreCase)
                     && bookResolution is not null)
                 {
