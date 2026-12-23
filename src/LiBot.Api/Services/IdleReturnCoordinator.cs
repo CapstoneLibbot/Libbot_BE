@@ -93,7 +93,8 @@ public sealed class IdleReturnCoordinator(
                 if (session is null
                     || session.ConnectionState != RobotConnectionStates.Online
                     || session.LocalizationState != RobotLocalizationStates.Localized
-                    || session.ReportedActiveMapId != mapId)
+                    || session.ReportedActiveMapId != mapId
+                    || session.IsCharging)
                 {
                     return;
                 }

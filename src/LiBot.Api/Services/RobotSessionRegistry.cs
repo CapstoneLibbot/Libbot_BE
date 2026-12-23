@@ -11,6 +11,7 @@ namespace LiBot.Api.Services;
 
 public sealed class RobotSessionRegistry(
     IServiceScopeFactory scopeFactory,
+    IServiceProvider serviceProvider,
     IHubContext<RobotHub> hub,
     IEnumerable<IRobotTelemetryUpdatedHandler> telemetryHandlers,
     ILogger<RobotSessionRegistry> logger) : BackgroundService, IRobotSessionRegistry
@@ -138,6 +139,8 @@ public sealed class RobotSessionRegistry(
         var session = _sessions.GetOrAdd(robotId, id => new SessionState(id));
         var now = DateTime.UtcNow;
 
+        var previousLocState = session.LocalizationState;
+        var previousMapId = session.ReportedActiveMapId;
         var locState = NormalizeLocalizationState(telemetry.LocalizationState);
         Guid? reportedMapId = Guid.TryParse(telemetry.ActiveMapId, out var parsedMap) ? parsedMap : null;
 
@@ -177,6 +180,16 @@ public sealed class RobotSessionRegistry(
         if (shouldPromote || stateChanged)
             await PublishSessionSignalRAsync(robotId, session, cancellationToken);
         await PublishTelemetrySignalRAsync(robotId, session, telemetry, cancellationToken);
+
+        if (locState == RobotLocalizationStates.Localized
+            && reportedMapId is Guid localizedMapId
+            && !telemetry.IsCharging
+            && (previousLocState != RobotLocalizationStates.Localized || previousMapId != localizedMapId))
+        {
+            var idleSec = session.EffectiveParams?.IdleReturnParkSec ?? 20;
+            serviceProvider.GetService<IdleReturnCoordinator>()
+                ?.ScheduleIdleReturn(robotId, localizedMapId, idleSec);
+        }
 
         foreach (var handler in telemetryHandlers)
         {
