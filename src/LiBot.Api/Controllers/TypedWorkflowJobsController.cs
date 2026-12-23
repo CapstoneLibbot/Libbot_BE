@@ -343,16 +343,31 @@ public sealed class TypedWorkflowJobsController(
     {
         idleReturn.CancelIdleReturn(robotId);
 
-        var tasks = builtSteps.Select(step => new RobotWorkflowTaskDocument(
-            Guid.NewGuid(),
-            step.Sequence,
-            step.Name,
-            null,
-            [new RobotWorkflowStepDocument(
+        var templateSteps = await db.TaskSteps.AsNoTracking()
+            .Where(s => s.WorkflowId == workflow.Id)
+            .OrderBy(s => s.SequenceNo)
+            .ToListAsync(cancellationToken);
+        if (templateSteps.Count == 0)
+            return Conflict(new { message = $"Workflow '{workflow.Name}' has no template steps configured." });
+
+        Guid ResolveWorkflowStepId(BuiltWorkflowStep step) =>
+            templateSteps.FirstOrDefault(t => string.Equals(t.StepType, step.Type, StringComparison.OrdinalIgnoreCase))?.Id
+            ?? templateSteps[0].Id;
+
+        var tasks = builtSteps.Select(step =>
+        {
+            var workflowStepId = ResolveWorkflowStepId(step);
+            return new RobotWorkflowTaskDocument(
                 Guid.NewGuid(),
                 step.Sequence,
-                step.Type,
-                JsonSerializer.SerializeToElement(step.ToRobotEnvelope()))])).ToList();
+                step.Name,
+                null,
+                [new RobotWorkflowStepDocument(
+                    workflowStepId,
+                    step.Sequence,
+                    step.Type,
+                    JsonSerializer.SerializeToElement(step.ToRobotEnvelope()))]);
+        }).ToList();
 
         var code = workflow.Code ?? workflow.Type;
         var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, tasks);
