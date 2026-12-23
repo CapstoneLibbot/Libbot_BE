@@ -28,7 +28,8 @@ public sealed class PatrolActionsController(
         "BUILD_PATROL_COVERAGE_PLAN",
         "CLASSIFY_PATROL_OBSERVATIONS",
         "UPDATE_PATH_COVERAGE",
-        "GENERATE_PATROL_REPORT"
+        "GENERATE_PATROL_REPORT",
+        "RECORD_PATROL_FAILURE"
     };
 
     [HttpPost]
@@ -103,8 +104,39 @@ public sealed class PatrolActionsController(
         "CLASSIFY_PATROL_OBSERVATIONS" => await ClassifyObservationsAsync(request, cancellationToken),
         "UPDATE_PATH_COVERAGE" => await UpdateCoverageAsync(request, cancellationToken),
         "GENERATE_PATROL_REPORT" => await GenerateReportAsync(request, cancellationToken),
+        "RECORD_PATROL_FAILURE" => await RecordPatrolFailureAsync(request, cancellationToken),
         _ => throw new PatrolActionException(StatusCodes.Status400BadRequest, "Unsupported patrol action.")
     };
+
+    private async Task<ActionResult> RecordPatrolFailureAsync(
+        PatrolActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var payload = request.Payload;
+        int? sequence = payload.TryGetProperty("sequence", out var seqEl) && seqEl.TryGetInt32(out var seq)
+            ? seq
+            : null;
+        Guid? endpointId = payload.TryGetProperty("endpoint_id", out var epEl)
+            && epEl.ValueKind == JsonValueKind.String
+            && Guid.TryParse(epEl.GetString(), out var parsedEp)
+            ? parsedEp
+            : null;
+        var reason = payload.TryGetProperty("reason", out var reasonEl) && reasonEl.ValueKind == JsonValueKind.String
+            ? reasonEl.GetString() ?? "Patrol point failed."
+            : "Patrol point failed.";
+
+        await dataService.RecordPatrolItemFailureAsync(request.JobId, sequence, endpointId, reason, cancellationToken);
+        await dataService.AppendJobStepDataAsync(request.JobId, "PATROL_POINT_FAILURE", JsonSerializer.Serialize(new
+        {
+            job_id = request.JobId,
+            sequence,
+            endpoint_id = endpointId,
+            reason,
+            failed_at_utc = DateTime.UtcNow
+        }), cancellationToken);
+
+        return new ActionResult(new { sequence, endpoint_id = endpointId, status = "FAILED", reason }, 1);
+    }
 
     private async Task<ActionResult> ResolveScopeAsync(
         PatrolActionRequest request, CancellationToken cancellationToken)

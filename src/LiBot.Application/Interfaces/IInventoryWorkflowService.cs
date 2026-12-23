@@ -22,6 +22,12 @@ public interface IInventoryWorkflowService
         string reviewedBy,
         string? note,
         CancellationToken cancellationToken);
+
+    Task<InventoryReportReviewResult> ReviewReportItemsAsync(
+        Guid jobId,
+        InventoryReportReviewItemsRequest request,
+        string reviewedBy,
+        CancellationToken cancellationToken);
 }
 
 public sealed record InventoryReportReviewResult(

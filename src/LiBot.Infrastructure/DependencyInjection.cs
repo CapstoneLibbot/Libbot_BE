@@ -47,7 +47,9 @@ public static class DependencyInjection
         services.AddScoped<IJobDataRepository, JobDataRepository>();
         services.AddScoped<IWorkflowDataRepository, WorkflowDataRepository>();
         services.AddScoped<IWorkflowReportsRepository, WorkflowReportsRepository>();
-        services.AddSingleton<IPatrolEvidenceStorage, S3CompatiblePatrolEvidenceStorage>();
+        services.AddSingleton<CloudflareR2ObjectStorageService>();
+        services.AddSingleton<IObjectStorageService>(sp => sp.GetRequiredService<CloudflareR2ObjectStorageService>());
+        services.AddSingleton<IPatrolEvidenceStorage>(sp => sp.GetRequiredService<CloudflareR2ObjectStorageService>());
         services.AddScoped<IInventoryWorkflowRepository, InventoryWorkflowRepository>();
         services.AddScoped<IInventoryWorkflowService, InventoryWorkflowService>();
         services.AddScoped<IWorkflowRepository, WorkflowRepository>();

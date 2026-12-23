@@ -1,5 +1,6 @@
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
+using LiBot.Application.Workflow;
 using LiBot.Domain.Enums;
 using LiBot.Domain.Job;
 using LiBot.Infrastructure.Persistence;
@@ -259,7 +260,9 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
     public async Task<BookTargetResolution?> GetBookTargetResolutionAsync(
         Guid bookId,
         Guid? mapId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double? robotX = null,
+        double? robotY = null)
     {
         var query =
             from copy in db.BookItems.AsNoTracking()
@@ -268,22 +271,45 @@ public sealed class BookGuidanceRepository(LiBotDbContext db) : IBookGuidanceRep
             join level in db.ShelfLevels.AsNoTracking() on copy.CurrentShelfLevelId equals level.Id
             join shelf in db.Shelves.AsNoTracking() on level.ShelfId equals shelf.Id
             join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
-            join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
-            where endpoint.IsActive && (!mapId.HasValue || endpoint.MapId == mapId.Value)
+            join startEp in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals startEp.Id
+            join endEp in db.Endpoints.AsNoTracking() on anchor.EndEndpointId equals endEp.Id into endEps
+            from endEp in endEps.DefaultIfEmpty()
+            where startEp.IsActive && (!mapId.HasValue || startEp.MapId == mapId.Value)
             orderby copy.Barcode
-            select new BookTargetResolution(
+            select new
+            {
                 book.Title,
-                shelf.Name,
+                ShelfName = shelf.Name,
                 level.LevelNumber,
-                new NavigationEndpoint(
-                    endpoint.Id,
-                    endpoint.MapId,
-                    endpoint.Name,
-                    endpoint.PositionX,
-                    endpoint.PositionY,
-                    endpoint.Theta));
+                Start = new GuidanceTargetEndpoint(
+                    startEp.Id, startEp.Name, startEp.PositionX, startEp.PositionY, startEp.Theta),
+                StartMapId = startEp.MapId,
+                End = endEp != null && endEp.IsActive && (!mapId.HasValue || endEp.MapId == mapId.Value)
+                    ? new GuidanceTargetEndpoint(
+                        endEp.Id, endEp.Name, endEp.PositionX, endEp.PositionY, endEp.Theta)
+                    : null,
+                EndMapId = endEp != null ? endEp.MapId : startEp.MapId,
+            };
 
-        return await query.FirstOrDefaultAsync(cancellationToken);
+        var match = await query.FirstOrDefaultAsync(cancellationToken);
+        if (match is null) return null;
+
+        var chosen = WorkflowPlanBuilder.SelectNearestEndpoint(match.Start, match.End, robotX, robotY);
+        var chosenMapId = match.End is not null && chosen.EndpointId == match.End.EndpointId
+            ? match.EndMapId
+            : match.StartMapId;
+
+        return new BookTargetResolution(
+            match.Title,
+            match.ShelfName,
+            match.LevelNumber,
+            new NavigationEndpoint(
+                chosen.EndpointId,
+                chosenMapId,
+                chosen.Name,
+                chosen.X,
+                chosen.Y,
+                chosen.Theta));
     }
 
     public async Task<BookCopyStartTarget?> GetCopyStartTargetAsync(

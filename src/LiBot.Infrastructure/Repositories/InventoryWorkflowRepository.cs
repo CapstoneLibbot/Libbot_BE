@@ -300,14 +300,79 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
                 if (detail is null)
                 {
                     detail = new InventoryReportDetail(report.Id, item.BookItemId, item.QrCode,
-                        item.ExpectedShelfLevelId, item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result);
+                        item.ExpectedShelfLevelId, item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result,
+                        isTilted: item.IsTilted);
                     existing.Add(detail);
                     db.InventoryReportDetails.Add(detail);
                 }
-                else detail.UpdateObservation(item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result);
+                else detail.UpdateObservation(item.ActualShelfLevelId, InventoryReportDetailStatus.Complete, result,
+                    isTilted: item.IsTilted);
             }
         }
         return eventId;
+    }
+
+    public async Task<int> ReviewReportItemsAsync(
+        Guid jobId,
+        InventoryReportReviewItemsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var report = await db.InventoryReports.SingleOrDefaultAsync(r => r.JobId == jobId, cancellationToken)
+            ?? throw new KeyNotFoundException("The inventory report for this job was not found.");
+
+        var detailsQuery = db.InventoryReportDetails.Where(d => d.ReportId == report.Id);
+        if (request.DetailIds is { Length: > 0 })
+        {
+            var idSet = request.DetailIds.Where(id => id != Guid.Empty).ToHashSet();
+            detailsQuery = detailsQuery.Where(d => idSet.Contains(d.Id));
+        }
+        else if (request.ShelfLevelId is Guid levelId && levelId != Guid.Empty)
+        {
+            detailsQuery = detailsQuery.Where(d => d.ExpectedShelfLevelId == levelId || d.DetectedShelfLevelId == levelId);
+        }
+        else if (request.ShelfId is Guid shelfId && shelfId != Guid.Empty)
+        {
+            var levelIds = await db.ShelfLevels.AsNoTracking()
+                .Where(l => l.ShelfId == shelfId)
+                .Select(l => l.Id)
+                .ToListAsync(cancellationToken);
+            detailsQuery = detailsQuery.Where(d =>
+                (d.ExpectedShelfLevelId.HasValue && levelIds.Contains(d.ExpectedShelfLevelId.Value))
+                || (d.DetectedShelfLevelId.HasValue && levelIds.Contains(d.DetectedShelfLevelId.Value)));
+        }
+
+        var details = await detailsQuery.ToListAsync(cancellationToken);
+        if (details.Count == 0)
+            return 0;
+
+        var targetReviewStatus = request.Approve
+            ? InventoryReportDetailReviewStatus.Approved
+            : InventoryReportDetailReviewStatus.Rejected;
+
+        var updates = new List<InventoryBookItemUpdate>();
+        foreach (var detail in details)
+        {
+            detail.SetReviewStatus(targetReviewStatus);
+            if (!request.Approve || !detail.BookItemId.HasValue)
+                continue;
+
+            var statusStr = detail.Result switch
+            {
+                InventoryReportDetailResult.Misplaced => "Misplaced",
+                InventoryReportDetailResult.Missing => "Missing",
+                _ => "Available"
+            };
+            var targetLevelId = detail.Result == InventoryReportDetailResult.Missing
+                ? detail.ExpectedShelfLevelId
+                : detail.DetectedShelfLevelId ?? detail.ExpectedShelfLevelId;
+            updates.Add(new InventoryBookItemUpdate(detail.BookItemId.Value, targetLevelId, statusStr));
+        }
+
+        if (updates.Count > 0)
+            await StageBookItemsAsync(updates, cancellationToken);
+
+        await db.SaveChangesAsync(cancellationToken);
+        return details.Count;
     }
 
     public async Task<IReadOnlyList<string?>> GetJobEventDataAsync(

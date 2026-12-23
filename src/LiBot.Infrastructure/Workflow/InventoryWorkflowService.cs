@@ -46,6 +46,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 "RESOLVE_INVENTORY_SCOPE" => await ResolveScopeAsync(request.Payload, cancellationToken),
                 "ADVANCE_INVENTORY_SCOPE" => AdvanceScope(request.Payload),
                 "VERIFY_BOOK" => await VerifyBooksAsync(request, cancellationToken),
+                "RECORD_SHELF_FAILURE" => await RecordShelfFailureAsync(request, cancellationToken),
                 "UPDATE_BOOK_ITEM_INVENTORY_STATUS" => await UpdateStatusesAsync(request.Payload, cancellationToken),
                 "GENERATE_REPORT" => await GenerateReportAsync(request, cancellationToken),
                 _ => throw new ArgumentException($"Unsupported inventory action '{action}'.")
@@ -159,6 +160,48 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         return new InventoryReportReviewResult(jobId, statusValue, reviewedBy, reviewedAt, appliedUpdates, note);
     }
 
+    public async Task<InventoryReportReviewResult> ReviewReportItemsAsync(
+        Guid jobId,
+        InventoryReportReviewItemsRequest request,
+        string reviewedBy,
+        CancellationToken cancellationToken)
+    {
+        var updated = await repository.ReviewReportItemsAsync(jobId, request, cancellationToken);
+        var statusValue = request.Approve ? "APPROVED" : "REJECTED";
+        var reviewedAt = DateTimeOffset.UtcNow;
+        var reviewPayload = JsonSerializer.Serialize(new
+        {
+            status = statusValue,
+            shelfId = request.ShelfId,
+            shelfLevelId = request.ShelfLevelId,
+            detailIds = request.DetailIds,
+            reviewedBy,
+            reviewedAtUtc = reviewedAt,
+            appliedUpdates = updated,
+            note = request.Note
+        });
+        await repository.AppendJobStepDataAsync(jobId, ReportReviewEventType, reviewPayload, cancellationToken);
+        return new InventoryReportReviewResult(jobId, statusValue, reviewedBy, reviewedAt, updated, request.Note);
+    }
+
+    private async Task<(object Data, int AffectedRecords)> RecordShelfFailureAsync(
+        InventoryWorkflowActionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var shelfId = ReadGuid(request.Payload, "shelf_id", "shelfId");
+        var reason = ReadOptionalString(request.Payload, "reason", "message") ?? "Shelf scan failed.";
+        var failureData = JsonSerializer.Serialize(new
+        {
+            job_id = request.JobId,
+            shelf_id = shelfId,
+            status = "FAILED",
+            reason,
+            failed_at_utc = DateTime.UtcNow
+        });
+        await repository.AppendJobStepDataAsync(request.JobId, "INVENTORY_SHELF_FAILURE", failureData, cancellationToken);
+        return (new { shelf_id = shelfId, status = "FAILED", reason }, 1);
+    }
+
     private async Task<(object Data, int AffectedRecords)> ResolveScopeAsync(
         JsonElement payload,
         CancellationToken cancellationToken)
@@ -199,8 +242,8 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             ?? throw new KeyNotFoundException("The inventory shelf or its navigation endpoint was not found.");
         var scans = ReadScanItems(payload);
         var levelByNumber = shelf.Levels.ToDictionary(item => item.LevelNumber, item => item.Id);
-        if (levelByNumber.Count != 2 || !levelByNumber.ContainsKey(1) || !levelByNumber.ContainsKey(2))
-            throw new InvalidOperationException($"Shelf '{shelf.ShelfCode}' must have exactly levels 1 and 2 configured.");
+        if (levelByNumber.Count == 0)
+            throw new InvalidOperationException($"Shelf '{shelf.ShelfCode}' has no shelf levels configured.");
         if (scans.Any(item => string.IsNullOrWhiteSpace(item.QrCode) || !levelByNumber.ContainsKey(item.LevelNumber)))
             throw new ArgumentException("Each scanned item must contain a QR code and a valid shelf level.");
 
@@ -210,34 +253,30 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         var booksByCode = books.GroupBy(item => item.QrCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         var verified = new List<VerifiedInventoryBookItem>();
-        var updates = new List<InventoryBookItemUpdate>();
         var issueDetected = false;
 
         foreach (var group in scans.Where(item => !string.IsNullOrWhiteSpace(item.QrCode))
                      .GroupBy(item => item.QrCode.Trim(), StringComparer.OrdinalIgnoreCase))
         {
             var actualLevelId = levelByNumber[group.First().LevelNumber];
+            var isTilted = group.Any(item => item.IsTilted);
 
             if (!booksByCode.TryGetValue(group.Key, out var book))
             {
                 issueDetected = true;
-                verified.Add(new VerifiedInventoryBookItem(null, group.Key, null, actualLevelId, "UNKNOWN", false, false, false));
+                verified.Add(new VerifiedInventoryBookItem(null, group.Key, null, actualLevelId, "UNKNOWN", false, false, false, isTilted));
                 continue;
             }
 
             var misplaced = book.ExpectedShelfLevelId != actualLevelId;
             var status = misplaced ? "MISPLACED" : "AVAILABLE";
-            issueDetected |= misplaced;
+            issueDetected |= misplaced || isTilted;
             verified.Add(new VerifiedInventoryBookItem(book.Id, group.Key, book.ExpectedShelfLevelId,
-                actualLevelId, status, true, misplaced, false));
-            updates.Add(new InventoryBookItemUpdate(book.Id, actualLevelId, misplaced ? "Misplaced" : "Available"));
+                actualLevelId, status, true, misplaced, false, isTilted));
         }
 
-        var applyImmediately = isNewContract || (TryGet(payload, "apply_immediately", out var applyEl)
-            && applyEl.ValueKind == JsonValueKind.True);
-        var affected = !isNewContract && applyImmediately && updates.Count > 0
-            ? await repository.UpdateBookItemsAsync(updates, cancellationToken)
-            : 0;
+        // Read-only during robot run: BookItems is only updated when a librarian approves the report.
+        var affected = 0;
         var missingQrBooks = TryGet(request.Payload, "missing_qr_books", out var missingQrEl) && missingQrEl.ValueKind == JsonValueKind.Array
             ? missingQrEl.Clone()
             : JsonDocument.Parse("[]").RootElement.Clone();
@@ -256,7 +295,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         };
         if (isNewContract)
             affected = await repository.SaveShelfScanAndUpdateAsync(request.JobId, JsonSerializer.Serialize(scanEvent),
-                verified, scans, updates, cancellationToken);
+                verified, scans, Array.Empty<InventoryBookItemUpdate>(), cancellationToken);
         else
             await repository.SaveShelfScanAsync(request.JobId, JsonSerializer.Serialize(scanEvent), verified, scans, cancellationToken);
 

@@ -227,7 +227,9 @@ public sealed class LiBotVoiceTools(
             if (!robotState.ReadyForNavigation || robotState.RobotId == Guid.Empty || robotState.ActiveMapId is not Guid mapId)
                 return VoiceBookGuidanceResult.Unavailable();
 
-            var resolution = await books.GetBookTargetResolutionAsync(bookId, mapId, ct);
+            var robotPose = sessions.Get(robotState.RobotId)?.LatestTelemetry?.Pose;
+            var resolution = await books.GetBookTargetResolutionAsync(
+                bookId, mapId, ct, robotPose?.X, robotPose?.Y);
             if (resolution is null)
                 return VoiceBookGuidanceResult.NotAvailable();
 
@@ -240,7 +242,7 @@ public sealed class LiBotVoiceTools(
             if (busyJob is not null)
                 return VoiceBookGuidanceResult.Unavailable();
 
-            var notifyText = $"Đã đến {resolution.ShelfName}, ngăn {resolution.LevelNumber}, vị trí sách {resolution.BookTitle}.";
+            var notifyText = $"Đã đến vị trí sách {resolution.BookTitle}.";
             var scopeContext = new JsonObject
             {
                 ["map_id"] = mapId.ToString("D"),
@@ -263,9 +265,12 @@ public sealed class LiBotVoiceTools(
                 $"Hướng dẫn tới sách: {resolution.BookTitle}",
                 query,
                 scopeContext,
-                resolution.Endpoint.X,
-                resolution.Endpoint.Y,
-                resolution.Endpoint.Theta,
+                new GuidanceTargetEndpoint(
+                    resolution.Endpoint.EndpointId,
+                    resolution.Endpoint.Name,
+                    resolution.Endpoint.X,
+                    resolution.Endpoint.Y,
+                    resolution.Endpoint.Theta),
                 notifyText,
                 ct);
 
@@ -329,9 +334,12 @@ public sealed class LiBotVoiceTools(
                 $"Hướng dẫn tới: {endpoint.Name}",
                 query,
                 scopeContext,
-                endpoint.PositionX,
-                endpoint.PositionY,
-                endpoint.Theta,
+                new GuidanceTargetEndpoint(
+                    endpoint.Id,
+                    endpoint.Name,
+                    endpoint.PositionX,
+                    endpoint.PositionY,
+                    endpoint.Theta),
                 notifyText,
                 ct);
 
@@ -352,33 +360,33 @@ public sealed class LiBotVoiceTools(
         string jobName,
         string? description,
         JsonObject scopeContext,
-        double x,
-        double y,
-        double theta,
+        GuidanceTargetEndpoint target,
         string notifyContent,
         CancellationToken ct)
     {
-        var steps = await jobData.GetWorkflowStepsAsync(workflow.Id, ct);
-        var tasks = new List<RobotWorkflowTaskDocument>();
-        foreach (var step in steps.OrderBy(s => s.Sequence))
-        {
-            var node = step.Configuration is { ValueKind: JsonValueKind.Object } cfg
-                ? JsonNode.Parse(cfg.GetRawText())!.AsObject()
-                : new JsonObject();
-            var parameters = node["params"] as JsonObject ?? new JsonObject();
-            if (step.Sequence == 1)
-            {
-                parameters["target"] = new JsonObject { ["x"] = x, ["y"] = y, ["theta"] = theta };
-                node["params"] = parameters;
-            }
-            else if (step.Sequence == 2 && step.Type.Equals("NOTIFY", StringComparison.OrdinalIgnoreCase))
-            {
-                parameters["content"] = notifyContent;
-                node["params"] = parameters;
-            }
-            var stepDoc = new RobotWorkflowStepDocument(step.Id, step.Sequence, step.Type, JsonSerializer.SerializeToElement(node));
-            tasks.Add(new RobotWorkflowTaskDocument(step.Id, step.Sequence, step.Name, step.Description, [stepDoc]));
-        }
+        var templateSteps = await jobData.GetWorkflowStepsAsync(workflow.Id, ct);
+        var startNotifyText = ReadGuidanceNotify(templateSteps, 1) ?? "Mời bạn đi theo tôi.";
+        var startWaitSec = ReadGuidanceWaitSec(templateSteps, 2) ?? 2.0;
+        var arrivalWaitSec = ReadGuidanceWaitSec(templateSteps, 5) ?? 4.0;
+
+        var builtSteps = WorkflowPlanBuilder.BuildGuidancePlan(
+            target,
+            notifyContent,
+            startNotifyText: startNotifyText,
+            startWaitSec: startWaitSec,
+            arrivalWaitSec: arrivalWaitSec,
+            successMessage: "Đã hoàn thành dẫn đường.");
+
+        var tasks = builtSteps.Select(step => new RobotWorkflowTaskDocument(
+            Guid.NewGuid(),
+            step.Sequence,
+            step.Name,
+            null,
+            [new RobotWorkflowStepDocument(
+                Guid.NewGuid(),
+                step.Sequence,
+                step.Type,
+                JsonSerializer.SerializeToElement(step.ToRobotEnvelope()))])).ToList();
 
         var code = workflow.Code ?? workflow.Type;
         var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, tasks);
@@ -413,6 +421,22 @@ public sealed class LiBotVoiceTools(
         }
 
         return (job.Id, true);
+    }
+
+    private static string? ReadGuidanceNotify(IReadOnlyList<WorkflowStepResponse> steps, int sequence)
+    {
+        var step = steps.FirstOrDefault(s => s.Sequence == sequence && s.Type.Equals("NOTIFY", StringComparison.OrdinalIgnoreCase));
+        if (step?.Configuration is not { ValueKind: JsonValueKind.Object } cfg) return null;
+        if (cfg.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object) cfg = p;
+        return cfg.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+    }
+
+    private static double? ReadGuidanceWaitSec(IReadOnlyList<WorkflowStepResponse> steps, int sequence)
+    {
+        var step = steps.FirstOrDefault(s => s.Sequence == sequence && s.Type.Equals("WAIT", StringComparison.OrdinalIgnoreCase));
+        if (step?.Configuration is not { ValueKind: JsonValueKind.Object } cfg) return null;
+        if (cfg.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object) cfg = p;
+        return cfg.TryGetProperty("duration_sec", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var v) ? v : null;
     }
 
     private async Task<(Guid RobotId, Guid? ActiveMapId, Guid? ActiveFloorId, bool ReadyForNavigation)> ResolveRobotStateAsync(

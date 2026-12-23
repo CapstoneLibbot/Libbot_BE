@@ -554,7 +554,10 @@ public sealed class WorkflowDataController(
 
             var legacyKey = EvidenceObjectKey.LegacyPatrol(request.JobId, evidenceId);
             var objectKey = string.IsNullOrWhiteSpace(request.ImageBase64) && request.ObjectKey == legacyKey
-                ? legacyKey : EvidenceObjectKey.ForDate(request.JobId, evidenceId, request.ObservedAtUtc);
+                ? legacyKey
+                : request.Sequence.HasValue || request.EndpointId.HasValue
+                    ? ObjectStorageKey.PatrolEndpointImage(request.JobId, request.Sequence ?? 1, request.EndpointName, evidenceId, request.ObservedAtUtc)
+                    : EvidenceObjectKey.ForDate(request.JobId, evidenceId, request.ObservedAtUtc);
             var uploadStatus = string.IsNullOrWhiteSpace(request.UploadStatus)
                 ? "UPLOADED"
                 : request.UploadStatus.Trim().ToUpperInvariant();
@@ -629,6 +632,17 @@ public sealed class WorkflowDataController(
                 size_bytes = imageSize
             });
             await dataService.AppendJobStepDataAsync(request.JobId, eventType, data, cancellationToken);
+            if (uploadStatus == "UPLOADED" && (request.EndpointId.HasValue || request.Sequence.HasValue))
+            {
+                await dataService.RecordPatrolItemCapturedAsync(
+                    request.JobId,
+                    request.Sequence,
+                    request.EndpointId,
+                    request.EndpointName,
+                    objectKey,
+                    observedAt.UtcDateTime,
+                    cancellationToken);
+            }
             await UpdatePatrolReportImagesAsync(request.JobId, cancellationToken);
 
             if (request.NotifyLibrarian && category is not null)
@@ -647,6 +661,28 @@ public sealed class WorkflowDataController(
             });
         }
         finally { PatrolEvidenceLock.Release(); }
+    }
+
+    /// <summary>Trả về báo cáo tuần tra chi tiết theo từng điểm và ảnh R2 tương ứng.</summary>
+    [HttpGet("patrol/reports/{jobId:guid}")]
+    public async Task<IActionResult> GetPatrolReportByJobId(Guid jobId, CancellationToken cancellationToken)
+    {
+        if (jobId == Guid.Empty)
+            return BadRequest(new { message = "A valid jobId is required." });
+
+        var report = await dataService.GetPatrolReportDetailAsync(jobId, cancellationToken);
+        if (report is null)
+            return NotFound(new { message = "Patrol report not found." });
+
+        var items = report.Items.Select(item =>
+        {
+            var imageUrl = !string.IsNullOrWhiteSpace(item.ObjectKey) && patrolEvidenceStorage.IsConfigured
+                ? patrolEvidenceStorage.CreateDownloadUrl(item.ObjectKey, TimeSpan.FromMinutes(15))
+                : null;
+            return item with { ImageUrl = imageUrl };
+        }).ToList();
+
+        return Ok(report with { Items = items });
     }
 
     /// <summary>Returns a short-lived download URL for evidence attached to the requested job.</summary>
@@ -894,6 +930,7 @@ public sealed class PatrolEvidenceRequest
     public Guid EvidenceId { get; init; }
     public Guid ObservationId { get; init; }
     public string EvidenceType { get; init; } = "OBSERVATION";
+    public int? Sequence { get; init; }
     public Guid? EndpointId { get; init; }
     public string? EndpointName { get; init; }
     public string? Category { get; init; }

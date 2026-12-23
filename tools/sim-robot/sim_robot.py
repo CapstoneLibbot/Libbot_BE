@@ -177,7 +177,7 @@ def send_command_response(correlation_id: str | None, payload: dict, success: bo
     client.publish(TOPIC_RESPONSE, json.dumps(msg), qos=1)
 
 
-def post_job_callback(path: str, body: dict):
+def post_job_callback(path: str, body: dict) -> tuple[int, dict]:
     try:
         req = urllib.request.Request(
             f"{API_BASE}{path}",
@@ -189,10 +189,39 @@ def post_job_callback(path: str, body: dict):
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
             print(f"[sim_robot] POST {path} -> HTTP {resp.status}", flush=True)
+            return resp.status, json.loads(raw) if raw.strip() else {}
     except Exception as ex:
         print(f"[sim_robot] POST {path} error: {ex}", flush=True)
+        return 500, {"error": str(ex)}
+
+
+def _build_test_jpeg_b64() -> str:
+    """Create a minimal valid JPEG (or load sample shelf image if SIM_SHELF_IMAGE_PATH is set)."""
+    sample_path = os.environ.get("SIM_SHELF_IMAGE_PATH", "").strip()
+    if sample_path and os.path.isfile(sample_path):
+        with open(sample_path, "rb") as f:
+            return base64.b64encode(f.read()).decode("ascii")
+    try:
+        from PIL import Image
+        import io
+
+        img = Image.new("RGB", (640, 480), (245, 245, 245))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        # Minimal valid 1x1 JPEG bytes fallback
+        minimal_jpeg = bytes.fromhex(
+            "ffd8ffe000104a46494600010101004800480000ffdb00430003020203020203030303"
+            "04030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b10"
+            "16101113141515150c0f171816141812141514ffc0000b080001000101011100ffc400"
+            "14000100000000000000000000000000000009ffc40014100100000000000000000000"
+            "000000000000ffda0008010100003f00d2cf20ffd9"
+        )
+        return base64.b64encode(minimal_jpeg).decode("ascii")
 
 
 cancel_requested_jobs = set()
@@ -201,67 +230,215 @@ cancel_requested_jobs = set()
 def run_workflow_async(job_id: str, steps: list):
     def _run():
         print(f"[sim_robot] Running workflow job={job_id} ({len(steps)} steps)", flush=True)
-        for idx, step in enumerate(steps):
+        step_by_id = {}
+        ordered_ids = []
+        for idx, s in enumerate(steps):
+            sid = str(s.get("id") or s.get("sequence") or (idx + 1))
+            step_by_id[sid] = s
+            ordered_ids.append(sid)
+
+        if not ordered_ids:
+            post_job_callback(f"/api/jobs/{job_id}/execution/completed", {"status": "SUCCEEDED", "message": "Empty workflow."})
+            return
+
+        ctx = {"scanned_items": [], "missing_qr_books": [], "last_error": ""}
+        current_id = ordered_ids[0]
+        visited = 0
+
+        while current_id and current_id in step_by_id and visited < 500:
+            visited += 1
             if job_id in cancel_requested_jobs:
                 post_job_callback(
                     f"/api/jobs/{job_id}/execution/completed",
                     {"status": "CANCELLED", "message": "Robot đã dừng theo yêu cầu hủy."},
                 )
                 return
-            seq = step.get("sequence") or str(idx + 1)
+
+            step = step_by_id[current_id]
+            seq = str(step.get("sequence") or current_id)
             stype = (step.get("type") or "STEP").upper()
             params = step.get("params") or {}
+            transitions = step.get("transitions") or {}
+
             post_job_callback(
                 f"/api/jobs/{job_id}/execution/events/state",
                 {
                     "status": "RUNNING",
-                    "stepId": str(seq),
+                    "stepId": current_id,
                     "stepType": stype,
                     "message": f"Đang thực hiện bước {seq} ({stype})",
                 },
             )
-            target = params.get("target")
-            if isinstance(target, dict) and "x" in target and "y" in target:
-                tx, ty = float(target["x"]), float(target["y"])
-                tyaw = target.get("theta", target.get("yaw"))
-                tyaw = float(tyaw) if tyaw is not None else None
-                with state_lock:
-                    set_navigation_goal_locked(tx, ty, tyaw, goal_id=f"{job_id}:{seq}")
-                for _ in range(40):
-                    if job_id in cancel_requested_jobs:
-                        with state_lock:
-                            clear_navigation_goal_locked()
-                        post_job_callback(
-                            f"/api/jobs/{job_id}/execution/completed",
-                            {"status": "CANCELLED", "message": "Robot đã dừng theo yêu cầu hủy."},
-                        )
-                        return
-                    time.sleep(0.25)
-                    with state_lock:
-                        if state["goal_target"] is None:
-                            break
-            else:
-                time.sleep(0.8)
 
+            step_ok = True
             step_result = {"pose": {"x": state["x"], "y": state["y"], "yaw": state["yaw"]}}
-            if stype == "NOTIFY":
+
+            if stype == "MOVE":
+                target = params.get("target")
+                if isinstance(target, dict) and "x" in target and "y" in target:
+                    tx, ty = float(target["x"]), float(target["y"])
+                    tyaw = target.get("theta", target.get("yaw"))
+                    tyaw = float(tyaw) if tyaw is not None else None
+                    with state_lock:
+                        set_navigation_goal_locked(tx, ty, tyaw, goal_id=f"{job_id}:{seq}")
+                    for _ in range(40):
+                        if job_id in cancel_requested_jobs:
+                            with state_lock:
+                                clear_navigation_goal_locked()
+                            post_job_callback(
+                                f"/api/jobs/{job_id}/execution/completed",
+                                {"status": "CANCELLED", "message": "Robot đã dừng theo yêu cầu hủy."},
+                            )
+                            return
+                        time.sleep(0.25)
+                        with state_lock:
+                            if state["goal_target"] is None:
+                                break
+                else:
+                    time.sleep(0.5)
+
+            elif stype == "WAIT":
+                duration = float(params.get("duration_sec") or 1.0)
+                time.sleep(min(max(duration, 0.1), 10.0))
+
+            elif stype == "NOTIFY":
                 notify_content = params.get("content") or params.get("message")
                 notify_channel = params.get("channel") or "SPEAKER_TTS"
                 if notify_content:
                     step_result["message"] = str(notify_content)
                     step_result["channel"] = str(notify_channel)
+                time.sleep(0.2)
+
+            elif stype == "SCAN":
+                # Real contract: capture shelf image -> POST /api/workflow-data/inventory/inspect-frame
+                img_b64 = _build_test_jpeg_b64()
+                status_code, res = post_job_callback(
+                    "/api/workflow-data/inventory/inspect-frame",
+                    {
+                        "image_base64": img_b64,
+                        "threshold": float(params.get("book_detect_conf_threshold") or 0.50),
+                        "expected_levels": int(params.get("expected_levels") or 2),
+                        "include_missing_qr": True,
+                        "with_overlay": False,
+                    },
+                )
+                if status_code != 200 or res.get("status") != "ok":
+                    step_ok = False
+                    ctx["last_error"] = res.get("message") or res.get("error") or "inspect-frame failed"
+                else:
+                    books = res.get("books") or []
+                    ctx["scanned_items"] = [
+                        {
+                            "qr_code": b["qr_code"],
+                            "level_number": int(b.get("level_number", 1)),
+                            "is_tilted": bool(b.get("is_tilted", False)),
+                        }
+                        for b in books
+                        if b.get("qr_code")
+                    ]
+                    ctx["missing_qr_books"] = [
+                        {
+                            "level_number": int(b.get("level_number", 1)),
+                            "is_tilted": bool(b.get("is_tilted", False)),
+                        }
+                        for b in books
+                        if b.get("status") == "MISSING_QR"
+                    ]
+                    step_result["scanned_count"] = len(ctx["scanned_items"])
+
+            elif stype == "CAPTURE_IMAGE":
+                # Real contract: capture JPEG -> POST /api/workflow-data/patrol/evidence (R2)
+                img_b64 = _build_test_jpeg_b64()
+                ev_id = str(uuid.uuid4())
+                status_code, res = post_job_callback(
+                    "/api/workflow-data/patrol/evidence",
+                    {
+                        "jobId": job_id,
+                        "evidenceId": ev_id,
+                        "evidenceType": "ENDPOINT_CAPTURE",
+                        "sequence": int(params.get("sequence") or 1),
+                        "endpointId": params.get("endpoint_id"),
+                        "endpointName": params.get("endpoint_name"),
+                        "observedAtUtc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "imageBase64": img_b64,
+                        "uploadStatus": "UPLOADED",
+                        "notifyLibrarian": False,
+                    },
+                )
+                if status_code != 200 or res.get("uploadStatus") == "FAILED":
+                    step_ok = False
+                    ctx["last_error"] = res.get("message") or res.get("error") or "patrol/evidence failed"
+
+            elif stype == "PROCESS_DATA":
+                action = str(params.get("action") or "").upper()
+                raw_payload = dict(params.get("payload") or {})
+                if action == "VERIFY_BOOK":
+                    raw_payload["scanned_items"] = ctx["scanned_items"]
+                    raw_payload["missing_qr_books"] = ctx["missing_qr_books"]
+                    status_code, res = post_job_callback(
+                        "/api/workflow-data/inventory/actions",
+                        {
+                            "jobId": job_id,
+                            "action": "VERIFY_BOOK",
+                            "idempotencyKey": f"{job_id}:{current_id}",
+                            "payload": raw_payload,
+                        },
+                    )
+                    step_ok = status_code == 200
+                    if not step_ok:
+                        ctx["last_error"] = res.get("error") or "VERIFY_BOOK failed"
+                elif action == "RECORD_SHELF_FAILURE":
+                    raw_payload["reason"] = ctx.get("last_error") or "Shelf scan failed."
+                    post_job_callback(
+                        "/api/workflow-data/inventory/actions",
+                        {
+                            "jobId": job_id,
+                            "action": "RECORD_SHELF_FAILURE",
+                            "idempotencyKey": f"{job_id}:{current_id}",
+                            "payload": raw_payload,
+                        },
+                    )
+                elif action == "RECORD_PATROL_FAILURE":
+                    raw_payload["reason"] = ctx.get("last_error") or "Patrol point failed."
+                    post_job_callback(
+                        "/api/workflow-data/patrol/actions",
+                        {
+                            "jobId": job_id,
+                            "action": "RECORD_PATROL_FAILURE",
+                            "idempotencyKey": f"{job_id}:{current_id}",
+                            "payload": raw_payload,
+                        },
+                    )
+
+            elif stype == "END":
+                result_status = str(params.get("result_status") or "SUCCEEDED").upper()
+                msg = str(params.get("message") or "Robot đã hoàn thành nhiệm vụ.")
+                post_job_callback(
+                    f"/api/jobs/{job_id}/execution/events/state",
+                    {"status": "STEP_COMPLETED", "stepId": current_id, "stepType": "END", "result": step_result},
+                )
+                post_job_callback(
+                    f"/api/jobs/{job_id}/execution/completed",
+                    {"status": result_status, "message": msg},
+                )
+                return
 
             post_job_callback(
                 f"/api/jobs/{job_id}/execution/events/state",
                 {
-                    "status": "STEP_COMPLETED",
-                    "stepId": str(seq),
+                    "status": "STEP_COMPLETED" if step_ok else "STEP_FAILED",
+                    "stepId": current_id,
                     "stepType": stype,
                     "result": step_result,
                 },
             )
-            if stype == "END":
-                break
+
+            next_id = transitions.get("on_success") if step_ok else (transitions.get("on_error") or transitions.get("on_timeout"))
+            if not next_id:
+                cur_idx = ordered_ids.index(current_id)
+                next_id = ordered_ids[cur_idx + 1] if cur_idx + 1 < len(ordered_ids) else None
+            current_id = str(next_id) if next_id else None
+
         post_job_callback(
             f"/api/jobs/{job_id}/execution/completed",
             {"status": "SUCCEEDED", "message": "Robot đã hoàn thành nhiệm vụ."},

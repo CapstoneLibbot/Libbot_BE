@@ -19,4 +19,17 @@ public interface IWorkflowDataRepository
         int correctlyPlaced, int misplaced, int missing, string data, CancellationToken cancellationToken);
     Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData report,
         CancellationToken cancellationToken);
+
+    Task InitializePatrolReportAsync(Guid jobId, string jobName,
+        IReadOnlyList<LiBot.Application.Workflow.PatrolPointPlanInput> points,
+        CancellationToken cancellationToken) => Task.CompletedTask;
+
+    Task RecordPatrolItemCapturedAsync(Guid jobId, int? sequence, Guid? endpointId, string? endpointName,
+        string objectKey, DateTime capturedAtUtc, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    Task RecordPatrolItemFailureAsync(Guid jobId, int? sequence, Guid? endpointId, string reason,
+        CancellationToken cancellationToken) => Task.CompletedTask;
+
+    Task<PatrolReportDetailDto?> GetPatrolReportDetailAsync(Guid jobId, CancellationToken cancellationToken) =>
+        Task.FromResult<PatrolReportDetailDto?>(null);
 }

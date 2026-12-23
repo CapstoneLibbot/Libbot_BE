@@ -115,7 +115,7 @@ def _detect_books_onnx(
                 continue
         is_tilted = int(cls_ids[i]) == 1
         books.append({
-            "level_number": 2 if bcy < tiers["divider_y"] else 1,
+            "level_number": _level_for_y(bcy, tiers.get("divider_ys") or [tiers["divider_y"]]),
             "bbox": [bx1, by1, bx2, by2],
             "center_x": bcx,
             "center_y": bcy,
@@ -168,8 +168,18 @@ def _group_bands(indices: np.ndarray, max_gap: int = 4) -> List[Tuple[int, int]]
     return bands
 
 
-def detect_shelf_tiers(rgb: np.ndarray) -> Dict[str, Any]:
-    """Locate the red horizontal shelf bars to separate Tier 2 (top) and Tier 1 (bottom)."""
+def _level_for_y(y: int, divider_ys: List[int]) -> int:
+    """Map pixel y-coordinate to 1-based shelf level (1 = bottom, N = top)."""
+    total = len(divider_ys) + 1
+    for idx, dy in enumerate(sorted(divider_ys)):
+        if y < dy:
+            return total - idx
+    return 1
+
+
+def detect_shelf_tiers(rgb: np.ndarray, expected_levels: int = 2) -> Dict[str, Any]:
+    """Locate the red horizontal shelf bars to separate shelf levels (1 = bottom .. N = top)."""
+    expected_levels = max(1, int(expected_levels))
     h, w = rgb.shape[:2]
     red_mask = _red_frame_mask(rgb)
 
@@ -204,37 +214,80 @@ def detect_shelf_tiers(rgb: np.ndarray) -> Dict[str, Any]:
             "peak_ratio": peak_ratio,
         })
 
-    # Middle divider bar sits in [25%, 72%] of frame height; when multiple bars exist,
-    # prefer the bar closest to the vertical center (0.48 * h) rather than the bottom bar.
-    mid_candidates = [
-        b for b in scored_bands
-        if int(h * 0.25) <= b["center"] <= int(h * 0.72) and b["thickness"] >= 3
-    ]
-    if mid_candidates:
-        mid_bar = max(
-            mid_candidates,
-            key=lambda b: b["peak_ratio"] - 0.6 * abs(b["center"] / max(h, 1) - 0.46),
-        )
-        divider_y = mid_bar["center"]
-        divider_top = mid_bar["y0"]
-        divider_bottom = mid_bar["y1"]
-        divider_source = "red_bar"
-    else:
-        divider_y = int(h * 0.50)
-        divider_top = divider_y - 2
-        divider_bottom = divider_y + 2
-        divider_source = "fallback_mid"
+    needed_dividers = max(0, expected_levels - 1)
+    divider_ys: List[int] = []
+    divider_source = "red_bar" if needed_dividers == 0 else "fallback_mid"
 
-    top_candidates = [b for b in scored_bands if b["center"] < divider_top - int(h * 0.14)]
+    if needed_dividers == 1:
+        # Middle divider bar sits in [25%, 72%] of frame height; when multiple bars exist,
+        # prefer the bar closest to the vertical center (0.48 * h) rather than the bottom bar.
+        mid_candidates = [
+            b for b in scored_bands
+            if int(h * 0.25) <= b["center"] <= int(h * 0.72) and b["thickness"] >= 3
+        ]
+        if mid_candidates:
+            mid_bar = max(
+                mid_candidates,
+                key=lambda b: b["peak_ratio"] - 0.6 * abs(b["center"] / max(h, 1) - 0.46),
+            )
+            divider_y = mid_bar["center"]
+            divider_top = mid_bar["y0"]
+            divider_bottom = mid_bar["y1"]
+            divider_source = "red_bar"
+        else:
+            divider_y = int(h * 0.50)
+            divider_top = divider_y - 2
+            divider_bottom = divider_y + 2
+            divider_source = "fallback_mid"
+        divider_ys = [divider_y]
+    elif needed_dividers > 1:
+        internal_candidates = sorted(
+            [b for b in scored_bands if int(h * 0.14) <= b["center"] <= int(h * 0.86) and b["thickness"] >= 3],
+            key=lambda b: b["center"],
+        )
+        if len(internal_candidates) >= needed_dividers:
+            chosen = sorted(
+                sorted(internal_candidates, key=lambda b: b["peak_ratio"], reverse=True)[:needed_dividers],
+                key=lambda b: b["center"],
+            )
+            divider_ys = [b["center"] for b in chosen]
+            divider_y = divider_ys[0]
+            divider_top = chosen[0]["y0"]
+            divider_bottom = chosen[0]["y1"]
+            divider_source = "red_bar"
+        else:
+            step = h / expected_levels
+            divider_ys = [int(round(step * i)) for i in range(1, expected_levels)]
+            divider_y = divider_ys[0]
+            divider_top = divider_y - 2
+            divider_bottom = divider_y + 2
+            divider_source = "fallback_mid"
+    else:
+        divider_y = h
+        divider_top = h
+        divider_bottom = h
+
+    top_ref = min(divider_ys) if divider_ys else int(h * 0.50)
+    bot_ref = max(divider_ys) if divider_ys else int(h * 0.50)
+    top_candidates = [b for b in scored_bands if b["center"] < top_ref - int(h * 0.10)]
     top_bar_bottom = min((b["y1"] for b in top_candidates), default=int(h * 0.04))
 
-    bottom_candidates = [b for b in scored_bands if b["center"] > divider_bottom + int(h * 0.14)]
+    bottom_candidates = [b for b in scored_bands if b["center"] > bot_ref + int(h * 0.10)]
     bottom_bar_top = max((b["y0"] for b in bottom_candidates), default=int(h * 0.96))
+
+    detected_levels = (len(divider_ys) + 1) if divider_source == "red_bar" else 1
+    coverage_complete = (
+        divider_source == "red_bar"
+        and len(divider_ys) == needed_dividers
+        and bool(top_candidates)
+        and bool(bottom_candidates)
+    )
 
     return {
         "frame_width": int(w),
         "frame_height": int(h),
         "divider_y": int(divider_y),
+        "divider_ys": [int(y) for y in divider_ys],
         "divider_top": int(divider_top),
         "divider_bottom": int(divider_bottom),
         "top_bar_bottom": int(top_bar_bottom),
@@ -242,7 +295,9 @@ def detect_shelf_tiers(rgb: np.ndarray) -> Dict[str, Any]:
         "shelf_x_min": int(x_min),
         "shelf_x_max": int(x_max),
         "divider_source": divider_source,
-        "coverage_complete": divider_source == "red_bar" and bool(top_candidates) and bool(bottom_candidates),
+        "expected_levels": int(expected_levels),
+        "detected_levels": int(detected_levels),
+        "coverage_complete": coverage_complete,
         "span_width": int(span_w),
     }
 
@@ -505,11 +560,13 @@ def _decode_qrs_multi_stage(
     books: List[Dict[str, Any]],
     divider_y: int,
     encoding: str = "utf-8",
+    divider_ys: Optional[List[int]] = None,
 ) -> List[Dict[str, Any]]:
     """Decode QRs on full frame + enhanced/deskewed book crops, deduplicated by (qr_code, level)."""
     h, w = rgb.shape[:2]
     pil_full = Image.fromarray(rgb)
     raw_hits: List[Dict[str, Any]] = []
+    active_dividers = divider_ys if divider_ys is not None else [divider_y]
 
     # 1. Full-frame pass (original + contrast enhanced)
     for variant in (pil_full, ImageEnhance.Contrast(ImageOps.grayscale(pil_full)).enhance(1.6)):
@@ -521,7 +578,7 @@ def _decode_qrs_multi_stage(
                 "center_x": cx,
                 "center_y": cy,
                 "rect": [hit["left"], hit["top"], hit["left"] + hit["width"], hit["top"] + hit["height"]],
-                "level_number": 2 if cy < divider_y else 1,
+                "level_number": _level_for_y(cy, active_dividers),
                 "qr_tilt_deg": float(hit.get("qr_tilt_deg", 0.0)),
             })
 
@@ -558,7 +615,7 @@ def _decode_qrs_multi_stage(
                     cx1 + int((hit["left"] + hit["width"]) * scale_back),
                     cy1 + int((hit["top"] + hit["height"]) * scale_back),
                 ],
-                "level_number": 2 if hy < divider_y else 1,
+                "level_number": _level_for_y(hy, active_dividers),
                 "qr_tilt_deg": float(hit.get("qr_tilt_deg", 0.0)),
             })
 
@@ -574,13 +631,15 @@ def analyze_shelf_frame(
     frame: Any,
     encoding: str = "utf-8",
     include_missing_qr: bool = False,
+    conf_thresh: float = 0.50,
+    expected_levels: int = 2,
 ) -> Dict[str, Any]:
     """Full shelf camera pipeline: tier divider -> full-frame QRs -> book objects + tilt -> crop QRs."""
     rgb = _to_rgb_array(frame)
-    tiers = detect_shelf_tiers(rgb)
+    tiers = detect_shelf_tiers(rgb, expected_levels=expected_levels)
 
     # Prefer trained YOLOv8 ONNX model when available; otherwise fall back to heuristic color/QR fusion
-    books = _detect_books_onnx(rgb, tiers)
+    books = _detect_books_onnx(rgb, tiers, conf_thresh=conf_thresh)
     if books is None:
         pil_full = Image.fromarray(rgb)
         seed_qr_rects: List[List[int]] = []
@@ -589,7 +648,9 @@ def analyze_shelf_frame(
                 seed_qr_rects.append([hit["left"], hit["top"], hit["left"] + hit["width"], hit["top"] + hit["height"]])
         books = detect_book_objects(rgb, tiers, seed_qr_rects=seed_qr_rects)
 
-    qr_items = _decode_qrs_multi_stage(rgb, books, tiers["divider_y"], encoding=encoding)
+    qr_items = _decode_qrs_multi_stage(
+        rgb, books, tiers["divider_y"], encoding=encoding, divider_ys=tiers.get("divider_ys")
+    )
 
     # If a wide book region contains multiple QRs (adjacent touching books), split horizontally
     split_books: List[Dict[str, Any]] = []

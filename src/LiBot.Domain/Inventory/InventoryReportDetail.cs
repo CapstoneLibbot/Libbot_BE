@@ -12,6 +12,8 @@ public sealed class InventoryReportDetail : Entity
     public Guid? DetectedShelfLevelId { get; private set; }
     public InventoryReportDetailStatus Status { get; private set; }
     public InventoryReportDetailResult? Result { get; private set; }
+    public InventoryReportDetailReviewStatus ReviewStatus { get; private set; } = InventoryReportDetailReviewStatus.Pending;
+    public bool IsTilted { get; private set; }
 
     public InventoryReportDetail(
         Guid reportId,
@@ -20,13 +22,16 @@ public sealed class InventoryReportDetail : Entity
         Guid? expectedShelfLevelId,
         Guid? detectedShelfLevelId,
         InventoryReportDetailStatus status,
-        InventoryReportDetailResult? result)
+        InventoryReportDetailResult? result,
+        bool isTilted = false,
+        InventoryReportDetailReviewStatus reviewStatus = InventoryReportDetailReviewStatus.Pending)
     {
         if (reportId == Guid.Empty || bookItemId == Guid.Empty || expectedShelfLevelId == Guid.Empty || detectedShelfLevelId == Guid.Empty)
             throw new ArgumentException("Identifiers must be valid when provided.");
         if (!bookItemId.HasValue && string.IsNullOrWhiteSpace(qrCode))
             throw new ArgumentException("A book item or QR code is required.");
         if (!Enum.IsDefined(status)) throw new ArgumentException("Invalid detail status.");
+        if (!Enum.IsDefined(reviewStatus)) throw new ArgumentException("Invalid review status.");
 
         ReportId = reportId;
         BookItemId = bookItemId;
@@ -35,12 +40,26 @@ public sealed class InventoryReportDetail : Entity
         DetectedShelfLevelId = detectedShelfLevelId;
         Status = status;
         Result = result;
+        IsTilted = isTilted;
+        ReviewStatus = reviewStatus;
     }
 
-    public void UpdateObservation(Guid? detectedShelfLevelId, InventoryReportDetailStatus status, InventoryReportDetailResult? result)
+    public void UpdateObservation(
+        Guid? detectedShelfLevelId,
+        InventoryReportDetailStatus status,
+        InventoryReportDetailResult? result,
+        bool isTilted = false)
     {
         DetectedShelfLevelId = detectedShelfLevelId;
         Status = status;
         Result = result;
+        IsTilted = isTilted;
+    }
+
+    public void SetReviewStatus(InventoryReportDetailReviewStatus reviewStatus)
+    {
+        if (!Enum.IsDefined(reviewStatus))
+            throw new ArgumentOutOfRangeException(nameof(reviewStatus));
+        ReviewStatus = reviewStatus;
     }
 }

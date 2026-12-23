@@ -27,7 +27,12 @@ public interface IBookGuidanceRepository
         CancellationToken cancellationToken);
 
     Task<BookGuidanceDetail?> GetBookAsync(Guid bookId, CancellationToken cancellationToken);
-    Task<BookTargetResolution?> GetBookTargetResolutionAsync(Guid bookId, Guid? mapId, CancellationToken cancellationToken);
+    Task<BookTargetResolution?> GetBookTargetResolutionAsync(
+        Guid bookId,
+        Guid? mapId,
+        CancellationToken cancellationToken,
+        double? robotX = null,
+        double? robotY = null);
     Task<BookCopyStartTarget?> GetCopyStartTargetAsync(Guid bookId, Guid bookItemId, CancellationToken cancellationToken);
     Task<FeedbackResponse?> SaveFeedbackAsync(FeedbackRequest request, CancellationToken cancellationToken);
     Task<IReadOnlyList<FeedbackResponse>> GetFeedbackAsync(Guid? jobId, CancellationToken cancellationToken);

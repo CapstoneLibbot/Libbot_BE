@@ -44,4 +44,20 @@ public sealed class WorkflowDataService(IWorkflowDataRepository repository) : IW
     public Task<Guid> SavePatrolReportAsync(Guid jobId, PatrolReportWriteData report,
         CancellationToken cancellationToken) =>
         repository.SavePatrolReportAsync(jobId, report, cancellationToken);
+
+    public Task InitializePatrolReportAsync(Guid jobId, string jobName,
+        IReadOnlyList<LiBot.Application.Workflow.PatrolPointPlanInput> points,
+        CancellationToken cancellationToken) =>
+        repository.InitializePatrolReportAsync(jobId, jobName, points, cancellationToken);
+
+    public Task RecordPatrolItemCapturedAsync(Guid jobId, int? sequence, Guid? endpointId, string? endpointName,
+        string objectKey, DateTime capturedAtUtc, CancellationToken cancellationToken) =>
+        repository.RecordPatrolItemCapturedAsync(jobId, sequence, endpointId, endpointName, objectKey, capturedAtUtc, cancellationToken);
+
+    public Task RecordPatrolItemFailureAsync(Guid jobId, int? sequence, Guid? endpointId, string reason,
+        CancellationToken cancellationToken) =>
+        repository.RecordPatrolItemFailureAsync(jobId, sequence, endpointId, reason, cancellationToken);
+
+    public Task<PatrolReportDetailDto?> GetPatrolReportDetailAsync(Guid jobId, CancellationToken cancellationToken) =>
+        repository.GetPatrolReportDetailAsync(jobId, cancellationToken);
 }

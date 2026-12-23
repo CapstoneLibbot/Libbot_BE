@@ -105,6 +105,23 @@ public sealed class InventoryWorkflowController(
         }
     }
 
+    [HttpPost("reports/{jobId:guid}/review-items")]
+    public async Task<IActionResult> ReviewReportItems(
+        Guid jobId,
+        [FromBody] InventoryReportReviewItemsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var reviewedBy = User.Identity?.Name ?? "librarian";
+            return Ok(await inventoryWorkflow.ReviewReportItemsAsync(jobId, request, reviewedBy, cancellationToken));
+        }
+        catch (KeyNotFoundException exception)
+        {
+            return NotFound(new { message = exception.Message });
+        }
+    }
+
     [HttpPost("inspect-frame")]
     public async Task<IActionResult> InspectFrame(
         [FromBody] InventoryInspectFrameRequest request,
@@ -118,7 +135,14 @@ public sealed class InventoryWorkflowController(
             var client = httpClientFactory.CreateClient("InventoryVision");
             using var response = await client.PostAsJsonAsync(
                 "inspect",
-                new { image_base64 = request.ImageBase64, with_overlay = request.WithOverlay },
+                new
+                {
+                    image_base64 = request.ImageBase64,
+                    threshold = request.Threshold ?? 0.50,
+                    expected_levels = request.ExpectedLevels ?? 2,
+                    include_missing_qr = request.IncludeMissingQr ?? true,
+                    with_overlay = request.WithOverlay
+                },
                 cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
@@ -144,5 +168,8 @@ public sealed class InventoryWorkflowController(
 
     public sealed record InventoryInspectFrameRequest(
         [property: JsonPropertyName("image_base64")] string ImageBase64,
+        [property: JsonPropertyName("threshold")] double? Threshold = null,
+        [property: JsonPropertyName("expected_levels")] int? ExpectedLevels = null,
+        [property: JsonPropertyName("include_missing_qr")] bool? IncludeMissingQr = null,
         [property: JsonPropertyName("with_overlay")] bool WithOverlay = false);
 }

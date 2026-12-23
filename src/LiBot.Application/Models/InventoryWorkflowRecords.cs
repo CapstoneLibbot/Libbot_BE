@@ -100,7 +100,15 @@ public sealed record VerifiedInventoryBookItem(
     [property: JsonPropertyName("status")] string Status,
     [property: JsonPropertyName("known")] bool Known,
     [property: JsonPropertyName("misplaced")] bool Misplaced,
-    [property: JsonPropertyName("missing")] bool Missing);
+    [property: JsonPropertyName("missing")] bool Missing,
+    [property: JsonPropertyName("is_tilted")] bool IsTilted = false);
+
+public sealed record InventoryReportReviewItemsRequest(
+    Guid? ShelfId,
+    Guid? ShelfLevelId,
+    Guid[]? DetailIds,
+    bool Approve,
+    string? Note);
 
 public sealed record InventoryWorkflowReportResponse(
     [property: JsonPropertyName("reportId")]

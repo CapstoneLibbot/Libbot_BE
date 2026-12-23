@@ -130,14 +130,6 @@ public sealed class LowBatteryChargingCoordinator(
             if (episode.Triggered)
                 return;
 
-            if (!capabilities.HasAutoDock)
-            {
-                await NotifyBlockedAsync(episode, robotId, battery,
-                    "Low battery detected, but this robot model does not support auto-docking (has_auto_dock=false).",
-                    cancellationToken);
-                return;
-            }
-
             var now = DateTimeOffset.UtcNow;
             if (now < episode.NextAttemptAt)
                 return;

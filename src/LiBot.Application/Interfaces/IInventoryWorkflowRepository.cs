@@ -44,6 +44,11 @@ public interface IInventoryWorkflowRepository
         return affected;
     }
 
+    Task<int> ReviewReportItemsAsync(
+        Guid jobId,
+        InventoryReportReviewItemsRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(0);
+
     Task<IReadOnlyList<string?>> GetJobEventDataAsync(
         Guid jobId,
         string eventType,
