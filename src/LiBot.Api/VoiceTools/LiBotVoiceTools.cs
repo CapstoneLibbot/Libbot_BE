@@ -30,7 +30,7 @@ public sealed class LiBotVoiceTools(
     private static readonly TimeSpan ToolTimeout = TimeSpan.FromSeconds(5);
 
     [McpServerTool(Name = "search_books", UseStructuredContent = true)]
-    [Description("Tìm đầu sách theo tên sách trong toàn thư viện (tối đa 3 kết quả), trả kèm tác giả, vị trí tầng/kệ/ngăn và trạng thái dẫn đường.")]
+    [Description("Tìm đầu sách theo tên sách trong toàn thư viện (trả về 1 kết quả phù hợp nhất), trả kèm tác giả, vị trí tầng/kệ/ngăn, tọa độ bản đồ và trạng thái dẫn đường.")]
     public async Task<VoiceBookSearchResult> SearchBooksAsync(
         [Description("Tên sách cần tìm.")] string? query = null,
         [Description("ID của robot đang gắn màn hình Mobile.")] Guid? robotId = null)
@@ -129,6 +129,7 @@ public sealed class LiBotVoiceTools(
                 return new
                 {
                     Priority = priority,
+                    ExactMatch = string.Equals(SearchTextNormalizer.Normalize(b.Title), normalizedSearch, StringComparison.Ordinal) ? 0 : 1,
                     Item = new VoiceBookSearchItem(
                         b.Id,
                         b.Title,
@@ -146,8 +147,9 @@ public sealed class LiBotVoiceTools(
                 };
             })
             .OrderBy(x => x.Priority)
+            .ThenBy(x => x.ExactMatch)
             .ThenBy(x => x.Item.Title)
-            .Take(ResultLimit)
+            .Take(1)
             .Select(x => x.Item)
             .ToList();
 

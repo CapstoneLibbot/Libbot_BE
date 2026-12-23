@@ -66,7 +66,7 @@ def extract_tool_events(
         if not isinstance(raw_books, list):
             raw_books = result.get("items") if isinstance(result.get("items"), list) else []
         books: list[dict[str, Any]] = []
-        for item in raw_books[:3]:
+        for item in raw_books[:1]:
             if not isinstance(item, dict):
                 continue
             book_id = _safe_str(item.get("bookId") or item.get("id"))
