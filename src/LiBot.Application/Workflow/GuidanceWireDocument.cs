@@ -15,9 +15,10 @@ public static class GuidanceWireDocument
         Guid? endpointId = null,
         string? endpointName = null,
         string? arrivalNotifyText = null,
-        string startNotifyText = "Mời bạn đi theo tôi.",
-        double startWaitSec = 2.0,
-        double arrivalWaitSec = 4.0)
+        string? startNotifyText = null,
+        double? startWaitSec = null,
+        double? arrivalWaitSec = null,
+        double? maxSpeed = null)
     {
         if (!IsGuidance(source.Type) || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(theta))
             throw new InvalidOperationException("A valid guidance destination is required.");
@@ -30,16 +31,27 @@ public static class GuidanceWireDocument
             y,
             theta);
 
-        var arrivalText = string.IsNullOrWhiteSpace(arrivalNotifyText)
-            ? (book ? "Đã đến vị trí sách cần tìm." : $"Đã đến {target.Name}.")
-            : arrivalNotifyText.Trim();
+        var resolvedStartNotify = !string.IsNullOrWhiteSpace(startNotifyText)
+            ? startNotifyText.Trim()
+            : ReadTemplateNotify(source, 1) ?? "Mời bạn đi theo tôi.";
+        var resolvedStartWait = startWaitSec ?? ReadTemplateWaitSec(source, 2) ?? 2.0;
+        var resolvedMaxSpeed = maxSpeed ?? ReadTemplateMaxSpeed(source, 3);
+        var resolvedArrivalWait = arrivalWaitSec ?? ReadTemplateWaitSec(source, 5) ?? 4.0;
+        var templateArrivalNotify = ReadTemplateNotify(source, 4);
+
+        var arrivalText = !string.IsNullOrWhiteSpace(arrivalNotifyText)
+            ? arrivalNotifyText.Trim()
+            : !string.IsNullOrWhiteSpace(templateArrivalNotify)
+                ? templateArrivalNotify
+                : (book ? "Đã đến vị trí sách cần tìm." : $"Đã đến {target.Name}.");
 
         var builtSteps = WorkflowPlanBuilder.BuildGuidancePlan(
             target,
             arrivalText,
-            startNotifyText: startNotifyText,
-            startWaitSec: startWaitSec,
-            arrivalWaitSec: arrivalWaitSec,
+            startNotifyText: resolvedStartNotify,
+            startWaitSec: resolvedStartWait,
+            arrivalWaitSec: resolvedArrivalWait,
+            maxSpeed: resolvedMaxSpeed,
             successMessage: book ? "Đã dẫn đến vị trí sách." : "Đã dẫn đến khu vực.",
             failureMessage: book ? "Không hoàn thành dẫn đường đến sách." : "Không hoàn thành dẫn đường đến khu vực.");
 
@@ -55,5 +67,33 @@ public static class GuidanceWireDocument
                 JsonSerializer.SerializeToElement(step.ToRobotEnvelope()))])).ToArray();
 
         return source with { Tasks = tasks };
+    }
+
+    private static JsonElement? FindStepParams(RobotWorkflowDocument source, int sequence, string stepType)
+    {
+        var step = source.Tasks?
+            .SelectMany(t => t.Steps ?? [])
+            .FirstOrDefault(s => s.Sequence == sequence && s.Type.Equals(stepType, StringComparison.OrdinalIgnoreCase));
+        if (step?.Configuration is not { ValueKind: JsonValueKind.Object } cfg)
+            return null;
+        return cfg.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object ? p : cfg;
+    }
+
+    private static string? ReadTemplateNotify(RobotWorkflowDocument source, int sequence)
+    {
+        if (FindStepParams(source, sequence, "NOTIFY") is not { } p) return null;
+        return p.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String ? c.GetString() : null;
+    }
+
+    private static double? ReadTemplateWaitSec(RobotWorkflowDocument source, int sequence)
+    {
+        if (FindStepParams(source, sequence, "WAIT") is not { } p) return null;
+        return p.TryGetProperty("duration_sec", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var sec) ? sec : null;
+    }
+
+    private static double? ReadTemplateMaxSpeed(RobotWorkflowDocument source, int sequence)
+    {
+        if (FindStepParams(source, sequence, "MOVE") is not { } p) return null;
+        return p.TryGetProperty("max_speed", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetDouble(out var spd) ? spd : null;
     }
 }

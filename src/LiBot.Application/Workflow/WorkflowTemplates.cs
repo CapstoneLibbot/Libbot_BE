@@ -137,7 +137,7 @@ public static class WorkflowTemplates
 
         return new WorkflowTemplateResponse(
             "search-guide-facility",
-            "Tìm và hướng dẫn đến facility",
+            "Tìm và hướng dẫn đến khu vực",
             "Dẫn người đọc đến địa điểm đã chọn và thông báo khi đến nơi.",
             FacilityGuidanceWorkflow.Type,
             FacilityGuidanceWorkflow.Code,

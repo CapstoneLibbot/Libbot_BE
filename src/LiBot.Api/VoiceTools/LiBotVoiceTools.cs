@@ -399,6 +399,7 @@ public sealed class LiBotVoiceTools(
         var templateSteps = await jobData.GetWorkflowStepsAsync(workflow.Id, ct);
         var startNotifyText = ReadGuidanceNotify(templateSteps, 1) ?? "Mời bạn đi theo tôi.";
         var startWaitSec = ReadGuidanceWaitSec(templateSteps, 2) ?? 2.0;
+        var maxSpeed = ReadGuidanceMaxSpeed(templateSteps, 3);
         var arrivalWaitSec = ReadGuidanceWaitSec(templateSteps, 5) ?? 4.0;
 
         var builtSteps = WorkflowPlanBuilder.BuildGuidancePlan(
@@ -407,6 +408,7 @@ public sealed class LiBotVoiceTools(
             startNotifyText: startNotifyText,
             startWaitSec: startWaitSec,
             arrivalWaitSec: arrivalWaitSec,
+            maxSpeed: maxSpeed,
             successMessage: "Đã hoàn thành dẫn đường.");
 
         var tasks = builtSteps.Select(step => new RobotWorkflowTaskDocument(
@@ -468,7 +470,15 @@ public sealed class LiBotVoiceTools(
         var step = steps.FirstOrDefault(s => s.Sequence == sequence && s.Type.Equals("WAIT", StringComparison.OrdinalIgnoreCase));
         if (step?.Configuration is not { ValueKind: JsonValueKind.Object } cfg) return null;
         if (cfg.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object) cfg = p;
-        return cfg.TryGetProperty("duration_sec", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var v) ? v : null;
+        return cfg.TryGetProperty("duration_sec", out var d) && d.ValueKind == JsonValueKind.Number && d.TryGetDouble(out var sec) ? sec : null;
+    }
+
+    private static double? ReadGuidanceMaxSpeed(IReadOnlyList<WorkflowStepResponse> steps, int sequence)
+    {
+        var step = steps.FirstOrDefault(s => s.Sequence == sequence && s.Type.Equals("MOVE", StringComparison.OrdinalIgnoreCase));
+        if (step?.Configuration is not { ValueKind: JsonValueKind.Object } cfg) return null;
+        if (cfg.TryGetProperty("params", out var p) && p.ValueKind == JsonValueKind.Object) cfg = p;
+        return cfg.TryGetProperty("max_speed", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetDouble(out var spd) ? spd : null;
     }
 
     private async Task<(Guid RobotId, Guid? ActiveMapId, Guid? ActiveFloorId, bool ReadyForNavigation)> ResolveRobotStateAsync(
