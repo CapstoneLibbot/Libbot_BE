@@ -220,6 +220,20 @@ public sealed class RobotsController(
         return Accepted(new { robotId = id, mapId = request.MapId });
     }
 
+    [HttpPost("{id:guid}/mapping/stop")]
+    [Authorize(Policy = AuthPolicies.AdminOnly)]
+    public async Task<IActionResult> StopMapping(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var session = sessions.Get(id);
+        if (session is null || session.ConnectionState != RobotConnectionStates.Online)
+            return Conflict(new { message = "Robot must be ONLINE to stop mapping." });
+
+        await commandClient.PublishCommandAsync(id, "stop_mapping", new { }, 30, cancellationToken);
+        return Accepted(new { robotId = id });
+    }
+
     public sealed record RobotInitialPoseRequest(
         [Range(-1000, 1000)] double X,
         [Range(-1000, 1000)] double Y,
