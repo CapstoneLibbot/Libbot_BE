@@ -178,7 +178,7 @@ public sealed class WorkflowManagementService(
         }
         var workflow = aggregate.Workflow;
         return new WorkflowResponse(workflow.Id, workflow.Name, workflow.Description, workflow.Type,
-            workflow.Code, workflow.Status, steps);
+            workflow.Code, workflow.Status, steps, workflow.CreateAt);
     }
 
     private static bool TryParseStatus(WorkflowStatus? value, out WorkflowStatus status,

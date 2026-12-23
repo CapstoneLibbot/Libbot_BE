@@ -10,4 +10,5 @@ public record WorkflowResponse(
     string Type,
     string? Code,
     WorkflowStatus Status,
-    IReadOnlyList<WorkflowStepResponse> Steps);
+    IReadOnlyList<WorkflowStepResponse> Steps,
+    DateTime? CreatedAt = null);
