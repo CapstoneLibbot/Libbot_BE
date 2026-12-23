@@ -148,7 +148,8 @@ public sealed class RobotSessionRegistry(
         session.MappingActive = telemetry.MappingActive;
         session.NavigationActive = telemetry.NavigationActive;
         session.IsCharging = telemetry.IsCharging;
-        session.BatteryPct = telemetry.Battery;
+        if (telemetry.BatteryUpdated)
+            session.BatteryPct = telemetry.Battery;
         session.LastSeenAtUtc = now;
         session.LatestTelemetry = telemetry;
 

@@ -22,6 +22,7 @@ namespace LiBot.Api.Services;
 public sealed class LowBatteryChargingCoordinator(
     IServiceScopeFactory scopeFactory,
     IRobotCommandClient robotCommands,
+    IdleReturnCoordinator idleReturn,
     IHubContext<RobotHub> hub,
     IConfiguration configuration,
     ILogger<LowBatteryChargingCoordinator> logger) : BackgroundService, IRobotTelemetryUpdatedHandler
@@ -369,21 +370,48 @@ public sealed class LowBatteryChargingCoordinator(
             if (battery > batteryThreshold)
                 return;
 
-            var documentService = scope.ServiceProvider.GetRequiredService<IWorkflowDocumentService>();
-            RobotWorkflowDocument document;
-            try
+            idleReturn.CancelIdleReturn(robotId);
+
+            var templateSteps = await db.TaskSteps.AsNoTracking()
+                .Where(s => s.WorkflowId == workflow.Id)
+                .OrderBy(s => s.SequenceNo)
+                .ToListAsync(cancellationToken);
+            if (templateSteps.Count == 0)
             {
-                document = await documentService.BuildRobotDocumentAsync(workflow.Id, cancellationToken)
-                    ?? throw new InvalidWorkflowDefinitionException("The automatic charging workflow is unavailable.");
-            }
-            catch (InvalidWorkflowDefinitionException exception)
-            {
-                await NotifyBlockedAsync(episode, robotId, battery, exception.Message, cancellationToken);
+                await NotifyBlockedAsync(episode, robotId, battery,
+                    $"Workflow '{workflow.Name}' has no template steps configured.", cancellationToken);
                 return;
             }
 
+            Guid ResolveWorkflowStepId(BuiltWorkflowStep step) =>
+                templateSteps.FirstOrDefault(t => string.Equals(t.StepType, step.Type, StringComparison.OrdinalIgnoreCase))?.Id
+                ?? templateSteps[0].Id;
+
+            var builtSteps = WorkflowPlanBuilder.BuildChargingPlan(
+                new GuidanceTargetEndpoint(
+                    charger.Id, charger.Name, charger.PositionX, charger.PositionY, charger.Theta),
+                maxSpeed: effectiveParams.MaxLinearSpeed);
+
+            var tasks = builtSteps.Select(step =>
+            {
+                var workflowStepId = ResolveWorkflowStepId(step);
+                return new RobotWorkflowTaskDocument(
+                    Guid.NewGuid(),
+                    step.Sequence,
+                    step.Name,
+                    null,
+                    [new RobotWorkflowStepDocument(
+                        workflowStepId,
+                        step.Sequence,
+                        step.Type,
+                        JsonSerializer.SerializeToElement(step.ToRobotEnvelope()))]);
+            }).ToList();
+
+            var code = workflow.Code ?? workflow.Type;
+            var document = new RobotWorkflowDocument(1, workflow.Id, workflow.Name, code, tasks);
+
             var job = new Job(
-                "Automatic return to charger",
+                "Về điểm sạc (Pin yếu)",
                 $"Tự động quay về điểm sạc '{charger.Name}' lúc {GetVietnamNow():dd/MM/yyyy HH:mm:ss} (giờ Việt Nam); pin hiện tại {battery:0.##}% (ngưỡng {batteryThreshold:0.##}%).",
                 robotId,
                 workflow.Id,
@@ -393,11 +421,8 @@ public sealed class LowBatteryChargingCoordinator(
             var initialContext = new Dictionary<string, object?>
             {
                 ["battery_pct"] = battery,
-                ["charging_endpoint"] = new { x = charger.PositionX, y = charger.PositionY, theta = charger.Theta },
                 ["charger_endpoint_id"] = charger.Id.ToString(),
-                ["active_map_id"] = mapId.ToString(),
-                ["job_id"] = job.Id.ToString(),
-                ["backend_base_url"] = configuration["LiBot:BackendBaseUrl"]?.TrimEnd('/') ?? string.Empty
+                ["map_id"] = mapId.ToString()
             };
             await jobData.CreateJobAsync(
                 job,
