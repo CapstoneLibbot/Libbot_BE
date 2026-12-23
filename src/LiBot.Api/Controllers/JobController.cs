@@ -417,9 +417,11 @@ public class JobController(
             map_id = byId[id].MapId, x = byId[id].X, y = byId[id].Y, theta = byId[id].Theta }).ToArray())!.AsArray();
     }
 
-    private static bool UsesLocalInventoryScope(RobotWorkflowDocument document) => document.Steps.Any(step =>
-        step.TryGetProperty("output_mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
-        && mapping.TryGetProperty("data.selected_shelf", out _));
+    private static bool UsesLocalInventoryScope(RobotWorkflowDocument document) =>
+        string.Equals(document.Type, SystemWorkflowCodes.BookshelfInventory, StringComparison.OrdinalIgnoreCase)
+        || document.Steps.Any(step =>
+            step.TryGetProperty("output_mapping", out var mapping) && mapping.ValueKind == JsonValueKind.Object
+            && mapping.TryGetProperty("data.selected_shelf", out _));
 
     private static RobotWorkflowDocument PrepareInventoryDocument(RobotWorkflowDocument document,
         IReadOnlyList<InventoryShelfScopeRecord> shelves) => document with
