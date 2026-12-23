@@ -95,8 +95,7 @@ public sealed class ZoneController(
         var zonesChecksum = await maps.RecomputeZonesChecksumAsync(mapId, cancellationToken);
         var activeZones = (await ResourceService.GetAllAsync(cancellationToken))
             .Where(zone => zone.MapId == mapId && zone.IsActive)
-            .Select(zone => new
-            {
+            .Select(zone => new DeviceZoneConfig(
                 zone.Id,
                 zone.Name,
                 zone.ZoneType,
@@ -104,8 +103,7 @@ public sealed class ZoneController(
                 zone.MinX,
                 zone.MinY,
                 zone.MaxX,
-                zone.MaxY
-            })
+                zone.MaxY))
             .ToList();
 
         var onlineRobotsOnMap = await zoneRepository.GetActiveRobotIdsOnMapAsync(mapId, cancellationToken);
@@ -118,17 +116,27 @@ public sealed class ZoneController(
 
             try
             {
-                await commandClient.PublishCommandAsync(
-                    robotId,
-                    "update_navigation_zones",
+                using var response = await commandClient.SendAsync(
+                    robotId.ToString("D"),
                     new
                     {
+                        command = "update_navigation_zones",
                         map_id = mapId,
                         zones_checksum = zonesChecksum,
                         zones = activeZones
                     },
-                    30,
-                    cancellationToken);
+                    cancellationToken,
+                    TimeSpan.FromSeconds(15));
+                var status = response.RootElement.TryGetProperty("status", out var st) ? st.GetString() : null;
+                if (string.Equals(status, "accepted", StringComparison.OrdinalIgnoreCase))
+                {
+                    logger.LogInformation("Updated navigation zones on robot {RobotId} for map {MapId}.", robotId, mapId);
+                }
+                else
+                {
+                    var msg = response.RootElement.TryGetProperty("message", out var mp) ? mp.GetString() : response.RootElement.GetRawText();
+                    logger.LogWarning("Robot {RobotId} rejected zone update for map {MapId}: {Message}", robotId, mapId, msg);
+                }
             }
             catch (Exception ex)
             {
