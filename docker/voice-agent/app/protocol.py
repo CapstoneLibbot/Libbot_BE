@@ -83,6 +83,11 @@ def extract_tool_events(
                     "levelNumber": item.get("levelNumber"),
                     "guidanceStatus": _safe_str(item.get("guidanceStatus"), "OUT_OF_STOCK"),
                     "canGuide": bool(item.get("canGuide", False)),
+                    "mapId": _safe_str(item.get("mapId")) or None,
+                    "endpointId": _safe_str(item.get("endpointId")) or None,
+                    "targetX": item.get("targetX"),
+                    "targetY": item.get("targetY"),
+                    "targetTheta": item.get("targetTheta"),
                 }
             )
         events.append(
@@ -115,6 +120,10 @@ def extract_tool_events(
                     "floorName": _safe_str(item.get("floorName")) or None,
                     "guidanceStatus": _safe_str(item.get("guidanceStatus"), "DIFFERENT_FLOOR"),
                     "canGuide": bool(item.get("canGuide", False)),
+                    "mapId": _safe_str(item.get("mapId")) or None,
+                    "targetX": item.get("targetX"),
+                    "targetY": item.get("targetY"),
+                    "targetTheta": item.get("targetTheta"),
                 }
             )
         events.append(

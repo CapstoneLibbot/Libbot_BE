@@ -82,7 +82,11 @@ public sealed class LiBotVoiceTools(
                         FloorName = floor != null ? floor.Name : null,
                         ShelfName = shelf != null ? shelf.Name : null,
                         LevelNumber = level != null ? (int?)level.LevelNumber : null,
+                        EndpointId = ep != null ? (Guid?)ep.Id : null,
                         EndpointMapId = ep != null ? (Guid?)ep.MapId : null,
+                        TargetX = ep != null ? (double?)ep.PositionX : null,
+                        TargetY = ep != null ? (double?)ep.PositionY : null,
+                        TargetTheta = ep != null ? (double?)ep.Theta : null,
                     })
                     .ToListAsync(ct);
 
@@ -133,7 +137,12 @@ public sealed class LiBotVoiceTools(
                         chosen?.ShelfName,
                         chosen?.LevelNumber,
                         guidanceStatus,
-                        guidanceStatus == "CAN_GUIDE"),
+                        guidanceStatus == "CAN_GUIDE",
+                        chosen?.EndpointMapId,
+                        chosen?.EndpointId,
+                        chosen?.TargetX,
+                        chosen?.TargetY,
+                        chosen?.TargetTheta),
                 };
             })
             .OrderBy(x => x.Priority)
@@ -173,7 +182,17 @@ public sealed class LiBotVoiceTools(
                 where ep.IsActive
                     && ep.EndpointType == "WAYPOINT"
                     && map.Status == MapStatus.READY
-                select new { ep.Id, ep.Name, MapId = map.Id, FloorId = floor.Id, FloorName = floor.Name })
+                select new
+                {
+                    ep.Id,
+                    ep.Name,
+                    ep.PositionX,
+                    ep.PositionY,
+                    ep.Theta,
+                    MapId = map.Id,
+                    FloorId = floor.Id,
+                    FloorName = floor.Name
+                })
                 .ToListAsync(ct);
 
             var matchedLocations = allLocations
@@ -201,7 +220,11 @@ public sealed class LiBotVoiceTools(
                     r.Name,
                     r.FloorName,
                     guidanceStatus,
-                    guidanceStatus == "CAN_GUIDE");
+                    guidanceStatus == "CAN_GUIDE",
+                    r.MapId,
+                    r.PositionX,
+                    r.PositionY,
+                    r.Theta);
             }).ToList();
 
             return new VoiceLocationSearchResult(string.Empty, totalMatches, items);
@@ -242,7 +265,14 @@ public sealed class LiBotVoiceTools(
             if (busyJob is not null)
                 return VoiceBookGuidanceResult.Unavailable();
 
-            var notifyText = $"Đã đến vị trí sách {resolution.BookTitle}.";
+            var locationDetail = string.Join(", ", new[]
+            {
+                resolution.ShelfName,
+                resolution.LevelNumber is int lvl ? $"ngăn {lvl}" : null
+            }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            var notifyText = string.IsNullOrEmpty(locationDetail)
+                ? $"Đã đến vị trí sách {resolution.BookTitle}."
+                : $"Đã đến vị trí sách {resolution.BookTitle}, sách nằm ở {locationDetail}.";
             var scopeContext = new JsonObject
             {
                 ["map_id"] = mapId.ToString("D"),
@@ -500,7 +530,12 @@ public sealed record VoiceBookSearchItem(
     [property: JsonPropertyName("shelfName")] string? ShelfName,
     [property: JsonPropertyName("levelNumber")] int? LevelNumber,
     [property: JsonPropertyName("guidanceStatus")] string GuidanceStatus,
-    [property: JsonPropertyName("canGuide")] bool CanGuide);
+    [property: JsonPropertyName("canGuide")] bool CanGuide,
+    [property: JsonPropertyName("mapId")] Guid? MapId = null,
+    [property: JsonPropertyName("endpointId")] Guid? EndpointId = null,
+    [property: JsonPropertyName("targetX")] double? TargetX = null,
+    [property: JsonPropertyName("targetY")] double? TargetY = null,
+    [property: JsonPropertyName("targetTheta")] double? TargetTheta = null);
 
 public sealed record VoiceLocationSearchResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
@@ -516,7 +551,11 @@ public sealed record VoiceLocationSearchItem(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("floorName")] string? FloorName,
     [property: JsonPropertyName("guidanceStatus")] string GuidanceStatus,
-    [property: JsonPropertyName("canGuide")] bool CanGuide);
+    [property: JsonPropertyName("canGuide")] bool CanGuide,
+    [property: JsonPropertyName("mapId")] Guid? MapId = null,
+    [property: JsonPropertyName("targetX")] double? TargetX = null,
+    [property: JsonPropertyName("targetY")] double? TargetY = null,
+    [property: JsonPropertyName("targetTheta")] double? TargetTheta = null);
 
 public sealed record VoiceBookGuidanceResult(
     [property: JsonPropertyName("errorCode")] string ErrorCode,
