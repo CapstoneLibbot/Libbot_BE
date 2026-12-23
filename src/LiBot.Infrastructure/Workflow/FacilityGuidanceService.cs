@@ -147,7 +147,13 @@ public sealed class FacilityGuidanceService(
         if (facility?.Location.Endpoint is not { } endpoint
             || !double.IsFinite(endpoint.X) || !double.IsFinite(endpoint.Y) || !double.IsFinite(endpoint.Theta))
             throw new FacilityGuidanceWorkflowConfigurationException("The selected facility has no valid navigation endpoint.");
-        workflowDocument = GuidanceWireDocument.Prepare(workflowDocument, endpoint.X, endpoint.Y, endpoint.Theta);
+        workflowDocument = GuidanceWireDocument.Prepare(
+            workflowDocument,
+            endpoint.X,
+            endpoint.Y,
+            endpoint.Theta,
+            endpointId: endpoint.EndpointId,
+            endpointName: facility.Name);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName);
         jobTask.Start();

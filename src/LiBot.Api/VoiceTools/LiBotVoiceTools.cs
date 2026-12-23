@@ -400,11 +400,22 @@ public sealed class LiBotVoiceTools(
         var startNotifyText = ReadGuidanceNotify(templateSteps, 1) ?? "Mời bạn đi theo tôi.";
         var startWaitSec = ReadGuidanceWaitSec(templateSteps, 2) ?? 2.0;
         var maxSpeed = ReadGuidanceMaxSpeed(templateSteps, 3);
+        var templateArrivalNotify = ReadGuidanceNotify(templateSteps, 4);
         var arrivalWaitSec = ReadGuidanceWaitSec(templateSteps, 5) ?? 4.0;
+
+        var resolvedArrivalNotify = !string.IsNullOrWhiteSpace(templateArrivalNotify)
+            && !GuidanceWireDocument.IsStaticDefaultArrivalMessage(templateArrivalNotify)
+            ? GuidanceWireDocument.FormatArrivalTemplate(
+                templateArrivalNotify,
+                bookTitle: scopeContext["book_title"]?.ToString(),
+                shelfName: scopeContext["shelf_name"]?.ToString(),
+                levelNumber: int.TryParse(scopeContext["level_number"]?.ToString(), out var lvl) ? lvl : null,
+                facilityName: target.Name)
+            : notifyContent;
 
         var builtSteps = WorkflowPlanBuilder.BuildGuidancePlan(
             target,
-            notifyContent,
+            resolvedArrivalNotify,
             startNotifyText: startNotifyText,
             startWaitSec: startWaitSec,
             arrivalWaitSec: arrivalWaitSec,

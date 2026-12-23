@@ -164,8 +164,15 @@ public sealed class BookGuidanceService(
         var preparedTarget = await ResolveBookGuidanceTargetAsync(request, cancellationToken);
         if (preparedTarget is not { } resolved)
             throw new BookGuidanceWorkflowConfigurationException("The selected book has no valid navigation endpoint.");
-        workflowDocument = GuidanceWireDocument.Prepare(workflowDocument,
-            resolved.Endpoint.X, resolved.Endpoint.Y, resolved.Endpoint.Theta);
+        workflowDocument = GuidanceWireDocument.Prepare(
+            workflowDocument,
+            resolved.Endpoint.X,
+            resolved.Endpoint.Y,
+            resolved.Endpoint.Theta,
+            endpointId: resolved.Endpoint.EndpointId,
+            endpointName: resolved.LocationLabel,
+            bookTitle: resolved.BookTitle,
+            shelfName: resolved.LocationLabel);
         var jobTask = new JobTask(job.Id, loadedWorkflow.PrimaryTaskId, loadedWorkflow.PrimaryTaskSequence,
             loadedWorkflow.PrimaryTaskName);
         jobTask.Start();

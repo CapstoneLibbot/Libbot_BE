@@ -268,7 +268,15 @@ public class JobController(
                     && bookResolution is not null)
                 {
                     var node = JsonNode.Parse(config.GetRawText())!.AsObject();
-                    Parameters(node)["content"] = $"Đã đến {bookResolution.ShelfName}, ngăn {bookResolution.LevelNumber}, vị trí sách {bookResolution.BookTitle}.";
+                    var p = Parameters(node);
+                    var existing = p["content"]?.ToString();
+                    p["content"] = !string.IsNullOrWhiteSpace(existing) && !GuidanceWireDocument.IsStaticDefaultArrivalMessage(existing)
+                        ? GuidanceWireDocument.FormatArrivalTemplate(
+                            existing,
+                            bookTitle: bookResolution.BookTitle,
+                            shelfName: bookResolution.ShelfName,
+                            levelNumber: bookResolution.LevelNumber)
+                        : $"Đã đến {bookResolution.ShelfName}, ngăn {bookResolution.LevelNumber}, vị trí sách {bookResolution.BookTitle}.";
                     updated = JsonSerializer.SerializeToElement(node);
                 }
                 else if (step.Sequence == 1 && code is "BOOKSHELF_INVENTORY" or "LIBRARY_PATROL")
