@@ -74,8 +74,10 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
         CancellationToken cancellationToken)
     {
         var requestedIds = targetShelfIds.Distinct().ToArray();
-        if (floorId == Guid.Empty || requestedIds.Length == 0 || requestedIds.Any(id => id == Guid.Empty))
-            throw new ArgumentException("A floor and at least one valid shelf are required.");
+        if ((floorId == Guid.Empty && (!mapId.HasValue || mapId.Value == Guid.Empty))
+            || requestedIds.Length == 0
+            || requestedIds.Any(id => id == Guid.Empty))
+            throw new ArgumentException("A floor or map and at least one valid shelf are required.");
 
         var shelves = await (from shelf in db.Shelves.AsNoTracking()
                              join aisle in db.Aisles.AsNoTracking() on shelf.AisleId equals aisle.Id
@@ -84,7 +86,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
                              join endEndpoint in db.Endpoints.AsNoTracking() on anchor.EndEndpointId equals endEndpoint.Id
                              join map in db.Maps.AsNoTracking() on anchor.MapId equals map.Id
                              where requestedIds.Contains(shelf.Id)
-                                 && aisle.FloorId == floorId
+                                 && (floorId == Guid.Empty || aisle.FloorId == floorId)
                                  && aisle.Status == AisleStatus.Active
                                  && shelf.Status == ShelfStatus.Active
                                  && endpoint.IsActive
