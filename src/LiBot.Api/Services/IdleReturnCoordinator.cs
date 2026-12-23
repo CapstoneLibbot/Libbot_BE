@@ -143,11 +143,11 @@ public sealed class IdleReturnCoordinator(
 
         _reservedParkByRobot[robotId] = freePark.Id;
 
-        await commandClient.PublishCommandAsync(
-            robotId,
-            "start_navigation",
+        using var reply = await commandClient.SendAsync(
+            robotId.ToString("D"),
             new
             {
+                command = "start_navigation",
                 command_id = Guid.NewGuid().ToString("N"),
                 target = new
                 {
@@ -156,12 +156,30 @@ public sealed class IdleReturnCoordinator(
                     theta = freePark.Theta,
                     endpoint_id = freePark.Id
                 },
-                speed_mode = "NORMAL",
-                obstacle_policy = "WAIT_RESUME",
                 timeout_sec = 180
             },
-            180,
             cancellationToken);
+
+        var root = reply.RootElement;
+        var status = root.TryGetProperty("status", out var statusEl) ? statusEl.GetString() : null;
+        if (!string.Equals(status, "accepted", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(status, "ok", StringComparison.OrdinalIgnoreCase))
+        {
+            _reservedParkByRobot.TryRemove(robotId, out _);
+            var msg = root.TryGetProperty("message", out var msgEl) ? msgEl.GetString() : root.GetRawText();
+            logger.LogWarning(
+                "Robot {RobotId} rejected idle return to PARK '{ParkName}': {Message}",
+                robotId,
+                freePark.Name,
+                msg);
+        }
+        else
+        {
+            logger.LogInformation(
+                "Idle return to PARK '{ParkName}' accepted by robot {RobotId}.",
+                freePark.Name,
+                robotId);
+        }
     }
 
     private async Task TryDispatchNextQueuedChargerAsync()
