@@ -158,11 +158,24 @@ public sealed class JobDataRepository(LiBotDbContext db) : IJobDataRepository
         job.SetScopeContext(initialContext);
         await db.Jobs.AddAsync(job, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
+        var templateSteps = await db.TaskSteps.AsNoTracking()
+            .Where(item => item.WorkflowId == job.WorkflowId)
+            .OrderBy(item => item.SequenceNo)
+            .Select(item => new { item.Id, item.StepType })
+            .ToListAsync(cancellationToken);
+        var validStepIds = templateSteps.Select(item => item.Id).ToHashSet();
         foreach (var taskDocument in workflowDocument.Tasks.OrderBy(item => item.Sequence))
         {
             foreach (var step in taskDocument.Steps.OrderBy(item => item.Sequence))
-                await db.JobSteps.AddAsync(new JobStep(job.Id, step.TaskStepId, step.Sequence, step.Type,
+            {
+                var fkStepId = validStepIds.Contains(step.TaskStepId)
+                    ? step.TaskStepId
+                    : templateSteps.FirstOrDefault(item => string.Equals(item.StepType, step.Type, StringComparison.OrdinalIgnoreCase))?.Id
+                      ?? templateSteps.FirstOrDefault()?.Id
+                      ?? step.TaskStepId;
+                await db.JobSteps.AddAsync(new JobStep(job.Id, fkStepId, step.Sequence, step.Type,
                     step.Configuration.GetRawText()), cancellationToken);
+            }
         }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
