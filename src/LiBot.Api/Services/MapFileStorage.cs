@@ -37,19 +37,17 @@ public sealed class MapFileStorage(IConfiguration configuration)
         var rawYamlText = Encoding.UTF8.GetString(yamlBytes);
         var (resolution, rawOriginX, rawOriginY, rawOriginYaw) = ParseYaml(rawYamlText);
 
-        var angleRad = DetectDominantWallAngleRad(rawWidth, rawHeight, rawPixels);
-        var (width, height, pixels, originX, originY, originYaw) = RotateAndCropMap(
+        var (width, height, pixels, originX, originY, originYaw) = CropMapToContent(
             rawWidth,
             rawHeight,
             rawPixels,
-            angleRad,
             resolution,
             rawOriginX,
             rawOriginY,
             rawOriginYaw);
 
         var normalizedPgmBytes = EncodePgm(width, height, pixels);
-        var normalizedYamlBytes = Encoding.UTF8.GetBytes(BuildNormalizedYaml(rawYamlText, originX, originY));
+        var normalizedYamlBytes = Encoding.UTF8.GetBytes(BuildNormalizedYaml(rawYamlText, originX, originY, originYaw));
         var previewPixels = CreateCleanPreviewPixels(width, height, pixels);
         var pngBytes = EncodeRgbaPreviewPng(width, height, previewPixels);
 
@@ -150,155 +148,26 @@ public sealed class MapFileStorage(IConfiguration configuration)
         return (resolution, originX, originY, originYaw);
     }
 
-    private static double DetectDominantWallAngleRad(int width, int height, byte[] pixels)
-    {
-        if (width < 5 || height < 5)
-            return 0.0;
-
-        const int binCount = 180; // 0.5 deg per bin across (-45, +45]
-        var histogram = new double[binCount];
-        var edgeCount = 0;
-        var totalWeight = 0.0;
-
-        for (var y = 1; y < height - 1; y++)
-        {
-            var row = y * width;
-            for (var x = 1; x < width - 1; x++)
-            {
-                if (pixels[row + x] > 60)
-                    continue;
-
-                var p00 = 255 - pixels[(y - 1) * width + (x - 1)];
-                var p01 = 255 - pixels[(y - 1) * width + x];
-                var p02 = 255 - pixels[(y - 1) * width + (x + 1)];
-                var p10 = 255 - pixels[row + (x - 1)];
-                var p12 = 255 - pixels[row + (x + 1)];
-                var p20 = 255 - pixels[(y + 1) * width + (x - 1)];
-                var p21 = 255 - pixels[(y + 1) * width + x];
-                var p22 = 255 - pixels[(y + 1) * width + (x + 1)];
-
-                var gx = -p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22;
-                var gy = -p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22;
-                var mag = Math.Sqrt((double)gx * gx + (double)gy * gy);
-                if (mag < 120.0)
-                    continue;
-
-                var tangentDeg = (Math.Atan2(gy, gx) + Math.PI / 2.0) * (180.0 / Math.PI);
-                // Fold modulo 90 degrees into (-45, 45]
-                var folded = ((tangentDeg % 90.0) + 90.0) % 90.0;
-                if (folded > 45.0)
-                    folded -= 90.0;
-
-                var bin = (int)Math.Floor((folded + 45.0) * 2.0);
-                if (bin < 0) bin = 0;
-                if (bin >= binCount) bin = binCount - 1;
-
-                histogram[bin] += mag;
-                totalWeight += mag;
-                edgeCount++;
-            }
-        }
-
-        if (edgeCount < 30 || totalWeight <= 0.0)
-            return 0.0;
-
-        // Smooth circularly with 3-bin window
-        var bestBin = 0;
-        var bestScore = -1.0;
-        for (var i = 0; i < binCount; i++)
-        {
-            var prev = (i - 1 + binCount) % binCount;
-            var next = (i + 1) % binCount;
-            var score = histogram[prev] + histogram[i] * 2.0 + histogram[next];
-            if (score > bestScore)
-            {
-                bestScore = score;
-                bestBin = i;
-            }
-        }
-
-        // Compute weighted average within +/- 3 bins (+/- 1.5 deg) of peak
-        var peakWeight = 0.0;
-        var weightedDeg = 0.0;
-        var peakCenter = -45.0 + (bestBin + 0.5) * 0.5;
-        for (var offset = -6; offset <= 6; offset++)
-        {
-            var idx = (bestBin + offset + binCount) % binCount;
-            var deg = -45.0 + (idx + 0.5) * 0.5;
-            var diff = deg - peakCenter;
-            if (diff > 45.0) diff -= 90.0;
-            if (diff < -45.0) diff += 90.0;
-
-            var w = histogram[idx];
-            weightedDeg += (peakCenter + diff) * w;
-            peakWeight += w;
-        }
-
-        if (peakWeight <= 0.0 || peakWeight / totalWeight < 0.12)
-            return 0.0;
-
-        var finalDeg = weightedDeg / peakWeight;
-        if (Math.Abs(finalDeg) < 0.8)
-            return 0.0;
-
-        return finalDeg * (Math.PI / 180.0);
-    }
-
-    private static (int Width, int Height, byte[] Pixels, double OriginX, double OriginY, double OriginYaw) RotateAndCropMap(
+    private static (int Width, int Height, byte[] Pixels, double OriginX, double OriginY, double OriginYaw) CropMapToContent(
         int width,
         int height,
         byte[] pixels,
-        double angleRad,
         double resolution,
         double originX,
         double originY,
         double originYaw)
     {
-        var cosA = Math.Cos(angleRad);
-        var sinA = Math.Sin(angleRad);
-
-        var rotW = angleRad == 0.0
-            ? width
-            : Math.Max(1, (int)Math.Ceiling(Math.Abs(width * cosA) + Math.Abs(height * sinA)));
-        var rotH = angleRad == 0.0
-            ? height
-            : Math.Max(1, (int)Math.Ceiling(Math.Abs(width * sinA) + Math.Abs(height * cosA)));
-
-        var srcCx = width / 2.0;
-        var srcCy = height / 2.0;
-        var rotCx = rotW / 2.0;
-        var rotCy = rotH / 2.0;
-
-        var rotated = angleRad == 0.0 ? pixels : new byte[rotW * rotH];
-        if (angleRad != 0.0)
-        {
-            for (var ry = 0; ry < rotH; ry++)
-            {
-                var dy = ry - rotCy;
-                var rowOffset = ry * rotW;
-                for (var rx = 0; rx < rotW; rx++)
-                {
-                    var dx = rx - rotCx;
-                    var sx = (int)Math.Round(srcCx + dx * cosA - dy * sinA);
-                    var sy = (int)Math.Round(srcCy + dx * sinA + dy * cosA);
-                    rotated[rowOffset + rx] = (sx >= 0 && sx < width && sy >= 0 && sy < height)
-                        ? pixels[sy * width + sx]
-                        : (byte)205;
-                }
-            }
-        }
-
-        // Crop excess unknown (205) border while preserving a small margin
-        var minX = rotW;
-        var minY = rotH;
+        // Crop excess unknown (205) border while preserving a small margin without rotating/resampling the SLAM grid.
+        var minX = width;
+        var minY = height;
         var maxX = -1;
         var maxY = -1;
-        for (var ry = 0; ry < rotH; ry++)
+        for (var ry = 0; ry < height; ry++)
         {
-            var rowOffset = ry * rotW;
-            for (var rx = 0; rx < rotW; rx++)
+            var rowOffset = ry * width;
+            for (var rx = 0; rx < width; rx++)
             {
-                var val = rotated[rowOffset + rx];
+                var val = pixels[rowOffset + rx];
                 if (val <= 60 || val >= 230)
                 {
                     if (rx < minX) minX = rx;
@@ -313,16 +182,16 @@ public sealed class MapFileStorage(IConfiguration configuration)
         {
             minX = 0;
             minY = 0;
-            maxX = rotW - 1;
-            maxY = rotH - 1;
+            maxX = width - 1;
+            maxY = height - 1;
         }
         else
         {
             const int padding = 10;
             minX = Math.Max(0, minX - padding);
             minY = Math.Max(0, minY - padding);
-            maxX = Math.Min(rotW - 1, maxX + padding);
-            maxY = Math.Min(rotH - 1, maxY + padding);
+            maxX = Math.Min(width - 1, maxX + padding);
+            maxY = Math.Min(height - 1, maxY + padding);
         }
 
         var cropW = maxX - minX + 1;
@@ -330,23 +199,16 @@ public sealed class MapFileStorage(IConfiguration configuration)
         var cropped = new byte[cropW * cropH];
         for (var cy = 0; cy < cropH; cy++)
         {
-            Buffer.BlockCopy(rotated, (minY + cy) * rotW + minX, cropped, cy * cropW, cropW);
+            Buffer.BlockCopy(pixels, (minY + cy) * width + minX, cropped, cy * cropW, cropW);
         }
 
-        // Map bottom-left corner (0, cropH) of cropped image back to original world coordinates
-        var cornerRx = (double)minX;
-        var cornerRy = (double)(minY + cropH);
-        var cDx = cornerRx - rotCx;
-        var cDy = cornerRy - rotCy;
-        var origPx = srcCx + cDx * cosA - cDy * sinA;
-        var origPy = srcCy + cDx * sinA + cDy * cosA;
-
-        var mx = origPx * resolution;
-        var my = (height - origPy) * resolution;
+        // Map bottom-left corner (minX, minY + cropH) of cropped image back to original world coordinates
+        var mx = minX * resolution;
+        var my = (height - (minY + cropH)) * resolution;
         var newOriginX = Math.Round(originX + mx * Math.Cos(originYaw) - my * Math.Sin(originYaw), 4);
         var newOriginY = Math.Round(originY + mx * Math.Sin(originYaw) + my * Math.Cos(originYaw), 4);
 
-        return (cropW, cropH, cropped, newOriginX, newOriginY, 0.0);
+        return (cropW, cropH, cropped, newOriginX, newOriginY, originYaw);
     }
 
     private static byte[] EncodePgm(int width, int height, byte[] pixels)
@@ -358,9 +220,9 @@ public sealed class MapFileStorage(IConfiguration configuration)
         return result;
     }
 
-    private static string BuildNormalizedYaml(string yamlText, double originX, double originY)
+    private static string BuildNormalizedYaml(string yamlText, double originX, double originY, double originYaw)
     {
-        var originLine = string.Format(CultureInfo.InvariantCulture, "origin: [{0:0.####}, {1:0.####}, 0.0]", originX, originY);
+        var originLine = string.Format(CultureInfo.InvariantCulture, "origin: [{0:0.####}, {1:0.####}, {2:0.####}]", originX, originY, originYaw);
         var updated = Regex.IsMatch(yamlText, @"(?m)^origin\s*:.*$")
             ? Regex.Replace(yamlText, @"(?m)^origin\s*:.*$", originLine)
             : $"{yamlText.TrimEnd()}\n{originLine}\n";
