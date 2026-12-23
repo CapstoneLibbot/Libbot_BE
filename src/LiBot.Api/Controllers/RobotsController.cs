@@ -343,8 +343,29 @@ public sealed class RobotsController(
     [HttpPost("{id:guid}/stream-token")]
     public async Task<IActionResult> IssueStreamToken(Guid id, CancellationToken cancellationToken)
     {
-        var robot = await robotRepository.GetRobotByIdAsync(id, tracking: false, cancellationToken);
-        if (robot is null) return NotFound(new { message = "Robot not found." });
+        var (_, error) = await RequireOnlineRobotAsync(id, requireActive: false, cancellationToken);
+        if (error is not null) return error;
+
+        try
+        {
+            using var response = await commandClient.SendAsync(id.ToString("D"), new
+            {
+                command = "start_camera_stream",
+                fps = 15
+            }, cancellationToken);
+            if (response.RootElement.TryGetProperty("status", out var statusProp)
+                && string.Equals(statusProp.GetString(), "error", StringComparison.OrdinalIgnoreCase))
+            {
+                var msg = response.RootElement.TryGetProperty("message", out var msgProp)
+                    ? msgProp.GetString()
+                    : "Robot could not start camera stream.";
+                return Conflict(new { message = msg });
+            }
+        }
+        catch (RobotCommandException exception)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { message = exception.Message });
+        }
 
         var (token, expiresAtUtc) = streamTokens.IssueToken(id);
         var whepBaseUrl = configuration["MediaMtx:PublicWhepBaseUrl"] ?? "/mediamtx";
@@ -353,8 +374,31 @@ public sealed class RobotsController(
             robotId = id,
             streamToken = token,
             expiresAtUtc,
-            whepUrl = $"{whepBaseUrl.TrimEnd('/')}/robots/{id:D}/whep?token={token}"
+            whepUrl = $"{whepBaseUrl.TrimEnd('/')}/robots/{id:D}/whep?token={token}",
+            streaming = true
         });
+    }
+
+    [HttpPost("{id:guid}/stream-stop")]
+    public async Task<IActionResult> StopStream(Guid id, CancellationToken cancellationToken)
+    {
+        var session = sessions.Get(id);
+        if (session is not null && session.ConnectionState == RobotConnectionStates.Online)
+        {
+            try
+            {
+                await commandClient.SendAsync(id.ToString("D"), new
+                {
+                    command = "stop_camera_stream"
+                }, cancellationToken);
+            }
+            catch (RobotCommandException)
+            {
+                // Best-effort stop on viewer disconnect
+            }
+        }
+
+        return Ok(new { robotId = id, streaming = false });
     }
 
     [HttpPost("{id:guid}/camera/inspect-shelf")]
