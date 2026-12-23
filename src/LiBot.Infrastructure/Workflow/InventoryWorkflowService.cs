@@ -206,7 +206,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         JsonElement payload,
         CancellationToken cancellationToken)
     {
-        var floorId = ReadGuid(payload, "floor_id", "floorId");
+        var floorId = ReadOptionalGuid(payload, "floor_id", "floorId") ?? Guid.Empty;
         var mapId = ReadOptionalGuid(payload, "map_id", "mapId");
         var shelfIds = ReadGuidArray(payload, "target_shelves", "targetShelves");
         var shelves = await repository.ResolveScopeAsync(floorId, mapId, shelfIds, cancellationToken);
@@ -333,7 +333,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
         CancellationToken cancellationToken)
     {
         var payload = request.Payload;
-        var floorId = ReadGuid(payload, "floor_id", "floorId");
+        var floorId = ReadOptionalGuid(payload, "floor_id", "floorId") ?? Guid.Empty;
         var mapId = ReadOptionalGuid(payload, "map_id", "mapId");
         var shelfIds = ReadGuidArray(payload, "target_shelves", "targetShelves");
         var snapshot = await repository.GetJobShelfSnapshotAsync(request.JobId, cancellationToken);
