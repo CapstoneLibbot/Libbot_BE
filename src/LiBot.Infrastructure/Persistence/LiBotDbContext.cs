@@ -211,10 +211,9 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.ToTable("SHELF_ANCHOR");
             entity.HasKey(x => x.Id);
             entity.HasOne<Shelf>().WithMany().HasForeignKey(x => x.ShelfId).OnDelete(DeleteBehavior.NoAction);
-            entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.StartEndpointId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.EndEndpointId).OnDelete(DeleteBehavior.NoAction);
-            entity.HasIndex(x => new { x.ShelfId, x.MapId }).IsUnique();
+            entity.HasIndex(x => x.ShelfId);
             entity.Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
         });
         modelBuilder.Entity<ShelfLevel>(entity =>

@@ -1087,10 +1087,6 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("end_endpoint_id");
 
-                    b.Property<Guid>("MapId")
-                        .HasColumnType("uniqueidentifier")
-                        .HasColumnName("map_id");
-
                     b.Property<Guid>("ShelfId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("shelf_id");
@@ -1103,12 +1099,9 @@ namespace LiBot.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("EndEndpointId");
 
-                    b.HasIndex("MapId");
+                    b.HasIndex("ShelfId");
 
                     b.HasIndex("StartEndpointId");
-
-                    b.HasIndex("ShelfId", "MapId")
-                        .IsUnique();
 
                     b.ToTable("SHELF_ANCHOR", (string)null);
                 });
@@ -1867,12 +1860,6 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                     b.HasOne("LiBot.Domain.Library.Endpoint", null)
                         .WithMany()
                         .HasForeignKey("EndEndpointId")
-                        .OnDelete(DeleteBehavior.NoAction)
-                        .IsRequired();
-
-                    b.HasOne("LiBot.Domain.Library.LibraryMap", null)
-                        .WithMany()
-                        .HasForeignKey("MapId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
 

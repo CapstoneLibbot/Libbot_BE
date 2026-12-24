@@ -84,16 +84,15 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
                              join anchor in db.ShelfAnchors.AsNoTracking() on shelf.Id equals anchor.ShelfId
                              join endpoint in db.Endpoints.AsNoTracking() on anchor.StartEndpointId equals endpoint.Id
                              join endEndpoint in db.Endpoints.AsNoTracking() on anchor.EndEndpointId equals endEndpoint.Id
-                             join map in db.Maps.AsNoTracking() on anchor.MapId equals map.Id
+                             join map in db.Maps.AsNoTracking() on endpoint.MapId equals map.Id
                              where requestedIds.Contains(shelf.Id)
                                  && (floorId == Guid.Empty || aisle.FloorId == floorId)
                                  && aisle.Status == AisleStatus.Active
                                  && shelf.Status == ShelfStatus.Active
                                  && endpoint.IsActive
                                  && endEndpoint.IsActive
-                                 && endEndpoint.MapId == anchor.MapId
-                                 && endpoint.MapId == anchor.MapId
-                                 && (!mapId.HasValue || anchor.MapId == mapId.Value)
+                                 && endEndpoint.MapId == endpoint.MapId
+                                 && (!mapId.HasValue || endpoint.MapId == mapId.Value)
                              orderby aisle.Name, shelf.Name
                              select new { Shelf = shelf, Aisle = aisle, Endpoint = endpoint, EndEndpoint = endEndpoint, Map = map })
             .ToListAsync(cancellationToken);
@@ -130,8 +129,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
                               && shelf.Status == ShelfStatus.Active
                               && endpoint.IsActive
                               && endEndpoint.IsActive
-                              && endEndpoint.MapId == anchor.MapId
-                              && endpoint.MapId == anchor.MapId
+                              && endEndpoint.MapId == endpoint.MapId
                           select new
                           {
                               shelf.Id,

@@ -116,10 +116,12 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
             select new { shelf.Id, shelf.Name, AisleName = aisle.Name }
         ).ToListAsync(cancellationToken);
 
-        var anchoredShelfIds = (await db.ShelfAnchors.AsNoTracking()
-            .Where(a => a.MapId == mapId)
-            .Select(a => a.ShelfId)
-            .ToListAsync(cancellationToken)).ToHashSet();
+        var anchoredShelfIds = (await (
+            from a in db.ShelfAnchors.AsNoTracking()
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            where se.MapId == mapId
+            select a.ShelfId
+        ).ToListAsync(cancellationToken)).ToHashSet();
 
         var assignedRobotsCount = await db.Robots.AsNoTracking()
             .CountAsync(r => r.DesiredActiveMapId == mapId && r.ProvisioningState != RobotProvisioningStates.Decommissioned, cancellationToken);
@@ -140,10 +142,10 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
             join aisle in db.Aisles.AsNoTracking() on s.AisleId equals aisle.Id
             join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
             join ee in db.Endpoints.AsNoTracking() on a.EndEndpointId equals ee.Id
-            where a.MapId == mapId
+            where se.MapId == mapId && ee.MapId == mapId
             orderby aisle.Name, s.Name
             select new MapShelfAnchorDetail(
-                a.Id, a.ShelfId, a.MapId, a.StartEndpointId, a.EndEndpointId,
+                a.Id, a.ShelfId, se.MapId, a.StartEndpointId, a.EndEndpointId,
                 s.Name, aisle.Name, se.Name, ee.Name)
         ).ToListAsync(cancellationToken);
 
@@ -169,11 +171,15 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
         if (endpointsValid < (startEndpointId == endEndpointId ? 1 : 2))
             return (null, "Start and end endpoints must belong to this map.", 400);
 
-        var existing = await db.ShelfAnchors
-            .FirstOrDefaultAsync(a => a.MapId == mapId && a.ShelfId == shelfId, cancellationToken);
+        var existing = await (
+            from a in db.ShelfAnchors
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            where se.MapId == mapId && a.ShelfId == shelfId
+            select a
+        ).FirstOrDefaultAsync(cancellationToken);
         if (existing is null)
         {
-            existing = new ShelfAnchor(shelfId, mapId, startEndpointId, endEndpointId);
+            existing = new ShelfAnchor(shelfId, startEndpointId, endEndpointId);
             db.ShelfAnchors.Add(existing);
         }
         else
@@ -187,8 +193,12 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
 
     public async Task<bool> DeleteShelfAnchorAsync(Guid mapId, Guid shelfId, CancellationToken cancellationToken)
     {
-        var existing = await db.ShelfAnchors
-            .FirstOrDefaultAsync(a => a.MapId == mapId && a.ShelfId == shelfId, cancellationToken);
+        var existing = await (
+            from a in db.ShelfAnchors
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            where se.MapId == mapId && a.ShelfId == shelfId
+            select a
+        ).FirstOrDefaultAsync(cancellationToken);
         if (existing is null) return false;
 
         db.ShelfAnchors.Remove(existing);
@@ -197,7 +207,12 @@ public sealed class LibraryMapRepository(LiBotDbContext db) : ILibraryMapReposit
     }
 
     public async Task<IReadOnlyList<ShelfAnchor>> GetShelfAnchorsByMapIdAsync(Guid mapId, CancellationToken cancellationToken) =>
-        await db.ShelfAnchors.AsNoTracking().Where(a => a.MapId == mapId).ToListAsync(cancellationToken);
+        await (
+            from a in db.ShelfAnchors.AsNoTracking()
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            where se.MapId == mapId
+            select a
+        ).ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<MapRobotSnapshotItem>> GetActiveRobotsOnMapAsync(Guid mapId, CancellationToken cancellationToken) =>
         await db.Robots.AsNoTracking()

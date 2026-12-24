@@ -48,9 +48,12 @@ public sealed class TypedWorkflowJobsController(
         var shelves = await db.Shelves.AsNoTracking()
             .Where(s => shelfIds.Contains(s.Id))
             .ToDictionaryAsync(s => s.Id, cancellationToken);
-        var anchors = await db.ShelfAnchors.AsNoTracking()
-            .Where(a => a.MapId == request.MapId && shelfIds.Contains(a.ShelfId))
-            .ToDictionaryAsync(a => a.ShelfId, cancellationToken);
+        var anchors = await (
+            from a in db.ShelfAnchors.AsNoTracking()
+            join se in db.Endpoints.AsNoTracking() on a.StartEndpointId equals se.Id
+            where se.MapId == request.MapId && shelfIds.Contains(a.ShelfId)
+            select a
+        ).ToDictionaryAsync(a => a.ShelfId, cancellationToken);
         var levelsByShelf = await db.ShelfLevels.AsNoTracking()
             .Where(l => shelfIds.Contains(l.ShelfId))
             .GroupBy(l => l.ShelfId)

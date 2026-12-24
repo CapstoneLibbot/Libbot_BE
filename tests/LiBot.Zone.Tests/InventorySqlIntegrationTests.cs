@@ -40,8 +40,8 @@ public sealed class InventorySqlIntegrationTests
         var shelfA = new Shelf(aisle.Id, "A " + suffix);
         var shelfB = new Shelf(aisle.Id, "B " + suffix);
         db.AddRange(
-            new ShelfAnchor(shelfA.Id, map.Id, pointA.Id, pointA.Id),
-            new ShelfAnchor(shelfB.Id, map.Id, pointB.Id, pointB.Id));
+            new ShelfAnchor(shelfA.Id, pointA.Id, pointA.Id),
+            new ShelfAnchor(shelfB.Id, pointB.Id, pointB.Id));
         var a1 = new ShelfLevel(shelfA.Id, 1); var a2 = new ShelfLevel(shelfA.Id, 2);
         var b1 = new ShelfLevel(shelfB.Id, 1); var b2 = new ShelfLevel(shelfB.Id, 2);
         var book = new Book("ISBN-" + suffix, "Test", "Author");

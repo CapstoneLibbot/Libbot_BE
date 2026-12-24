@@ -71,7 +71,7 @@ public sealed class InventoryScopeTests
         var start = new Endpoint(map.Id, "Start", 1, 2, 0);
         var end = new Endpoint(map.Id, "End", 1, 3, 0);
         var shelf = new Shelf(aisle.Id, "Shelf");
-        var anchor = new ShelfAnchor(shelf.Id, map.Id, start.Id, end.Id);
+        var anchor = new ShelfAnchor(shelf.Id, start.Id, end.Id);
         db.AddRange(floor, map, aisle, start, end, shelf, anchor,
             new ShelfLevel(shelf.Id, 1), new ShelfLevel(shelf.Id, 2));
         await db.SaveChangesAsync();
