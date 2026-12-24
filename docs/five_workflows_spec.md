@@ -8,7 +8,7 @@
 
 | Chiều giao tiếp | Giao thức | Endpoint / Topic | Dữ liệu chính |
 |---|---|---|---|
-| **FE / Mobile → BE** | HTTP REST (JWT) | `/api/book-guidance/start`, `/api/facility-guidance/start`, `/api/workflow-jobs/{inventory\|patrol\|charging\|general}`, `/api/jobs` | Khởi tạo & kích hoạt Job trên `robotId` + `mapId` (`ACTIVE + ONLINE + LOCALIZED`). |
+| **FE / Mobile → BE** | HTTP REST (JWT) | `/api/book-guidance/start`, `/api/facility-guidance/start`, `/api/inventory/jobs`, `/api/patrol/jobs`, `/api/charging/jobs`, `/api/jobs/general`, `/api/jobs` | Khởi tạo & kích hoạt Job trên `robotId` + `mapId` (`ACTIVE + ONLINE + LOCALIZED`). |
 | **BE → Robot** | EMQX MQTT (`QoS 1`) | `libot/v1/robots/{robot_id}/backend/command` | `preflight_workflow`, `start_workflow` (`job_id`, `workflow_type`, `steps[]`), `start_auto_charge`, `cancel_workflow`, `start_navigation`. |
 | **Robot → BE** | EMQX MQTT (`QoS 1`) | `libot/v1/robots/{robot_id}/robot/event` | `job.execution.state` (`ACCEPTED`, `RUNNING`, `STEP_COMPLETED`, `STEP_FAILED`), `job.execution.completed` (`SUCCEEDED`, `FAILED`, `CANCELLED`). |
 | **Robot → BE** | EMQX MQTT (`QoS 0`) | `libot/v1/robots/{robot_id}/robot/telemetry` | `pose`, `twist`, `battery`, `isCharging`, `localizationState`, `navigationState`, `activeGoalId`, `plannedPath`, `activeMapId`. |
@@ -73,7 +73,7 @@ sequenceDiagram
 ## 2. Luồng 3 (Đã chuẩn hóa): Kiểm kê Kệ sách (`BOOKSHELF_INVENTORY`)
 
 ### 2.1 Luồng chạy & Dữ liệu gửi/nhận chuẩn
-1. **FE Web (`/operations` hoặc `/tasks/create`) → BE (1 bước duy nhất):** `POST /api/workflow-jobs/inventory` (`{ robotId, mapId, shelfIds: Guid[], name? }`).
+1. **FE Web (`/operations` hoặc `/tasks/create`) → BE (1 bước duy nhất):** `POST /api/inventory/jobs` (`{ robotId, mapId, shelfIds: Guid[], name? }`).
    - BE kiểm tra `ACTIVE + ONLINE + LOCALIZED`, mọi kệ thuộc `shelfIds` phải có `SHELF_ANCHOR` trên `reported_active_map_id`, rồi lấy `start_endpoint`, `end_endpoint` và `expected_levels` (**số lượng `ShelfLevel` của kệ trong DB**, tức `shelf.Levels.Count`).
 2. **BE → Robot (`start_workflow` — trải phẳng từng kệ 1..N):**
    - Với mỗi Kệ `i` (`i = 1..N`), BE sinh chuỗi step nối tiếp nhau:
@@ -94,7 +94,7 @@ sequenceDiagram
 ---
 
 ## 3. Luồng 4 (Đã chuẩn hóa): Tuần tra (`LIBRARY_PATROL`)
-1. **FE Web (`/operations` hoặc `/tasks/create`) → BE (1 bước duy nhất):** `POST /api/workflow-jobs/patrol` (`{ robotId, mapId, name, description?, endpointIds: Guid[] }`).
+1. **FE Web (`/operations` hoặc `/tasks/create`) → BE (1 bước duy nhất):** `POST /api/patrol/jobs` (`{ robotId, mapId, name, description?, endpointIds: Guid[] }`).
    - BE kiểm tra `ACTIVE + ONLINE + LOCALIZED`, tạo `Job` + `PatrolReport` + `PatrolReportItems` (`1..N`), rồi trải phẳng `steps[]` gửi 1 lần xuống Robot.
 2. **BE → Robot (`start_workflow` — trải phẳng từng Điểm 1..N):**
    - **Step `MOVE`:** `{ id, type: "MOVE", params: { target: endpoint_i, max_speed?: number (m/s) } }` — Nav2 tự né vật cản.
@@ -109,7 +109,7 @@ sequenceDiagram
 
 ## 4. Luồng 5 (Đã chuẩn hóa): Về điểm sạc (`ROBOT_RETURN_AND_CHARGING`) & Đỗ chờ (`Idle Return to PARK`)
 1. **`ROBOT_RETURN_AND_CHARGING` (Có tạo `Job`):**
-   - **Kích hoạt:** Thủ công qua `POST /api/workflow-jobs/charging` (`{ robotId, mapId }`) hoặc tự động từ `LowBatteryChargingCoordinator` khi `battery <= battery_low_pct` và `isCharging == false` (Hysteresis `+5%`, preemption ở bước an toàn, Charger Queue đưa xe sau về `PARK` trống khi `CHARGER` bận).
+   - **Kích hoạt:** Thủ công qua `POST /api/charging/jobs` (`{ robotId, mapId }`) hoặc tự động từ `LowBatteryChargingCoordinator` khi `battery <= battery_low_pct` và `isCharging == false` (Hysteresis `+5%`, preemption ở bước an toàn, Charger Queue đưa xe sau về `PARK` trống khi `CHARGER` bận).
    - **Không bị chặn bởi `has_auto_dock = false`:** Xe vẫn tạo `Job` chạy tới `CHARGER` đứng chờ người cắm sạc.
    - **BE → Robot (`start_workflow`):** `1. MOVE` (`charger_endpoint`, `max_speed?`) → `2. NOTIFY` (`SPEAKER_TTS`: `"Robot đã đến điểm sạc. Vui lòng kết nối bộ sạc."` + SignalR `LibrarianNotification`) → `3. END`.
 2. **`Idle Return to PARK` (Không tạo `Job`):**
@@ -127,7 +127,7 @@ sequenceDiagram
    - **`WAIT`:** Workflow lưu `duration_sec` mặc định. Khi tạo Job: `durationSec?` **optional** — nhập thì dùng giá trị mới, bỏ trống thì lấy mặc định từ Workflow.
    - **`NOTIFY`:** Workflow lưu `channel` (`SPEAKER_TTS` | `LOG` | `LIBRARIAN_ALERT`) và `content` mặc định. Khi tạo Job: `channel?` & `content?` **optional** — nhập thì dùng giá trị mới, bỏ trống thì lấy mặc định từ Workflow.
    - **`END`:** `result_status: "SUCCEEDED"`, `message`.
-3. **API chạy 1 bước (`POST /api/workflow-jobs/general` — `TypedWorkflowJobsController.StartGeneralJob`):**
+3. **API chạy 1 bước (`POST /api/jobs/general` — `TypedWorkflowJobsController.StartGeneralJob`):**
    - Payload: `{ workflowId, robotId, mapId, name?, description?, stepOverrides?: [{ sequence, endpointId?, maxSpeed?, durationSec?, channel?, content? }] }`.
    - BE kiểm tra `ACTIVE + ONLINE + LOCALIZED`, resolve `endpointId` trên `reported_active_map_id`, merge `stepOverrides` với giá trị mặc định của Workflow thành `JobSteps`, rồi gửi `steps[]` qua `start_workflow`. Kết thúc `COMPLETED` thì `IdleReturnCoordinator` đếm `idle_return_park_sec` về `PARK`.
 
@@ -139,7 +139,7 @@ sequenceDiagram
 
 | STT | Điểm bất hợp lý (Hiện trạng) | Cách giải quyết chuẩn hóa | Trạng thái |
 |---|---|---|---|
-| **1** | **Dùng `scopeContext` kiểu JSON tự do + gọi 2 API (`create` → `start`) trên FE:** Dư thừa `map_id`/`floor_id`/`target` từ FE, dễ sai tên key (`target_shelves` vs `shelf_ids`), trộn input gốc với data resolve của BE. | **Bỏ `scopeContext` tự do khỏi API.** Dùng các API Typed riêng (gọi 1 lần chạy luôn):<br/>- Dẫn sách: `POST /api/book-guidance/start` (`{ bookId, robotId }`)<br/>- Dẫn khu vực: `POST /api/facility-guidance/start` (`{ facilityId \| endpointId, robotId }`)<br/>- Kiểm kê: `POST /api/workflow-jobs/inventory` (`{ robotId, mapId, shelfIds, name? }`)<br/>- Tuần tra: `POST /api/workflow-jobs/patrol` (`{ robotId, mapId, name, endpointIds }`)<br/>- Sạc: `POST /api/workflow-jobs/charging` (`{ robotId, mapId }`)<br/>- Custom `GENERAL`: `POST /api/workflow-jobs/general` (`{ workflowId, robotId, mapId, name?, stepOverrides }`). | Đã hoàn tất |
+| **1** | **Dùng `scopeContext` kiểu JSON tự do + gọi 2 API (`create` → `start`) trên FE:** Dư thừa `map_id`/`floor_id`/`target` từ FE, dễ sai tên key (`target_shelves` vs `shelf_ids`), trộn input gốc với data resolve của BE. | **Bỏ `scopeContext` tự do khỏi API.** Dùng các API Typed riêng (gọi 1 lần chạy luôn):<br/>- Dẫn sách: `POST /api/book-guidance/start` (`{ bookId, robotId }`)<br/>- Dẫn khu vực: `POST /api/facility-guidance/start` (`{ facilityId \| endpointId, robotId }`)<br/>- Kiểm kê: `POST /api/inventory/jobs` (`{ robotId, mapId, shelfIds, name? }`)<br/>- Tuần tra: `POST /api/patrol/jobs` (`{ robotId, mapId, name, endpointIds }`)<br/>- Sạc: `POST /api/charging/jobs` (`{ robotId, mapId }`)<br/>- Custom `GENERAL`: `POST /api/jobs/general` (`{ workflowId, robotId, mapId, name?, stepOverrides }`). | Đã hoàn tất |
 | **2** | **Dẫn đến Sách chỉ lấy `StartEndpointId`:** `BookGuidanceRepository`, `MobileRepository`, `LiBotVoiceTools` bỏ qua `EndEndpointId` của `SHELF_ANCHOR`, có thể bắt robot đi vòng xa hơn. | Load cả `StartEndpointId` và `EndEndpointId` từ `SHELF_ANCHOR`, tính khoảng cách tới `session.Pose` và **chọn endpoint gần robot nhất**. | Đã hoàn tất |
 | **3** | **Mobile đọc câu start lệch nhịp + dễ chuyển sang Đánh giá khi chưa đọc xong TTS + `notifyText` cứng:** Mobile tự đọc câu start hardcode trong khi xe đã chạy; `MOVE → NOTIFY → END` chạy liền không có khoảng dừng; DB vẫn giữ 4 bước cũ và câu Bước 4 tĩnh. | - Đồng bộ DB `WORKFLOW_STEP` sang **7 bước chuẩn** (`NOTIFY → WAIT → MOVE → NOTIFY → WAIT → END` + `END FAILED`).<br/>- Bước 4 dùng **placeholder** (`{BookTitle}`, `{ShelfName}`, `{LevelNumber}`, `{FacilityName}`) để mặc định đọc đủ tên sách/kệ/ngăn hoặc tên khu vực, đồng thời áp dụng ngay nếu thủ thư chỉnh sửa trên UI cho cả Voice, Mobile và Web.<br/>- Mobile bỏ đọc `START` hardcode, tự replay `NOTIFY` bị lỡ từ `getJobProgress`, và chỉ chuyển màn Đánh giá sau khi đọc xong TTS. | Đã hoàn tất |
 | **4** | **`speed_mode` & `obstacle_policy` enum cũ + template rác `MISPLACED_BOOK_DETECTION`:** `speed_mode` không thực sự chỉnh tốc độ Nav2; `obstacle_policy: "REROUTE"` thừa thãi vì Nav2 mặc định vốn đã tự né. | Bỏ hẳn `speed_mode` và `obstacle_policy`; bước `MOVE` chỉ truyền `target` + tùy chọn `max_speed` (`m/s`). Xóa template rác. | Đã hoàn tất |
@@ -171,7 +171,7 @@ sequenceDiagram
 | STT | Điểm bất hợp lý (Hiện trạng) | Cách giải quyết chuẩn hóa | Trạng thái |
 |---|---|---|---|
 | **17** | **Chặn tự động về sạc khi `has_auto_dock = false` (`LowBatteryChargingCoordinator.cs`).** | **Bỏ điều kiện chặn `HasAutoDock`:** Xe vẫn tạo `Job` chạy tới `CHARGER`, sau đó phát `NOTIFY` + SignalR `LibrarianNotification` để người ra cắm sạc. | Đã hoàn tất |
-| **18** | **Template Sạc còn `speed_mode`/`obstacle_policy` & `Idle Return to PARK` chỉ chạy sau Job.** | Bấm tay dùng `POST /api/workflow-jobs/charging`; bỏ `speed_mode`/`obstacle_policy`. **`Idle Return to PARK` không tạo `Job`**, và được kích hoạt cả sau khi Job hoàn thành lẫn khi robot vừa **`LOCALIZED`** (lúc bật máy hoặc đổi map) mà chưa sạc/chưa có Job. | Đã hoàn tất |
+| **18** | **Template Sạc còn `speed_mode`/`obstacle_policy` & `Idle Return to PARK` chỉ chạy sau Job.** | Bấm tay dùng `POST /api/charging/jobs`; bỏ `speed_mode`/`obstacle_policy`. **`Idle Return to PARK` không tạo `Job`**, và được kích hoạt cả sau khi Job hoàn thành lẫn khi robot vừa **`LOCALIZED`** (lúc bật máy hoặc đổi map) mà chưa sạc/chưa có Job. | Đã hoàn tất |
 
 ---
 
@@ -179,6 +179,6 @@ sequenceDiagram
 
 | Tầng | Bảng / Thành phần | Vai trò với 5 Luồng `SYSTEM` | Vai trò với Luồng phụ `GENERAL` |
 |---|---|---|---|
-| **1. Khuôn mẫu** | `WORKFLOW`, `WORKFLOW_STEP` | `WORKFLOW` lưu `id`, `code`, `name`, `description`, `type = "SYSTEM"`, `status`, `create_at` (trả về `createdAt` trên API `WorkflowResponse`).<br/>• **Luồng 1 & 2 (7 bước chuẩn trong DB):** `1. NOTIFY` (mở đầu) → `2. WAIT` (`2s`) → `3. MOVE` (`max_speed?`) → `4. NOTIFY` (tới nơi với placeholder `{BookTitle}`, `{ShelfName}`, `{LevelNumber}`, `{FacilityName}`) → `5. WAIT` (`4s`) → `6. END` (Thành công) & `7. END` (Thất bại). Thủ thư chỉnh trực tiếp tham số trên UI; cả Voice, Mobile và Web đều tự áp dụng.<br/>• **Luồng 3, 4, 5:** `WORKFLOW_STEP` lưu cấu trúc chuẩn để hiển thị sơ đồ (khối điều phối nội bộ chỉ đọc); `WorkflowPlanBuilder` trải phẳng theo `N` kệ / điểm lúc chạy. | Lưu định nghĩa thật `sequence_no = 1..N` (`MOVE`, `WAIT`, `NOTIFY`, `END`) với giá trị mặc định ngay trên Workflow (`MOVE` hỗ trợ `target_mode = "RUNTIME" \| "FIXED"`). Khi tạo Job qua `POST /api/workflow-jobs/general`, BE merge `stepOverrides` với mặc định của Workflow rồi tự nối `k → k + 1`. |
+| **1. Khuôn mẫu** | `WORKFLOW`, `WORKFLOW_STEP` | `WORKFLOW` lưu `id`, `code`, `name`, `description`, `type = "SYSTEM"`, `status`, `create_at` (trả về `createdAt` trên API `WorkflowResponse`).<br/>• **Luồng 1 & 2 (7 bước chuẩn trong DB):** `1. NOTIFY` (mở đầu) → `2. WAIT` (`2s`) → `3. MOVE` (`max_speed?`) → `4. NOTIFY` (tới nơi với placeholder `{BookTitle}`, `{ShelfName}`, `{LevelNumber}`, `{FacilityName}`) → `5. WAIT` (`4s`) → `6. END` (Thành công) & `7. END` (Thất bại). Thủ thư chỉnh trực tiếp tham số trên UI; cả Voice, Mobile và Web đều tự áp dụng.<br/>• **Luồng 3, 4, 5:** `WORKFLOW_STEP` lưu cấu trúc chuẩn để hiển thị sơ đồ (khối điều phối nội bộ chỉ đọc); `WorkflowPlanBuilder` trải phẳng theo `N` kệ / điểm lúc chạy. | Lưu định nghĩa thật `sequence_no = 1..N` (`MOVE`, `WAIT`, `NOTIFY`, `END`) với giá trị mặc định ngay trên Workflow (`MOVE` hỗ trợ `target_mode = "RUNTIME" \| "FIXED"`). Khi tạo Job qua `POST /api/jobs/general`, BE merge `stepOverrides` với mặc định của Workflow rồi tự nối `k → k + 1`. |
 | **2. Phiên chạy** | `JOB`, `JOB_TASK` / `TASK_STEP` | `JOB` lưu metadata (`name`, `robot_id`, `map_id`, `status`, `scope_context` snapshot). Các bước đã trải phẳng & resolve tọa độ được lưu để tab `Việc` trên FE hiển thị tiến độ chính xác. | Lưu danh sách bước tuyến tính đã merge `stepOverrides` và resolve tọa độ sẵn gửi Robot. |
 | **3. Log & Báo cáo** | `JobEvents`, `InventoryReports*`, `PatrolReports*` | **`JobEvents`** chỉ làm Execution / Audit Log. Dữ liệu nghiệp vụ tách riêng sang **`InventoryReports` + `InventoryReportDetails`** (Luồng 3) và **`PatrolReports` + `PatrolReportItems`** (Luồng 4, ảnh R2 qua `IObjectStorageService`). `Idle Return to PARK` không tạo `Job`. | **`JobEvents`** ghi Execution / Audit Log của các bước thực thi. |
