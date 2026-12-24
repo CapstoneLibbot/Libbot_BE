@@ -42,7 +42,7 @@ public static class InventoryEndpointValidator
         var yawDifference = Math.Atan2(Math.Sin(start.Theta - end.Theta), Math.Cos(start.Theta - end.Theta));
         var forward = dx * Math.Cos(start.Theta) + dy * Math.Sin(start.Theta);
         if (!double.IsFinite(length) || !double.IsFinite(yawDifference) || !double.IsFinite(forward)
-            || length + 1e-9 < 0.05 || Math.Abs(yawDifference) > 0.1 || Math.Abs(forward) > 0.05)
+            || length + 1e-9 < 0.05 || Math.Abs(yawDifference) > 0.35 || Math.Abs(forward) > 0.25)
             throw new InvalidOperationException("Shelf endpoints must be distinct, lateral and have matching orientations.");
     }
 }
