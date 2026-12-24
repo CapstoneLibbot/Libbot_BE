@@ -110,7 +110,7 @@ public sealed class WorkflowReportsRepository(LiBotDbContext db) : IWorkflowRepo
             report.TotalMisplaced,
             report.TotalMissing,
             report.CreatedAtUtc,
-            ReadJson(report.Data),
+            null,
             details,
             report.ScopeContext,
             report.TotalTilted,

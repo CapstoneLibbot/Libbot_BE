@@ -146,14 +146,14 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
             report.UpdateSummary(jobName, points.Count, 0, 0, PatrolReportStatus.Process);
         }
 
-        var existingItems = await db.PatrolReportItems.Where(x => x.ReportId == report.Id).ToListAsync(cancellationToken);
+        var existingItems = await db.PatrolReportDetails.Where(x => x.ReportId == report.Id).ToListAsync(cancellationToken);
         if (existingItems.Count == 0)
         {
             for (var i = 0; i < points.Count; i++)
             {
                 var p = points[i];
-                await db.PatrolReportItems.AddAsync(
-                    new PatrolReportItem(report.Id, i + 1, p.EndpointId, p.EndpointName),
+                await db.PatrolReportDetails.AddAsync(
+                    new PatrolReportDetail(report.Id, p.EndpointId, p.EndpointName),
                     cancellationToken);
             }
         }
@@ -171,12 +171,11 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         CancellationToken cancellationToken)
     {
         var (report, items) = await EnsurePatrolReportLoadedAsync(jobId, cancellationToken);
-        var item = FindPatrolItem(items, sequence, endpointId);
+        var item = FindPatrolItem(items, endpointId);
         if (item is null && endpointId is Guid epId && epId != Guid.Empty)
         {
-            var nextSeq = sequence ?? (items.Count + 1);
-            item = new PatrolReportItem(report.Id, nextSeq, epId, endpointName ?? "Point");
-            await db.PatrolReportItems.AddAsync(item, cancellationToken);
+            item = new PatrolReportDetail(report.Id, epId, endpointName ?? "Point");
+            await db.PatrolReportDetails.AddAsync(item, cancellationToken);
             items.Add(item);
         }
 
@@ -195,7 +194,7 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
         CancellationToken cancellationToken)
     {
         var (report, items) = await EnsurePatrolReportLoadedAsync(jobId, cancellationToken);
-        var item = FindPatrolItem(items, sequence, endpointId);
+        var item = FindPatrolItem(items, endpointId);
         if (item is not null)
             item.MarkFailed(reason);
 
@@ -218,20 +217,23 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
             ? await db.Maps.AsNoTracking().Where(m => m.Id == mapId).Select(m => m.Name).FirstOrDefaultAsync(cancellationToken)
             : null;
 
-        var items = await db.PatrolReportItems.AsNoTracking()
+        var rawItems = await db.PatrolReportDetails.AsNoTracking()
             .Where(i => i.ReportId == report.Id)
-            .OrderBy(i => i.Sequence)
-            .Select(i => new PatrolReportItemDto(
+            .OrderBy(i => i.CapturedAtUtc)
+            .ThenBy(i => i.EndpointName)
+            .ToListAsync(cancellationToken);
+        var items = rawItems
+            .Select((i, idx) => new PatrolReportItemDto(
                 i.Id,
-                i.Sequence,
+                idx + 1,
                 i.EndpointId,
                 i.EndpointName,
                 i.Status.ToString().ToUpperInvariant(),
                 i.FailureReason,
-                i.ObjectKey,
+                i.ImageUrl,
                 null,
                 i.CapturedAtUtc))
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         double? durationSec = job?.StartedAtUtc is DateTime start && job?.CompletedAtUtc is DateTime end
             ? Math.Max(0, (end - start).TotalSeconds)
@@ -263,7 +265,7 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
             items);
     }
 
-    private async Task<(PatrolReport Report, List<PatrolReportItem> Items)> EnsurePatrolReportLoadedAsync(
+    private async Task<(PatrolReport Report, List<PatrolReportDetail> Items)> EnsurePatrolReportLoadedAsync(
         Guid jobId, CancellationToken cancellationToken)
     {
         var report = await db.PatrolReports
@@ -271,41 +273,36 @@ public sealed class WorkflowDataRepository(LiBotDbContext db) : IWorkflowDataRep
             .FirstOrDefaultAsync(r => r.JobId == jobId, cancellationToken);
         if (report is null)
         {
-            var jobName = await db.Jobs.AsNoTracking()
+            var jobInfo = await db.Jobs.AsNoTracking()
                 .Where(j => j.Id == jobId)
-                .Select(j => j.Name)
+                .Select(j => new { j.Name, j.ScopeContext })
                 .FirstOrDefaultAsync(cancellationToken);
-            report = new PatrolReport(jobId, PatrolReportStatus.Process, null, jobName);
+            report = new PatrolReport(jobId, PatrolReportStatus.Process, null, jobInfo?.Name, scopeContext: jobInfo?.ScopeContext);
             await db.PatrolReports.AddAsync(report, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        var items = await db.PatrolReportItems
+        var items = await db.PatrolReportDetails
             .Where(i => i.ReportId == report.Id)
-            .OrderBy(i => i.Sequence)
+            .OrderBy(i => i.Id)
             .ToListAsync(cancellationToken);
         return (report, items);
     }
 
-    private static PatrolReportItem? FindPatrolItem(List<PatrolReportItem> items, int? sequence, Guid? endpointId)
+    private static PatrolReportDetail? FindPatrolItem(List<PatrolReportDetail> items, Guid? endpointId)
     {
-        if (sequence.HasValue)
-        {
-            var bySeq = items.FirstOrDefault(i => i.Sequence == sequence.Value);
-            if (bySeq is not null) return bySeq;
-        }
         return endpointId.HasValue
-            ? items.FirstOrDefault(i => i.EndpointId == endpointId.Value && i.Status == PatrolReportItemStatus.Pending)
+            ? items.FirstOrDefault(i => i.EndpointId == endpointId.Value && i.Status == PatrolReportDetailStatus.Pending)
               ?? items.FirstOrDefault(i => i.EndpointId == endpointId.Value)
             : null;
     }
 
-    private static void RecalculatePatrolSummary(PatrolReport report, List<PatrolReportItem> items)
+    private static void RecalculatePatrolSummary(PatrolReport report, List<PatrolReportDetail> items)
     {
         var total = Math.Max(report.TotalEndpoints, items.Count);
-        var captured = items.Count(i => i.Status == PatrolReportItemStatus.Captured);
-        var failed = items.Count(i => i.Status == PatrolReportItemStatus.Failed);
-        var pending = items.Count(i => i.Status == PatrolReportItemStatus.Pending);
+        var captured = items.Count(i => i.Status == PatrolReportDetailStatus.Captured);
+        var failed = items.Count(i => i.Status == PatrolReportDetailStatus.Failed);
+        var pending = items.Count(i => i.Status == PatrolReportDetailStatus.Pending);
 
         var status = pending > 0
             ? PatrolReportStatus.Process

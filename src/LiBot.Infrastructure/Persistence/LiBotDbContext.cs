@@ -45,7 +45,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
     public DbSet<Feedback> Feedback => Set<Feedback>();
     public DbSet<InventoryReport> InventoryReports => Set<InventoryReport>();
     public DbSet<PatrolReport> PatrolReports => Set<PatrolReport>();
-    public DbSet<PatrolReportItem> PatrolReportItems => Set<PatrolReportItem>();
+    public DbSet<PatrolReportDetail> PatrolReportDetails => Set<PatrolReportDetail>();
     public DbSet<WorkflowDefinition> Workflows => Set<WorkflowDefinition>();
     public DbSet<WorkflowStep> TaskSteps => Set<WorkflowStep>();
     public DbSet<Schedule> Schedules => Set<Schedule>();
@@ -248,7 +248,8 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         {
             entity.ToTable("JOB");
             entity.HasKey(x => x.Id);
-            entity.Ignore(x => x.CreatedBy);
+            entity.Property(x => x.CreatedBy).HasColumnName("create_by");
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<RobotEntity>().WithMany().HasForeignKey(x => x.RobotId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowId).OnDelete(DeleteBehavior.NoAction);
             entity.HasOne<LibraryMap>().WithMany().HasForeignKey(x => x.MapId).OnDelete(DeleteBehavior.NoAction);
@@ -286,21 +287,22 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
             entity.HasKey(x => x.Id);
             entity.HasOne<Job>().WithMany().HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.NoAction);
             entity.Property(x => x.JobName).HasMaxLength(200);
+            entity.Property(x => x.ScopeContext).IsRequired();
             entity.Property(x => x.Status)
                 .HasConversion(status => WritePatrolReportStatus(status), value => ReadPatrolReportStatus(value))
                 .HasMaxLength(16);
         });
-        modelBuilder.Entity<PatrolReportItem>(entity =>
+        modelBuilder.Entity<PatrolReportDetail>(entity =>
         {
-            entity.ToTable("PATROL_REPORT_ITEM");
+            entity.ToTable("PATROL_REPORT_DETAIL");
             entity.HasKey(x => x.Id);
             entity.HasOne<PatrolReport>().WithMany().HasForeignKey(x => x.ReportId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<Endpoint>().WithMany().HasForeignKey(x => x.EndpointId).OnDelete(DeleteBehavior.NoAction);
             entity.Property(x => x.EndpointName).HasMaxLength(200);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
             entity.Property(x => x.FailureReason).HasMaxLength(500);
-            entity.Property(x => x.ObjectKey).HasMaxLength(500);
-            entity.HasIndex(x => new { x.ReportId, x.Sequence }).IsUnique();
+            entity.Property(x => x.ImageUrl).HasColumnName("image_url").HasMaxLength(500);
+            entity.HasIndex(x => x.ReportId);
         });
 
         modelBuilder.Entity<WorkflowDefinition>(entity =>
@@ -359,7 +361,7 @@ public class LiBotDbContext(DbContextOptions<LiBotDbContext> options) : DbContex
         IgnoreUpdatedAt<AuditLog, Notification, Zone, WorkflowStep, WorkflowStep, InventoryReport, PatrolReport>(modelBuilder);
         IgnoreAuditColumns<RobotLog>(modelBuilder);
         modelBuilder.Entity<JobEvent>().Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
-        modelBuilder.Entity<PatrolReportItem>().Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
+        modelBuilder.Entity<PatrolReportDetail>().Ignore(x => x.CreatedAtUtc).Ignore(x => x.UpdatedAtUtc);
 
         ApplySnakeCaseColumnNames(modelBuilder);
         ConfigureLogicalErdColumnNames(modelBuilder);

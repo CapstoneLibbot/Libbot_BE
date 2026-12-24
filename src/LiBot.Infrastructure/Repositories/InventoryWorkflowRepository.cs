@@ -420,7 +420,7 @@ public sealed class InventoryWorkflowRepository(LiBotDbContext db) : IInventoryW
             ? null
             : new InventoryReportRecord(report.Id, jobId, report.ScopeContext, report.TotalShelves,
                 report.TotalBooksScanned, report.TotalAvailable, report.TotalMisplaced, report.TotalMissing,
-                report.Data ?? "{}", report.CreatedAtUtc, report.Status.ToString());
+                "{}", report.CreatedAtUtc, report.Status.ToString());
     }
 
     private static InventoryShelfScopeRecord CreateScopeRecord(

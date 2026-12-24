@@ -392,10 +392,6 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetime2")
                         .HasColumnName("created_at");
 
-                    b.Property<string>("Data")
-                        .HasColumnType("nvarchar(max)")
-                        .HasColumnName("data");
-
                     b.Property<Guid>("JobId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("job_id");
@@ -455,6 +451,10 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetime2")
                         .HasColumnName("create_at");
 
+                    b.Property<Guid?>("CreatedBy")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("created_by");
+
                     b.Property<string>("Description")
                         .HasColumnType("nvarchar(max)")
                         .HasColumnName("description");
@@ -495,6 +495,8 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnName("workflow_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CreatedBy");
 
                     b.HasIndex("MapId");
 
@@ -607,6 +609,11 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(200)")
                         .HasColumnName("job_name");
 
+                    b.Property<string>("ScopeContext")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("scope_context");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -624,7 +631,7 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                     b.ToTable("PATROL_REPORT", (string)null);
                 });
 
-            modelBuilder.Entity("LiBot.Domain.Job.PatrolReportItem", b =>
+            modelBuilder.Entity("LiBot.Domain.Job.PatrolReportDetail", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -650,18 +657,14 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(500)")
                         .HasColumnName("failure_reason");
 
-                    b.Property<string>("ObjectKey")
+                    b.Property<string>("ImageUrl")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)")
-                        .HasColumnName("object_key");
+                        .HasColumnName("image_url");
 
                     b.Property<Guid>("ReportId")
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("report_id");
-
-                    b.Property<int>("Sequence")
-                        .HasColumnType("int")
-                        .HasColumnName("sequence");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -673,10 +676,9 @@ namespace LiBot.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("EndpointId");
 
-                    b.HasIndex("ReportId", "Sequence")
-                        .IsUnique();
+                    b.HasIndex("ReportId");
 
-                    b.ToTable("PATROL_REPORT_ITEM", (string)null);
+                    b.ToTable("PATROL_REPORT_DETAIL", (string)null);
                 });
 
             modelBuilder.Entity("LiBot.Domain.Library.Aisle", b =>
@@ -1706,6 +1708,11 @@ namespace LiBot.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("LiBot.Domain.Job.Job", b =>
                 {
+                    b.HasOne("LiBot.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.NoAction);
+
                     b.HasOne("LiBot.Domain.Library.LibraryMap", null)
                         .WithMany()
                         .HasForeignKey("MapId")
@@ -1757,7 +1764,7 @@ namespace LiBot.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("LiBot.Domain.Job.PatrolReportItem", b =>
+            modelBuilder.Entity("LiBot.Domain.Job.PatrolReportDetail", b =>
                 {
                     b.HasOne("LiBot.Domain.Library.Endpoint", null)
                         .WithMany()

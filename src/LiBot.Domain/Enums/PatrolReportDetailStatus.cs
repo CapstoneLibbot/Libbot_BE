@@ -1,6 +1,6 @@
 namespace LiBot.Domain.Enums;
 
-public enum PatrolReportItemStatus
+public enum PatrolReportDetailStatus
 {
     Pending = 0,
     Captured = 1,

@@ -53,7 +53,7 @@ internal static class InventoryReportDetailMaterializer
             if (candidate.QrCode is not null) candidatesByCode[candidate.QrCode] = candidate;
         }
 
-        if (TryParse(report.Data, out var reportRoot))
+        if (TryParse(null, out var reportRoot))
         {
             var details = TryGet(reportRoot, out var detailsElement, "details")
                 && detailsElement.ValueKind is JsonValueKind.Object or JsonValueKind.Array

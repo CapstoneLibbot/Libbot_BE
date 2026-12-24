@@ -15,10 +15,11 @@ public class InventoryReport : Entity
     public int TotalMissing { get; private set; }
     public int TotalTilted { get; private set; }
     public InventoryReportStatus Status { get; private set; }
-    public string? Data { get; private set; }
+
+    private InventoryReport() => ScopeContext = "{}";
 
     public InventoryReport(Guid jobId, string scopeContext, int totalShelves, int totalBooksScanned,
-        int totalAvailable, int totalMisplaced, int totalMissing, string? data)
+        int totalAvailable, int totalMisplaced, int totalMissing, string? data = null)
     {
         if (jobId == Guid.Empty)
             throw new ArgumentException("Job id is required.", nameof(jobId));
@@ -33,13 +34,12 @@ public class InventoryReport : Entity
         TotalAvailable = totalAvailable;
         TotalMisplaced = totalMisplaced;
         TotalMissing = totalMissing;
-        Data = data?.Trim();
         Status = InventoryReportStatus.Process;
-        if (!string.IsNullOrWhiteSpace(Data))
+        if (!string.IsNullOrWhiteSpace(data))
         {
             try
             {
-                using var document = JsonDocument.Parse(Data);
+                using var document = JsonDocument.Parse(data);
                 if (document.RootElement.ValueKind == JsonValueKind.Object
                     && document.RootElement.TryGetProperty("totalLeaningBookDetections", out var total)
                     && total.ValueKind == JsonValueKind.Number
@@ -50,7 +50,7 @@ public class InventoryReport : Entity
         }
     }
 
-    public void UpdateJobStatus(string jobStatus)
+    public void UpdateJobStatus(string jobStatus, bool scopeComplete = true)
     {
         if (jobStatus.Equals("Failed", StringComparison.OrdinalIgnoreCase))
             Status = InventoryReportStatus.PartiallyCompleted;
@@ -58,17 +58,7 @@ public class InventoryReport : Entity
             Status = InventoryReportStatus.PartiallyCompleted;
         else if (jobStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase))
         {
-            Status = InventoryReportStatus.Complete;
-            if (string.IsNullOrWhiteSpace(Data)) return;
-            try
-            {
-                using var document = JsonDocument.Parse(Data);
-                if (document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.TryGetProperty("scopeComplete", out var complete)
-                    && complete.ValueKind == JsonValueKind.False)
-                    Status = InventoryReportStatus.PartiallyCompleted;
-            }
-            catch (JsonException) { Status = InventoryReportStatus.PartiallyCompleted; }
+            Status = scopeComplete ? InventoryReportStatus.Complete : InventoryReportStatus.PartiallyCompleted;
         }
         else if (jobStatus.Equals("Running", StringComparison.OrdinalIgnoreCase)
                  || jobStatus.Equals("Pending", StringComparison.OrdinalIgnoreCase))
@@ -76,7 +66,7 @@ public class InventoryReport : Entity
     }
 
     public void UpdateSummary(int totalShelves, int totalBooksScanned, int totalAvailable,
-        int totalMisplaced, int totalMissing, string data)
+        int totalMisplaced, int totalMissing, string? data = null)
     {
         if (totalShelves < 0 || totalBooksScanned < 0 || totalAvailable < 0 || totalMisplaced < 0 || totalMissing < 0)
             throw new ArgumentOutOfRangeException(nameof(totalShelves));
@@ -85,10 +75,12 @@ public class InventoryReport : Entity
         TotalAvailable = totalAvailable;
         TotalMisplaced = totalMisplaced;
         TotalMissing = totalMissing;
-        Data = data;
-        using var document = JsonDocument.Parse(data);
-        TotalTilted = document.RootElement.TryGetProperty("totalLeaningBookDetections", out var value)
-            && value.TryGetInt32(out var count) ? count : 0;
+        if (!string.IsNullOrWhiteSpace(data))
+        {
+            using var document = JsonDocument.Parse(data);
+            TotalTilted = document.RootElement.TryGetProperty("totalLeaningBookDetections", out var value)
+                && value.TryGetInt32(out var count) ? count : 0;
+        }
     }
 }
 
