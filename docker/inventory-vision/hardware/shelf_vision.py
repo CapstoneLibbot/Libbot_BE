@@ -737,13 +737,8 @@ def analyze_shelf_frame(
         if matched_qr is None and not include_missing_qr:
             continue
         status = "OK" if matched_qr else "MISSING_QR"
-        box_tilt = float(book["tilt_angle_deg"])
-        qr_tilt = float(matched_qr.get("qr_tilt_deg", 0.0)) if matched_qr else 0.0
-        # Prefer physical box tilt; only fall back to QR polygon tilt when strongly tilted (>= 13deg)
-        # to avoid perspective distortion near frame edges falsely flagging upright books.
-        use_qr_tilt = abs(qr_tilt) >= 13.0 and abs(qr_tilt) > abs(box_tilt)
-        effective_tilt = qr_tilt if use_qr_tilt else box_tilt
-        effective_is_tilted = bool(book["is_tilted"]) or abs(qr_tilt) >= 13.0
+        effective_tilt = 0.0
+        effective_is_tilted = False
         enriched_books.append({
             "book_index": idx,
             "level_number": book["level_number"],
@@ -751,7 +746,7 @@ def analyze_shelf_frame(
             "center_x": book["center_x"],
             "center_y": book["center_y"],
             "is_tilted": effective_is_tilted,
-            "tilt_angle_deg": round(effective_tilt, 1),
+            "tilt_angle_deg": 0.0,
             "qr_code": matched_qr["qr_code"] if matched_qr else None,
             "status": status,
         })
@@ -808,8 +803,6 @@ def draw_debug_overlay(frame: Any, analysis: Dict[str, Any]) -> Image.Image:
         x1, y1, x2, y2 = book["bbox"]
         if book["status"] == "MISSING_QR":
             color = (239, 68, 68)  # Red
-        elif book["is_tilted"]:
-            color = (245, 158, 11)  # Amber
         else:
             color = (34, 197, 94)  # Green
 
@@ -819,8 +812,6 @@ def draw_debug_overlay(frame: Any, analysis: Dict[str, Any]) -> Image.Image:
             parts.append(book["qr_code"])
         else:
             parts.append("NO_QR")
-        if book["is_tilted"]:
-            parts.append(f"TILT {book['tilt_angle_deg']}deg")
         label = " | ".join(parts)
         draw.rectangle([x1, max(0, y1 - 16), min(w, x1 + len(label) * 7 + 8), y1], fill=color)
         draw.text((x1 + 4, max(0, y1 - 14)), label, fill=(255, 255, 255))

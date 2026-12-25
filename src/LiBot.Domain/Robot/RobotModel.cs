@@ -5,7 +5,6 @@ namespace LiBot.Domain.Robot;
 
 public sealed record RobotCapabilities(
     [property: JsonPropertyName("has_camera")] bool HasCamera = true,
-    [property: JsonPropertyName("has_speaker")] bool HasSpeaker = true,
     [property: JsonPropertyName("has_auto_dock")] bool HasAutoDock = true);
 
 public sealed record RobotEffectiveParams(

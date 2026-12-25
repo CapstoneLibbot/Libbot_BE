@@ -296,17 +296,28 @@ def run_workflow_async(job_id: str, steps: list):
                                 break
                 else:
                     time.sleep(0.5)
+                step_result = {
+                    "status": "ok",
+                    "type": "MOVE",
+                    "move_status": "COMPLETED",
+                    "final_pose": {"x": state["x"], "y": state["y"], "yaw": state["yaw"]},
+                }
 
             elif stype == "WAIT":
                 duration = float(params.get("duration_sec") or 1.0)
                 time.sleep(min(max(duration, 0.1), 10.0))
+                step_result = {"status": "ok", "type": "WAIT", "duration_sec": duration}
 
             elif stype == "NOTIFY":
-                notify_content = params.get("content") or params.get("message")
+                notify_content = params.get("content") or params.get("message") or ""
                 notify_channel = params.get("channel") or "SPEAKER_TTS"
-                if notify_content:
-                    step_result["message"] = str(notify_content)
-                    step_result["channel"] = str(notify_channel)
+                step_result = {
+                    "status": "notified",
+                    "type": "NOTIFY",
+                    "channel": str(notify_channel),
+                    "message": str(notify_content),
+                    "delivery": "delivered",
+                }
                 time.sleep(0.2)
 
             elif stype == "SCAN":
@@ -331,7 +342,7 @@ def run_workflow_async(job_id: str, steps: list):
                         {
                             "qr_code": b["qr_code"],
                             "level_number": int(b.get("level_number", 1)),
-                            "is_tilted": bool(b.get("is_tilted", False)),
+                            "is_tilted": False,
                         }
                         for b in books
                         if b.get("qr_code")
@@ -339,7 +350,7 @@ def run_workflow_async(job_id: str, steps: list):
                     ctx["missing_qr_books"] = [
                         {
                             "level_number": int(b.get("level_number", 1)),
-                            "is_tilted": bool(b.get("is_tilted", False)),
+                            "is_tilted": False,
                         }
                         for b in books
                         if b.get("status") == "MISSING_QR"
@@ -475,6 +486,7 @@ def handle_command(envelope: dict):
         map_id = data.get("map_id") or data.get("mapId")
         if map_id:
             activate_map_async(str(map_id))
+        send_command_response(correlation_id, {"status": "accepted"})
     elif cmd == "start_mapping":
         map_id = data.get("map_id") or data.get("mapId")
         with state_lock:
@@ -488,12 +500,14 @@ def handle_command(envelope: dict):
             state["navigation_ready"] = False
             state["active_map_id"] = None
             state["localization_state"] = "UNLOCALIZED"
+        send_command_response(correlation_id, {"status": "accepted"})
     elif cmd == "finish_mapping":
         with state_lock:
             map_id = data.get("map_id") or data.get("mapId") or state["mapping_map_id"]
             state["mapping_active"] = False
         if map_id:
             threading.Thread(target=upload_map, args=(str(map_id),), daemon=True).start()
+        send_command_response(correlation_id, {"status": "accepted"})
     elif cmd == "manual_velocity":
         with state_lock:
             state["vx"] = float(data.get("linear_x", 0.0))
@@ -503,6 +517,7 @@ def handle_command(envelope: dict):
             state["vx"] = 0.0
             state["az"] = 0.0
             clear_navigation_goal_locked()
+        send_command_response(correlation_id, {"status": "accepted"})
     elif cmd == "set_initial_pose":
         pose = data.get("pose") or data
         with state_lock:
@@ -511,6 +526,7 @@ def handle_command(envelope: dict):
             state["yaw"] = float(pose.get("yaw", state["yaw"]))
             state["localization_state"] = "LOCALIZED"
             state["navigation_ready"] = True
+        send_command_response(correlation_id, {"status": "accepted"})
     elif cmd == "start_navigation":
         target = data.get("target") or {}
         cmd_id = data.get("command_id") or uuid.uuid4().hex
@@ -520,6 +536,14 @@ def handle_command(envelope: dict):
         tyaw = float(tyaw) if tyaw is not None else None
         with state_lock:
             set_navigation_goal_locked(tx, ty, tyaw, goal_id=cmd_id)
+        send_command_response(correlation_id, {"status": "accepted", "command_id": cmd_id})
+    elif cmd == "start_auto_charge":
+        job_id = data.get("job_id")
+        steps = data.get("steps") or []
+        send_command_response(correlation_id, {"status": "accepted"})
+        if job_id and steps:
+            cancel_requested_jobs.discard(str(job_id))
+            run_workflow_async(str(job_id), steps)
 
 
 def on_connect(client, userdata, flags, reason_code, properties=None):

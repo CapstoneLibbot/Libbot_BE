@@ -259,7 +259,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                      .GroupBy(item => item.QrCode.Trim(), StringComparer.OrdinalIgnoreCase))
         {
             var actualLevelId = levelByNumber[group.First().LevelNumber];
-            var isTilted = group.Any(item => item.IsTilted);
+            var isTilted = false;
 
             if (!booksByCode.TryGetValue(group.Key, out var book))
             {
@@ -414,8 +414,8 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 shelf_id = shelf.ShelfId,
                 shelf_code = shelf.ShelfCode,
                 inventory_status = scannedShelfIds.Contains(shelf.ShelfId) ? "COMPLETED" : "NOT_COMPLETED",
-                visual_check_status = visualStatusByShelf[shelf.ShelfId],
-                leaning_book_count = leaningObservations.Count(item => item.ShelfId == shelf.ShelfId),
+                visual_check_status = "DISABLED",
+                leaning_book_count = 0,
                 levels = shelf.Levels.Select(level => new
                 {
                     shelf_level_id = level.Id,
@@ -423,9 +423,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                     scanned_qr_codes = flattenedScans.Where(scan => scan.ShelfId == shelf.ShelfId
                             && scan.ActualShelfLevelId == level.Id)
                         .Select(scan => scan.QrCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                    tilted_qr_codes = flattenedScans.Where(scan => scan.ShelfId == shelf.ShelfId
-                            && scan.ActualShelfLevelId == level.Id && scan.IsTilted)
-                        .Select(scan => scan.QrCode).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                    tilted_qr_codes = Array.Empty<string>()
                 }).ToArray()
             }).ToArray(),
             misplaced_qr_codes = scanByCode.Where(item => booksByCode.TryGetValue(item.Key, out var book)
@@ -434,28 +432,16 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 .Select(item => item.Key).ToArray(),
             missing_qr_codes = missingCodes,
             unknown_qr_codes = unknownCodes,
-            tilted_qr_codes = flattenedScans.Where(scan => scan.IsTilted).Select(scan => scan.QrCode)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-            leaning_book_observations = leaningObservations.Select(item => new
-            {
-                observation_id = item.ObservationId,
-                shelf_id = item.ShelfId,
-                shelf_code = item.ShelfCode,
-                confidence = item.Confidence,
-                tilt_degrees = item.TiltDegrees,
-                observed_at_utc = item.ObservedAtUtc,
-                object_key = item.ObjectKey,
-                image_available = item.ImageAvailable
-            }).ToArray()
+            tilted_qr_codes = Array.Empty<string>(),
+            leaning_book_observations = Array.Empty<object>()
         };
         var createdAt = DateTime.UtcNow;
         var reportData = JsonSerializer.Serialize(new
         {
             scopeComplete,
             totalUnknown = unknownCodes.Length,
-            visualCheckStatus,
-            totalLeaningBookDetections = flattenedScans.Where(scan => scan.IsTilted)
-                .Select(scan => scan.QrCode).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            visualCheckStatus = "DISABLED",
+            totalLeaningBookDetections = 0,
             pendingBookUpdates = updates,
             details
         });
@@ -464,12 +450,11 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
             shelves.Count, totalScanned, available, misplaced, missingCodes.Length,
             reportData, cancellationToken);
 
-        var tiltedCount = flattenedScans.Where(scan => scan.IsTilted).Select(scan => scan.QrCode)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var tiltedCount = 0;
         var report = new InventoryWorkflowReportResponse(reportId, request.JobId,
             "INVENTORY",
             shelves.Count, totalScanned, available, misplaced, missingCodes.Length, unknownCodes.Length,
-            visualCheckStatus, tiltedCount,
+            "DISABLED", tiltedCount,
             details, createdAt);
         return (report, shelves.Count);
     }
@@ -503,8 +488,7 @@ public sealed class InventoryWorkflowService(IInventoryWorkflowRepository reposi
                 var levelNumber = ReadOptionalInt(scan, -1, "level_number", "levelNumber");
                 var level = shelf.Levels.FirstOrDefault(item => item.LevelNumber == levelNumber);
                 if (!string.IsNullOrWhiteSpace(code) && level is not null)
-                    output.Add(new FlatScan(shelfId, code, level.Id,
-                        TryGet(scan, "is_tilted", out var tilted) && tilted.ValueKind == JsonValueKind.True));
+                    output.Add(new FlatScan(shelfId, code, level.Id, false));
             }
         }
 
