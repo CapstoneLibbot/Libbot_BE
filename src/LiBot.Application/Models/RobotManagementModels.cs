@@ -21,7 +21,6 @@ public sealed record RobotModelResponse(
 
 public sealed record CreateRobotRequest(
     [property: JsonPropertyName("model_id")] Guid ModelId,
-    [property: JsonPropertyName("serial_number")] string SerialNumber,
     string Name,
     [property: JsonPropertyName("param_overrides")] JsonElement? ParamOverrides = null);
 

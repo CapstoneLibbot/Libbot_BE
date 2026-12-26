@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using LiBot.Application.Interfaces;
 using LiBot.Application.Models;
@@ -72,8 +74,6 @@ public sealed class RobotManagementService(
     {
         if (request.ModelId == Guid.Empty)
             return RobotOperationResult<RobotProvisioningResponse>.BadRequest("ModelId is required.");
-        if (string.IsNullOrWhiteSpace(request.SerialNumber))
-            return RobotOperationResult<RobotProvisioningResponse>.BadRequest("SerialNumber is required.");
         if (string.IsNullOrWhiteSpace(request.Name))
             return RobotOperationResult<RobotProvisioningResponse>.BadRequest("Name is required.");
 
@@ -81,9 +81,7 @@ public sealed class RobotManagementService(
         if (model is null)
             return RobotOperationResult<RobotProvisioningResponse>.BadRequest("Active robot model not found.");
 
-        var normalizedSerial = request.SerialNumber.Trim().ToUpperInvariant();
-        if (await repository.ExistsBySerialAsync(normalizedSerial, cancellationToken))
-            return RobotOperationResult<RobotProvisioningResponse>.Conflict($"Serial number '{normalizedSerial}' is already registered.");
+        var normalizedSerial = await GenerateNextSerialNumberAsync(model.Code, cancellationToken);
 
         string? overridesJson = null;
         if (request.ParamOverrides is JsonElement overridesEl
@@ -294,6 +292,55 @@ public sealed class RobotManagementService(
 
         var credentials = await repository.GetActiveCredentialsAsync(robotId, tracking: false, cancellationToken);
         return credentials.Any(c => RobotCredentialHasher.VerifySecret(rawSecret, c.SecretHash));
+    }
+
+    private async Task<string> GenerateNextSerialNumberAsync(string modelCode, CancellationToken cancellationToken)
+    {
+        var prefix = $"{SanitizeModelCodeForSerial(modelCode)}-";
+        var existingSerials = await repository.GetSerialNumbersByPrefixAsync(prefix, cancellationToken);
+
+        var maxSeq = 0;
+        foreach (var serial in existingSerials)
+        {
+            if (!serial.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+
+            var suffix = serial[prefix.Length..];
+            if (int.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out var seq) && seq > maxSeq)
+                maxSeq = seq;
+        }
+
+        var nextSeq = maxSeq + 1;
+        var candidate = $"{prefix}{nextSeq:D4}";
+        while (await repository.ExistsBySerialAsync(candidate, cancellationToken))
+        {
+            nextSeq++;
+            candidate = $"{prefix}{nextSeq:D4}";
+        }
+
+        return candidate;
+    }
+
+    private static string SanitizeModelCodeForSerial(string modelCode)
+    {
+        var sb = new StringBuilder(modelCode.Length);
+        var lastWasDash = false;
+        foreach (var ch in modelCode.Trim().ToUpperInvariant())
+        {
+            if (char.IsAsciiLetterOrDigit(ch))
+            {
+                sb.Append(ch);
+                lastWasDash = false;
+            }
+            else if ((ch == '-' || ch == '_' || char.IsWhiteSpace(ch)) && !lastWasDash && sb.Length > 0)
+            {
+                sb.Append('-');
+                lastWasDash = true;
+            }
+        }
+
+        var sanitized = sb.ToString().Trim('-');
+        return string.IsNullOrEmpty(sanitized) ? "LIBBOT" : sanitized;
     }
 
     private async Task RevokeAllActiveCredentialsAsync(Guid robotId, CancellationToken cancellationToken)

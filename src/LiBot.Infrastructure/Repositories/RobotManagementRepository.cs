@@ -51,6 +51,12 @@ public sealed class RobotManagementRepository(LiBotDbContext db) : IRobotManagem
     public Task<bool> ExistsBySerialAsync(string normalizedSerial, CancellationToken cancellationToken) =>
         db.Robots.AsNoTracking().AnyAsync(r => r.SerialNumber == normalizedSerial, cancellationToken);
 
+    public async Task<IReadOnlyList<string>> GetSerialNumbersByPrefixAsync(string prefix, CancellationToken cancellationToken) =>
+        await db.Robots.AsNoTracking()
+            .Where(r => r.SerialNumber.StartsWith(prefix))
+            .Select(r => r.SerialNumber)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<RobotCredential>> GetActiveCredentialsAsync(
         Guid robotId,
         bool tracking,

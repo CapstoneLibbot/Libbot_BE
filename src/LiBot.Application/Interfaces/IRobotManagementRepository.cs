@@ -17,6 +17,7 @@ public interface IRobotManagementRepository
     Task<RobotModel?> GetActiveModelAsync(Guid modelId, CancellationToken cancellationToken);
     Task<RobotModel?> GetModelByIdAsync(Guid modelId, CancellationToken cancellationToken);
     Task<bool> ExistsBySerialAsync(string normalizedSerial, CancellationToken cancellationToken);
+    Task<IReadOnlyList<string>> GetSerialNumbersByPrefixAsync(string prefix, CancellationToken cancellationToken);
     Task<IReadOnlyList<RobotCredential>> GetActiveCredentialsAsync(
         Guid robotId,
         bool tracking,
